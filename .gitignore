@@ -1,0 +1,6 @@
+node_modules/
+.env
+.env.local
+*.log
+scripts/provider-smoke/evidence/*.json
+!scripts/provider-smoke/evidence/.gitkeep

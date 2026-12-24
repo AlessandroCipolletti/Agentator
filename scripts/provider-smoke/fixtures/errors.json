@@ -1,0 +1,9 @@
+[
+  {"status":429,"code":"RATE_LIMIT_EXCEEDED","message":"rate limited","retryAfter":"12"},
+  {"code":"USAGE_LIMIT_EXCEEDED","message":"allowance exhausted"},
+  {"status":401,"code":"UNAUTHORIZED","message":"Invalid User API Key"},
+  {"message":"billing disabled"},
+  {"status":403,"code":"PLAN_REQUIRED","message":"account restriction"},
+  {"status":403,"code":"feature_unavailable","message":"Usage for local agents is not enabled"},
+  {"message":"socket hang up"}
+]

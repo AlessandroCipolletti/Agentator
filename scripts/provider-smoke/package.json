@@ -1,0 +1,18 @@
+{
+  "name": "agentator-provider-smoke",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Throwaway Step 01 probe. Not the product worker.",
+  "scripts": {
+    "probe": "node src/probe.mjs",
+    "smoke": "node src/smoke.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@cursor/sdk": "1.7.0"
+  }
+}
