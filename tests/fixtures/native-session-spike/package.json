@@ -1,0 +1,15 @@
+{
+  "name": "agentator-native-session-spike",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Step 02 native session, confinement, and recovery spike. Not the product worker.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "prove:unit": "node --test test/paths.test.mjs",
+    "prove:integration": "node --test test/integration.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

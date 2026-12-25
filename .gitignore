@@ -4,3 +4,7 @@ node_modules/
 *.log
 scripts/provider-smoke/evidence/*.json
 !scripts/provider-smoke/evidence/.gitkeep
+.step02-fixtures/
+tests/fixtures/native-session-spike/evidence/*.json
+!tests/fixtures/native-session-spike/evidence/.gitkeep
+!tests/fixtures/native-session-spike/evidence/plan-artifact.md
