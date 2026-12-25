@@ -34,8 +34,8 @@ These facts describe the Mac used for Steps 01 and 03. They are not production-h
 | InnoDB / transactions | Local only: MariaDB `11.8.10`, InnoDB default, PHP PDO rollback left 0 rows, commit left 1 row. Production MySQL remains **not run**. |
 | Document root / rewrite routing | **Not run**. No product vhost exists. |
 | HTTPS on a product hostname | **Not run** |
-| Private storage outside the public document root | **Not run** |
-| Direct-URL protection for `.env`, source, attachments, logs, DB backups | **Not run** |
+| Private storage outside the public document root | Local path check only. Production host **not run**. |
+| Direct-URL protection for `.env`, source, attachments, logs, DB backups | Local public-root denial only. Production host **not run**. |
 | Disk space on `/` | About 1.2 TiB available on the local Mac volume. Not a production measurement. |
 | Outbound HTTPS to Apple push | From this Mac, `HEAD https://web.push.apple.com` returned HTTP/2 405 with an `apns-id`. That shows outbound reachability, not a completed push send. |
 | Cron | `crontab -l` reported no crontab for this user. Production cron **not run**. |
@@ -79,6 +79,8 @@ Local Mac checks do not clear those items.
 - Copy `.env.example` to a private `.env` and replace placeholders. Worker secrets may also live in `.env.local`.
 - `docker compose up -d` for local MariaDB on port 13370
 - Back up the database before applying migrations
+- Generate `APP_PASSWORD_HASH` with `php apps/server/bin/hash-password.php` and keep the hash only in private `.env`
+- `PRIVATE_STORAGE_PATH` must be an absolute directory outside `apps/server/public`
 - `pnpm db:migrate`
 - `pnpm db:rollback` reverses the latest migration when a down file exists
 - `pnpm dev:server` for the PHP API on `127.0.0.1:8200`

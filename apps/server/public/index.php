@@ -20,10 +20,10 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 
 try {
-    $result = $app->handle($method, $uri, Headers::fromServer($_SERVER));
+    $result = $app->handle($method, $uri, Headers::fromServer($_SERVER), null, $_SERVER);
 } catch (Throwable) {
     $requestId = RequestId::create();
     $result = Envelope::failure('temporary', 'Temporary server error', true, $requestId);
 }
 
-JsonResponse::send($result);
+JsonResponse::send($result, $_SERVER);

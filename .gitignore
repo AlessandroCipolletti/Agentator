@@ -21,3 +21,5 @@ apps/web/dist/
 apps/worker/dist/
 packages/contracts/dist/
 apps/server/storage/
+tests/fixtures/.auth-local
+

@@ -6,13 +6,19 @@ namespace Agentator\Server\Http;
 
 final class JsonResponse
 {
-    public static function send(ApiResult $result): void
+    public static function send(ApiResult $result, array $server = []): void
     {
         http_response_code($result->status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('X-Content-Type-Options: nosniff');
-        header('Cache-Control: no-store');
+        foreach (SecurityHeaders::forRequest($server) as $name => $value) {
+            header($name . ': ' . $value);
+        }
         header('X-Request-Id: ' . $result->requestId);
+        foreach ($result->headers as $name => $value) {
+            header($name . ': ' . $value);
+        }
+        foreach ($result->cookies as $cookie) {
+            header('Set-Cookie: ' . $cookie, false);
+        }
         echo json_encode($result->payload, JSON_UNESCAPED_SLASHES);
     }
 }

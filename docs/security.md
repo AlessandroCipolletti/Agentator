@@ -1,15 +1,21 @@
 # Security notes
 
-Step 04 foundation only. Login, CSRF, enrollment, and private storage enforcement arrive in later steps.
+Step 05 adds owner login, CSRF, throttling, worker enrollment, and private storage checks.
 
-- `.env` stays outside the public document root and is gitignored.
-- `.env.example` contains placeholders only. Runtime config fails closed on missing or `<placeholder>` values, including `APP_PASSWORD_HASH` and VAPID keys.
+- Exactly one owner. No signup, reset, invite, or email delivery.
+- `APP_PASSWORD_HASH` lives in a server-side `.env` outside the public document root. The shared password is never stored in frontend JS or sent to the worker.
+- Browser sessions use a cryptographically random opaque token of at least 256 bits. Only the token hash is stored. Cookies are HttpOnly, SameSite=Lax, path `/`, and expire 14 days after issue. There is no silent rolling expiry.
+- Local HTTP development omits the Secure cookie flag so the browser can keep the session on `http://127.0.0.1`. Production HTTPS sets Secure. HSTS is sent only after HTTPS is detected.
+- CSRF uses a synchronizer token plus Origin checks on state-changing browser requests. Credentials stay in cookies, not localStorage.
+- Login failures are generic. Per-source and global throttles return 429. Passwords, raw tokens, and worker secrets are not logged.
+- Password-hash rotation revokes existing browser sessions. `pnpm auth:rotate-sessions` revokes every browser session without changing the password.
+- CSRF tokens stay stable for a device session so two tabs do not invalidate each other. The token is stored sealed server-side and returned by `GET /auth/session`.
+- Worker enrollment is a local CLI. The worker secret is independent of browser cookies. Browser routes reject worker secrets. Worker routes reject browser cookies, including mixed cookie-plus-secret requests. Enrolled workers are pinned to the version recorded at enrollment.
+- Worker secrets may be resolved from a private `file:` path or a macOS `keychain:` reference.
+- `PRIVATE_STORAGE_PATH` must be an absolute path outside `apps/server/public`. The public document root serves only the PHP front controller and static assets.
+- Browser session expiry does not change worker rows, enrollment, or later execution queue state.
 - Health responses report reachability, never database passwords or hashes.
 - JSON bodies are capped. Oversized or invalid payloads fail closed.
-- Browser and worker auth middleware reject by default. They do not fake a successful login.
-- Unauthenticated `/api/v1` routes other than health return 401.
-- Clients have no direct database access.
-- SQL uses PDO prepared statements.
+- Clients have no direct database access. SQL uses PDO prepared statements.
 - Transcript rendering is not implemented yet; later chat output must be escaped.
-- Production direct-URL protection for `.env`, source, attachments, logs, and backups remains unverified.
-- Uncaught server errors return a typed temporary error without stack traces or credentials.
+- Production direct-URL protection remains unverified on the real host.

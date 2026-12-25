@@ -36,8 +36,8 @@ test("worker check fails closed when required keys are placeholders", () => {
   assert.match(result.stderr, /config incomplete/);
 });
 
-test("worker start is a clean no-op in Step 04", () => {
+test("worker start is enrollment-ready in Step 05", () => {
   const result = run("start");
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /no-op CLI/);
+  assert.match(result.stdout, /enrollment-ready CLI/);
 });

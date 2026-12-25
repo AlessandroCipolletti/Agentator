@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Agentator\Server\Auth\AuthMiddleware;
 use Agentator\Server\Auth\Ownership;
+use Agentator\Server\Auth\Password;
 use Agentator\Server\Http\App;
 use Agentator\Server\Http\Config;
 use Agentator\Server\Http\Envelope;
@@ -55,8 +55,7 @@ $placeholder = new Config([
 ]);
 expect($placeholder->isValid() === false, 'config fails closed on example placeholders');
 
-expect(AuthMiddleware::browserAuthenticated() === false, 'browser auth stub rejects');
-expect(AuthMiddleware::workerAuthenticated() === false, 'worker auth stub rejects');
+expect(Password::isSupportedHash('<provision-securely>') === false, 'placeholder password hash is rejected');
 expect(Ownership::isOwner('owner') === true && Ownership::isOwner('other') === false, 'single-owner check');
 expect((bool) preg_match('/^[0-9a-f-]{36}$/', Ids::uuid()), 'opaque uuid helper');
 
@@ -67,7 +66,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261225_0001_schema_foundation', 'schema foundation migration applied');
+    expect($migrator->currentVersion() === '20261225_0003_auth_csrf_seal', 'auth csrf seal migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');
@@ -96,4 +95,6 @@ if ($config->isValid()) {
     expect($oversized->status === 400, 'oversized JSON is rejected');
 }
 
-exit($failures === 0 ? 0 : 1);
+if (!defined('AGENTATOR_TEST_CONTINUE')) {
+    exit($failures === 0 ? 0 : 1);
+}

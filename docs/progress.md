@@ -499,3 +499,94 @@ Select chevron CSS is present for later screens: `appearance: none`, right paddi
 ### Next
 
 Wait for the owner. Step 05 is auth and worker enrollment. Do not start login until the owner accepts this receipt.
+
+## Step 05 — Owner authentication and worker enrollment
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 04 PASS.  
+Scope completed: `APP_PASSWORD_HASH` login, hashed opaque 14-day sessions, CSRF and Origin checks, login throttling, logout, revoke one device or all, password-hash rotation, worker enrollment, private storage checks, login and Settings device UI.  
+Out of scope and not started: worker heartbeat, polling, claim/lease, inventory, projects, sessions, native adapter execution, workflows, push, uploads, multi-user accounts, Step 06 transport.
+
+PASS here means the Step 05 exit gate was met against the real PHP API and local MariaDB. It does not prove production HTTPS, iPhone login, or later execution behavior.
+
+### Migration
+
+- Applied `20261225_0002_auth_foundation` and `20261225_0003_auth_csrf_seal`.
+- Tables: `auth_sessions`, `workers`, `idempotency_records`, `audit_events`, plus supporting `login_throttle` and `auth_meta`.
+- `auth_sessions.csrf_sealed` stores the sealed CSRF token so two tabs can share one device session.
+- Down migrations reverse those changes.
+- Command: `pnpm db:migrate`.
+
+### Commands and results
+
+```bash
+pnpm db:migrate
+php apps/server/bin/test.php
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/smoke.mjs
+node tests/e2e/auth.mjs
+node tests/e2e/secret-scan.mjs
+```
+
+- PHP checks passed, including token length, token hashing, password verification, cookie flags, CSRF, throttle windows, generic login failure, and Origin rejection.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Auth e2e against PHP `127.0.0.1:18200` and MariaDB passed: two devices, refresh, PHP restart persistence, expiry, CSRF rejection, stable CSRF across session reads, idempotent logout, password-hash rotation, revoke all, worker version pin, worker revoke independent of the browser session, and browser/worker misuse.
+- Secret scan of `apps/web/dist`, `apps/server/public`, worker dist, and contracts dist found no password hashes, local fixture password, or raw secrets.
+- A later gap-fill closed CSRF rotation races, idempotency replay before authentication, logout-when-already-signed-out, mixed cookie-plus-worker requests, bfcache/401 revalidation, and public-path probes.
+
+### Partial A01
+
+Two clients authenticated with the correct password. A wrong password returned generic `Login failed` and HTTP 401. A revoked second-device cookie returned 401. An expired session returned 401. A successful login expires 14 days after issue (`2027-01-08` for a `2026-12-25` login). Refresh and PHP restart kept the same session until logout or revocation. There is no silent rolling expiry.
+
+### Partial A02
+
+Browser cookies were rejected on `GET /api/v1/worker/session`. A worker secret was rejected on `GET /api/v1/auth/session`. An enrolled worker secret succeeded only on the worker route. Browser logout and device revocation left the enrolled worker row unchanged. Browser expiry is not wired to worker or later execution state.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`.
+
+- Signed-out `/workspace` and `/settings` redirected to Login. Private navigation was not shown.
+- Wrong password showed `Login failed`.
+- Correct password opened Workspace.
+- Reload kept the session.
+- Settings listed devices, revoked one other device, and logged out. Logout returned to Login.
+- A second tab shared the same device session. Logout from that tab succeeded, and the first tab then required Login again.
+- Revoke all from Settings returned to Login.
+- Desktop and a 390-wide viewport both showed the login form and device controls. The revoke-all button measured 44px high.
+- API health on Settings remained `ok`.
+
+### Cookie, CSRF, throttle, and storage
+
+- Local HTTP cookies are HttpOnly, SameSite=Lax, path `/`. Secure is omitted on local HTTP because browsers drop Secure cookies there. The cookie builder sets Secure for HTTPS and for `APP_ENV=production`. HSTS is sent only when HTTPS is detected.
+- Mutations without Origin or CSRF returned 403.
+- Two `GET /auth/session` calls returned the same CSRF token, so a second tab can still mutate.
+- Six wrong passwords from one source produced five 401 responses and then 429. The local throttle window was cleared after that probe.
+- Public-root probes for `.env`, source, vendor, and migrations returned 404 and leaked no secrets.
+- `PRIVATE_STORAGE_PATH` is outside `apps/server/public`. Enrollment writes the worker secret to a private file and prints only the id and file reference.
+- `pnpm auth:rotate-sessions` revokes every browser session without changing the password.
+
+### Remaining limitations
+
+- Production HTTPS, HSTS on a real hostname, and production document-root denial remain unverified.
+- iPhone login was not run.
+- Local enrollment writes a private `file:` secret. The worker helper can also resolve a macOS `keychain:` reference; a live Keychain item was not created in this step.
+- Worker heartbeat, polling, and command execution are Step 06.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- iPhone login
+- Real-provider / Grok calls
+- Step 06 worker transport
+
+### Next
+
+Wait for the owner. Do not start Step 06 until the owner accepts this receipt.

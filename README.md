@@ -2,7 +2,7 @@
 
 Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
 
-This repository is at Step 04: monorepo layout, local development, and shared contracts. Login, worker enrollment, inventory, chat, workflows, push, uploads, and dictation are later steps.
+This repository is at Step 05: owner authentication and worker enrollment. Inventory, chat, workflows, push, uploads, and dictation are later steps.
 
 ## Requirements
 
@@ -19,6 +19,7 @@ pnpm install
 composer install --working-dir=apps/server
 cp .env.example .env
 # Replace every <placeholder> with local private values. Keep .env out of any public document root.
+# Generate APP_PASSWORD_HASH with: php apps/server/bin/hash-password.php
 docker compose up -d
 pnpm db:migrate
 pnpm dev:server
@@ -37,7 +38,11 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 | `pnpm dev:server` | Local PHP API on `127.0.0.1:8200` |
 | `pnpm db:migrate` | Apply versioned migrations |
 | `pnpm db:rollback` | Roll back the latest migration |
-| `pnpm worker:start` | Step 04 no-op worker CLI; exits cleanly |
+| `pnpm auth:hash` | Hash an owner password offline for `APP_PASSWORD_HASH` |
+| `pnpm auth:rotate-sessions` | Revoke every browser session after a suspected compromise |
+| `pnpm worker:enroll` | Enroll a worker and write its secret to private storage |
+| `pnpm worker:revoke -- --id=<installation-id>` | Revoke a worker independently of browser sessions |
+| `pnpm worker:start` | Enrollment-ready worker CLI; heartbeat arrives in Step 06 |
 | `pnpm worker:check` | Validate worker config; fails closed on missing placeholders |
 | `pnpm lint` | Lint web, worker, and contracts |
 | `pnpm typecheck` | Typecheck web, worker, and contracts |

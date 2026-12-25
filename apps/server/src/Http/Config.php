@@ -72,7 +72,19 @@ final class Config
 
     public function isValid(): bool
     {
-        return $this->missingRequired() === [];
+        if ($this->missingRequired() !== []) {
+            return false;
+        }
+        $hash = $this->get('APP_PASSWORD_HASH');
+        if (!\Agentator\Server\Auth\Password::isSupportedHash($hash)) {
+            return false;
+        }
+        $ttl = $this->get('AUTH_TTL_DAYS');
+        if ($ttl !== '14') {
+            return false;
+        }
+        $storage = $this->get('PRIVATE_STORAGE_PATH');
+        return is_string($storage) && str_starts_with($storage, '/') && !str_starts_with($storage, '<');
     }
 
     public function jsonBodyMaxBytes(): int

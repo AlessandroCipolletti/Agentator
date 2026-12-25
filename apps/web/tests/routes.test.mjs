@@ -13,6 +13,21 @@ test("placeholder routes are declared", async () => {
   }
 });
 
+test("login and device management screens exist", async () => {
+  const login = await readFile(resolve(root, "src/features/auth/LoginPage.tsx"), "utf8");
+  const devices = await readFile(resolve(root, "src/features/settings/DevicesPanel.tsx"), "utf8");
+  const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
+  assert.match(login, /type="password"/);
+  assert.equal(login.includes("signup"), false);
+  assert.match(devices, /Revoke all devices/);
+  assert.match(devices, /Log out/);
+  assert.match(client, /credentials: "include"/);
+  assert.equal(client.includes("localStorage"), false);
+  const auth = await readFile(resolve(root, "src/features/auth/AuthProvider.tsx"), "utf8");
+  assert.match(auth, /pageshow/);
+  assert.match(auth, /visibilitychange/);
+});
+
 test("select styling keeps the chevron inset", async () => {
   const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
   assert.match(css, /appearance:\s*none/);

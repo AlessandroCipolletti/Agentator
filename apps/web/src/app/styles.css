@@ -87,6 +87,7 @@ body {
 .nav-link:focus-visible,
 a:focus-visible,
 button:focus-visible,
+input:focus-visible,
 select:focus-visible,
 .main:focus-visible {
   outline: 3px solid var(--focus);
@@ -110,11 +111,44 @@ select:focus-visible,
   border-color: #8a2b2b;
 }
 
-button {
+button,
+input {
   min-height: var(--tap);
   min-width: var(--tap);
   padding: 8px 12px;
   font: inherit;
+}
+
+input {
+  width: min(100%, 28rem);
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.stack {
+  display: grid;
+  gap: 12px;
+  max-width: 36rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.device-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.device-list li {
+  border: 1px solid var(--line);
+  background: white;
+  padding: 12px;
 }
 
 select {

@@ -11,7 +11,8 @@ require $root . '/vendor/autoload.php';
 
 $config = Config::fromEnvFile(dirname($root, 2) . '/.env');
 if (!$config->isValid()) {
-    fwrite(STDERR, "Config invalid: " . implode(', ', $config->missingRequired()) . PHP_EOL);
+    $missing = $config->missingRequired();
+    fwrite(STDERR, "Config invalid" . ($missing === [] ? '' : ': ' . implode(', ', $missing)) . PHP_EOL);
     exit(1);
 }
 

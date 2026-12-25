@@ -1,5 +1,6 @@
 import { missingWorkerKeys } from "./config/index.js";
 import { describeAdapterBoundary, SIGNED_OFF_ADAPTER } from "./provider/index.js";
+import { describeSecurity } from "./security/index.js";
 
 const command = process.argv[2] ?? "check";
 
@@ -12,11 +13,12 @@ if (command === "check") {
   }
   console.log("worker check: config present");
   console.log(describeAdapterBoundary());
+  console.log(describeSecurity());
   process.exit(0);
 }
 
 if (command === "start") {
-  console.log("worker start: Step 04 no-op CLI. Full worker behavior is Step 06.");
+  console.log("worker start: Step 05 enrollment-ready CLI. Heartbeat and polling are Step 06.");
   console.log(`adapter boundary: ${SIGNED_OFF_ADAPTER}`);
   process.exit(0);
 }

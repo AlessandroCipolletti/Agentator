@@ -3,6 +3,10 @@ export const SCHEMA_VERSION = 1;
 export const JSON_BODY_MAX_BYTES = 65536;
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 export const REQUEST_ID_HEADER = "X-Request-Id";
+export const CSRF_HEADER = "X-CSRF-Token";
+export const AUTH_COOKIE = "agentator_session";
+export const AUTH_TTL_DAYS = 14;
+export const WORKER_ID_HEADER = "X-Worker-Id";
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
 
@@ -50,6 +54,26 @@ export type HealthData = {
   schemaVersion: number;
   database: "reachable" | "unreachable";
   config: "ok" | "invalid";
+};
+
+export type AuthSession = {
+  id: string;
+  deviceAlias: string;
+  issuedAt: string;
+  expiresAt: string;
+  lastUsedAt: string;
+  current?: boolean;
+};
+
+export type AuthSessionData = {
+  authenticated: boolean;
+  csrfToken?: string;
+  session?: AuthSession;
+  expiresAt?: string;
+};
+
+export type AuthDevicesData = {
+  devices: AuthSession[];
 };
 
 export type CursorPage<T> = {
@@ -126,4 +150,16 @@ export function isHealthData(value: unknown): value is HealthData {
     (health.database === "reachable" || health.database === "unreachable") &&
     (health.config === "ok" || health.config === "invalid")
   );
+}
+
+export function isAuthSessionData(value: unknown): value is AuthSessionData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.authenticated === "boolean";
+}
+
+export function isAuthDevicesData(value: unknown): value is AuthDevicesData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return Array.isArray(data.devices);
 }

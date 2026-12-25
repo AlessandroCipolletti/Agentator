@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentator.local/schemas/auth-session.schema.json",
+  "title": "AuthSessionData",
+  "type": "object",
+  "required": ["authenticated"],
+  "additionalProperties": true,
+  "properties": {
+    "authenticated": { "type": "boolean" },
+    "csrfToken": { "type": "string", "minLength": 1 },
+    "expiresAt": { "type": "string", "minLength": 1 }
+  }
+}

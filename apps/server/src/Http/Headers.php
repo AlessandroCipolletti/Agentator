@@ -30,6 +30,10 @@ final class Headers
             $headers['Content-Type'] = $server['CONTENT_TYPE'];
         }
 
+        if (isset($server['HTTP_COOKIE']) && is_string($server['HTTP_COOKIE']) && $server['HTTP_COOKIE'] !== '') {
+            $headers['Cookie'] = $server['HTTP_COOKIE'];
+        }
+
         return $headers;
     }
 

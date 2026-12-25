@@ -2,7 +2,7 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/login",
     label: "Login",
-    summary: "Password login arrives in Step 05. This screen does not authenticate or store a session.",
+    summary: "Password login for the single owner.",
   },
   {
     path: "/workspace",
@@ -32,6 +32,6 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/settings",
     label: "Settings",
-    summary: "Settings arrive later. This screen only reports API health for the local control plane.",
+    summary: "Manage this browser session and trusted devices. Worker setup details arrive later.",
   },
 ] as const;
