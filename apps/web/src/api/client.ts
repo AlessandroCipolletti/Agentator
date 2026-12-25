@@ -9,8 +9,11 @@ import {
   isHealthData,
   isProjectPage,
   isProjectRecord,
+  isMessageAcceptance,
   isSessionPage,
+  isSessionQueue,
   isSessionRecord,
+  isTranscriptPage,
   isWorkspaceData,
   type AuthDevicesData,
   type AuthSessionData,
@@ -18,8 +21,11 @@ import {
   type FolderInventoryItem,
   type HealthData,
   type CursorPage,
+  type MessageAcceptance,
   type ProjectRecord,
+  type SessionQueue,
   type SessionRecord,
+  type TranscriptMessage,
   type WorkspaceData,
 } from "@agentator/contracts";
 
@@ -198,6 +204,46 @@ export async function patchSession(id: string, body: Record<string, unknown>): P
   return mutateJson(`/api/v1/sessions/${id}`, body, isSessionRecord, "PATCH");
 }
 
+export async function fetchMessages(sessionId: string, after?: string | null): Promise<CursorPage<TranscriptMessage>> {
+  const params = new URLSearchParams({ limit: "50" });
+  if (after) params.set("after", after);
+  const response = await fetch(`/api/v1/sessions/${sessionId}/messages?${params}`, { credentials: "include" });
+  return parseEnvelope(response, isTranscriptPage);
+}
+
+export async function fetchAllMessages(sessionId: string): Promise<TranscriptMessage[]> {
+  const items: TranscriptMessage[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 40; page += 1) {
+    const result = await fetchMessages(sessionId, after);
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
+}
+
+export async function fetchQueue(sessionId: string): Promise<SessionQueue> {
+  const response = await fetch(`/api/v1/sessions/${sessionId}/queue`, { credentials: "include" });
+  return parseEnvelope(response, isSessionQueue);
+}
+
+export async function sendMessage(sessionId: string, body: Record<string, unknown>, idempotencyKey: string): Promise<MessageAcceptance> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/messages`, body, isMessageAcceptance, "POST", idempotencyKey);
+}
+
+export async function pauseSession(sessionId: string, expectedSessionRevision: number): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/pause`, { expectedSessionRevision }, isSessionRecord);
+}
+
+export async function resumeSession(sessionId: string, expectedSessionRevision: number): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/resume`, { expectedSessionRevision }, isSessionRecord);
+}
+
+export async function cancelSession(sessionId: string, body: Record<string, unknown>): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/cancel`, body, isSessionRecord);
+}
+
 export async function queueWorkspaceMutation(kind: "create-folder" | "clone", body: Record<string, unknown>): Promise<void> {
   await mutate(`/api/v1/workspace/${kind}`, body);
 }
@@ -211,10 +257,11 @@ async function mutateJson<T>(
   body: Record<string, unknown>,
   guard: (value: unknown) => value is T,
   method = "POST",
+  idempotencyKey?: string,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    [IDEMPOTENCY_HEADER]: crypto.randomUUID(),
+    [IDEMPOTENCY_HEADER]: idempotencyKey ?? crypto.randomUUID(),
   };
   if (csrfToken) {
     headers[CSRF_HEADER] = csrfToken;

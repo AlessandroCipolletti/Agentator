@@ -17,7 +17,7 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/conversation",
     label: "Conversation",
-    summary: "Frozen session scope. Transcripts arrive later.",
+    summary: "Minimal transcript, queue, and composer for a frozen session.",
   },
   {
     path: "/inbox",

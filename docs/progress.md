@@ -848,3 +848,137 @@ Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`.
 ### Next
 
 Wait for the owner. Do not start Step 08 until the owner accepts this receipt.
+
+## Step 08 — Persistent turns and minimal chat with fixture runtime
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 07 PASS. Steps 04–06 API, auth, queue, leases, and change cursor remain binding.  
+Scope completed: durable messages and turns, idempotent manual send, per-session FIFO queue, pause/resume/cancel, change-cursor polling, test-only fixture adapter, concurrency scheduler, and a minimal conversation UI.  
+Out of scope and not started: production Grok adapter, native context, billed turns, verified model catalogue, Plan Mode execution, native interactions, Git locking, workflows, attachments, dictation, Web Push, Step 09.
+
+PASS here means the Step 08 exit gate was met with fixture turns: three serial turns in one session, two concurrent sessions, durable transcript and queue after browser close, and stop/cancel plus queue statuses that match fixture execution. **This proves application plumbing only. It is not production Grok integration.**
+
+### Migration
+
+- Applied `20261225_0007_messages_turns`.
+- `messages` has a unique per-session sequence and a unique session/`clientMessageId` pair.
+- `turns` stores mode/model, status, timestamps, dispatch metadata, compact result/error/usage. Raw events are not stored.
+- Foreign keys do not cascade-delete execution history.
+- Schema version is 7.
+
+### Commands and results
+
+```bash
+pnpm db:migrate
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/turns.mjs
+node tests/e2e/secret-scan.mjs
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database and rotates the password fingerprint. PHP `8200` was started again afterward.
+- Contracts: 9 tests passed, including transcript, queue, and message-acceptance shapes.
+- Web: 5 tests passed, including conversation copy/pause/stop/draft/reduced-transcript assertions.
+- Worker: 15 tests passed, including the test-only fixture adapter.
+- PHP tests passed, including unique sequence, duplicate `clientMessageId`, FIFO, one active turn per session, pause, resume, cancel unsent, transcript redaction, HTTP send/pause/422, auth separation, archive keeping the transcript, and rejection of prompt edits.
+- Turns e2e passed: offline enqueue, three serial fixture turns, duplicate send, follow-up queued behind the active turn, cancel unsent, cancel of a running fixture turn, two concurrent sessions, two-client sequence sync, logout durability, and worker restart without duplicating completed assistant messages.
+- Secret scan of public and built assets passed after the production build.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200` and a fixture worker pointed at a temporary workspace, not the owner's real repositories.
+
+- Login succeeded. A global session accepted `Hello fixture turn`. The transcript showed the owner prompt, the fixture reply, duration, and nullable usage. Reload preserved the transcript.
+- Composer drafts survived reload. Two tabs showed the same sequence. Archive hid the session from the active list and kept the transcript. Restore returned the session to the active list.
+- Pause held a queued turn without cancelling it. Resume allowed that turn to finish. Stop/cancel of a running fixture turn recorded `cancelled` and left earlier completed work in the transcript.
+- With the worker stopped, a new prompt stayed queued, the session showed offline, and the UI did not claim that work had started. After the worker restarted, the queued turn ran once.
+- Desktop and a 390-wide viewport showed the composer, lifecycle fields, copy prompt, and copy result. Automation clipboard access was blocked, so copy used the selected-text fallback. Selects used `appearance: none`, `padding-right: 40px`, and an inset chevron. Reduced-motion emulation matched, and computed transition/animation durations were `0s`.
+- The conversation page states that the fixture runtime is test-only and is not production Grok proof.
+
+### Remaining limitations
+
+- Production Grok integration is still unproven. Real provider tests were not run in this step.
+- Native folder create/clone execution is Step 10 and was not claimed.
+- Awaiting-answer, permission, and plan-review states are reserved for later steps and were not faked.
+- Attachments and dictation remain disabled placeholders.
+- Production HTTPS, HSTS on a real hostname, and a physical iPhone were not run.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Real-provider / Grok calls
+- Native create/clone execution
+- Live Step 02 Seatbelt/Docker agent confinement, because no production Grok turn was dispatched
+
+### Next
+
+Wait for the owner. Do not start Step 09 until the owner accepts this receipt.
+
+## Step 08 control pass
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Scope completed: a second control pass against the Step 08 plan, masterplan sections 6/10/15/16, and the current code. Remaining in-scope gaps were closed without starting Step 09.
+
+PASS here still means fixture application plumbing only. **This is not production Grok integration.**
+
+### Gaps closed
+
+- Message sequence assignment now uses bound SQL parameters.
+- `MAX_CONCURRENT_SESSIONS` limits claimed `session.turn` commands. Inventory refresh and fixture echo no longer consume that session budget.
+- The first manual prompt auto-titles a default `Global session` or `New session`.
+- Owner transcript rows no longer show turn usage. Usage, duration, and compact errors stay on the assistant result.
+- Queued work is labeled as queued. The UI claims a fixture turn is in progress only while the session is running and the worker is online.
+- Cancelled unsent items are listed, not only summarized.
+- Send, pause, resume, and cancel reload the current session revision, keep the same idempotency key on send retry, and show a recovery error if the request fails.
+- Composer model and native mode restore from the session defaults after reload.
+- Change-cursor polling still full-reloads the conversation and honors `resyncRequired`.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/turns.mjs
+node tests/e2e/secret-scan.mjs
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database. PHP `8200` was started again afterward.
+- PHP tests also covered owner-versus-assistant usage, inventory not consuming the session claim budget, cancel-active control messages, auto-title, scripted fixture failure, and uncertain terminal status.
+- Worker tests covered `FIXTURE_UNCERTAIN`.
+- Turns e2e also covered fixture journal receipts, queue durability across logout, queued work after worker restart, and a scripted fixture failure.
+- Secret scan of public and built assets passed after the production build.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with PHP `8200` and a fixture worker pointed at a temporary workspace.
+
+- A new untitled global session auto-titled from `Control pass first prompt`. While that prompt was queued, the page said the work had not started. After claim, it showed the fixture turn in progress.
+- The owner prompt had no usage line. The assistant result showed duration and usage. Pause held a queued follow-up. Cancel unsent listed `cancelled: Follow-up while busy`. Resume returned the session to idle.
+- A later plan-mode send restored `plan` after reload. The draft `draft survives control pass reload` survived reload.
+- Copy prompt and copy result used the selected-text fallback because automation clipboard access was blocked. Desktop and a mobile viewport showed the composer, cancelled-unsent list, and inset select chevrons. Reduced-motion emulation matched, and computed transition/animation durations were `0s`. The UI font remained the required sans-serif stack.
+
+### Remaining limitations
+
+- Production Grok integration is still unproven. Real provider tests were not run.
+- Claim currently marks a turn `running` as soon as the online worker leases it. `claimed` and `dispatching` remain in the turn state machine for later adapter work.
+- A production worker without a real adapter fails a claimed `session.turn` with `adapter_unavailable`.
+- Native folder create/clone execution, awaiting states, attachments, dictation, production HTTPS, a physical iPhone, and live Seatbelt/Docker agent confinement were not run.
+- No commit was created. Owner authorization is required.
+
+### Next
+
+Wait for the owner. Do not start Step 09 until the owner accepts this receipt.

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   clearApiState,
   fetchSession,
@@ -32,8 +32,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const authenticatedRef = useRef(false);
 
   const clearPrivateState = useCallback(() => {
+    authenticatedRef.current = false;
     clearApiState();
     clearPrivateCache();
     setAuthenticated(false);
@@ -44,11 +46,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const data = await fetchSession();
+      authenticatedRef.current = true;
       setAuthenticated(true);
       setSession(data.session ?? null);
       setError(null);
     } catch {
-      clearPrivateState();
+      clearApiState();
+      setAuthenticated(false);
+      setSession(null);
     } finally {
       setLoading(false);
     }
@@ -56,7 +61,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      clearPrivateState();
+      if (authenticatedRef.current) {
+        clearPrivateState();
+      }
     });
     void refresh();
     const onPageShow = (event: PageTransitionEvent) => {
@@ -82,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const data = await loginRequest(password, deviceAlias());
+      authenticatedRef.current = true;
       setAuthenticated(true);
       setSession(data.session ?? null);
       return true;

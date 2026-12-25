@@ -9,6 +9,8 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
+Step 08 stores durable messages and turns. A manual send creates one owner message, one turn, and one `session.turn` command in the same transaction. Per-session FIFO keeps follow-ups queued behind the active turn. Pause waits for a safe turn boundary. Stop/cancel is a separate action and does not roll back completed work. `MAX_CONCURRENT_SESSIONS` limits claimed session turns; inventory and fixture echo commands do not consume that session budget. The conversation UI shows a reduced transcript: owner text, final assistant text, status, duration, compact errors, and nullable usage. Diffs, terminal output, tool logs, deltas, and thinking are not stored. Schema version 7 adds `messages`, `turns`, and worker control messages. The fixture adapter runs only when `FIXTURE_ADAPTER=1`. A production worker without a real adapter refuses Grok work. This fixture runtime proves application plumbing only.
+
 Step 07 stores projects, project roots, and session scope snapshots. A project session freezes the selected roots at creation. A global session uses the registered workspace and does not grant that workspace root to project sessions. Existing snapshots stay unchanged until an explicit idle rebind. Rebind requires an idle session, an online worker, and a recent inventory. Archive is reversible and does not delete sources or session history. Schema version 6 adds a unique primary-root slot and a session worker foreign key. Folder create and clone commands can be queued, but native execution waits for a later step. Browser authentication expiry never drives execution state.
 
 ## Standing API and data rules
@@ -29,9 +31,9 @@ Step 07 stores projects, project roots, and session scope snapshots. A project s
 
 ## Later tables
 
-Created through Step 07: auth_sessions, workers, idempotency_records, audit_events, login_throttle, auth_meta, workspaces, folder_inventory, commands, changes, execution_receipts, worker_events, projects, project_roots, sessions.
+Created through Step 08: auth_sessions, workers, idempotency_records, audit_events, login_throttle, auth_meta, workspaces, folder_inventory, commands, changes, execution_receipts, worker_events, projects, project_roots, sessions, messages, turns, control_messages.
 
-Still later: messages, turns, workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, interactions, attachments, credentials_metadata, usage_records, push_subscriptions, notifications, notification_outbox.
+Still later: workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, interactions, attachments, credentials_metadata, usage_records, push_subscriptions, notifications, notification_outbox.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

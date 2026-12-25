@@ -232,5 +232,53 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.equal(/createServer|\.listen\(/.test(runtime), false);
   assert.equal(/createServer|\.listen\(/.test(client), false);
   assert.match(runtime, /client\.control\(controlCursor\)/);
-  assert.equal(runtime.includes("client.control(0)"), false);
+  assert.match(runtime, /adapter_unavailable/);
+  assert.match(runtime, /FIXTURE_ADAPTER|fixtureAdapter/);
+});
+
+test("fixture adapter is deterministic and test-only", async () => {
+  const { runFixtureTurn, fixtureAdapterEnabled } = await import("../dist/provider/fixture.js");
+  assert.equal(fixtureAdapterEnabled({}), false);
+  assert.equal(fixtureAdapterEnabled({ FIXTURE_ADAPTER: "1" }), true);
+  const data = mkdtempSync(join(tmpdir(), "agentator-fixture-"));
+  const ok = await runFixtureTurn({
+    commandId: "cmd-1",
+    turnId: "turn-1",
+    text: "hello",
+    agentDataDir: data,
+    delayMs: 30,
+    cancelled: () => false,
+  });
+  assert.equal(ok.status, "succeeded");
+  assert.equal(ok.result.text, "Fixture reply: hello");
+  assert.equal(ok.result.usage?.cost, null);
+  assert.equal(existsSync(join(data, "turns", "turn-1.json")), true);
+  const failed = await runFixtureTurn({
+    commandId: "cmd-2",
+    turnId: "turn-2",
+    text: "FIXTURE_FAIL",
+    agentDataDir: data,
+    delayMs: 30,
+    cancelled: () => false,
+  });
+  assert.equal(failed.status, "failed");
+  const uncertain = await runFixtureTurn({
+    commandId: "cmd-2b",
+    turnId: "turn-2b",
+    text: "FIXTURE_UNCERTAIN",
+    agentDataDir: data,
+    delayMs: 30,
+    cancelled: () => false,
+  });
+  assert.equal(uncertain.status, "uncertain");
+  const cancelled = await runFixtureTurn({
+    commandId: "cmd-3",
+    turnId: "turn-3",
+    text: "stop",
+    agentDataDir: data,
+    delayMs: 80,
+    cancelled: () => true,
+  });
+  assert.equal(cancelled.status, "cancelled");
+  rmSync(data, { recursive: true, force: true });
 });

@@ -4,6 +4,7 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
+import { fixtureAdapterEnabled, runFixtureTurn } from "./provider/fixture.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
@@ -44,6 +45,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
   let controlCursor = 0;
   let lastInventoryAt = 0;
   let suggestedPollMs = config.pollIntervalMs || 2500;
+  const cancelledTurns = new Set<string>();
 
   const stop = () => {
     stopping = true;
@@ -70,11 +72,12 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
+        rememberControl(control, cancelledTurns);
       } catch {
         // the main loop records poll failures
       }
     })();
-  }, Math.max(1000, config.pollIntervalMs || 2500));
+  }, Math.max(250, Math.min(1000, config.pollIntervalMs || 2500)));
 
   try {
     const started = await client.heartbeat({
@@ -106,7 +109,13 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
+        rememberControl(control, cancelledTurns);
         await flushOutbox(client, journal, epoch);
+        if (config.fixtureAdapter || fixtureAdapterEnabled()) {
+          const liveControl = await client.control(controlCursor);
+          controlCursor = Number(liveControl.nextCursor ?? controlCursor);
+          rememberControl(liveControl, cancelledTurns);
+        }
         if (Date.now() - lastInventoryAt >= 30000) {
           await client.inventory(scanWorkspace(workspaceRoot, journal));
           lastInventoryAt = Date.now();
@@ -116,16 +125,22 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           suggestedPollMs = claimed.nextPollIntervalMs;
         }
         const commands = Array.isArray(claimed.commands) ? (claimed.commands as ClaimedCommand[]) : [];
-        for (const command of commands) {
+        if (commands.length > 0) {
           idle = false;
-          await runCommand({
-            command,
-            client,
-            journal,
-            epoch,
-            workspaceRoot,
-            agentDataDir: config.agentDataDir,
-          });
+          await Promise.all(
+            commands.map((command) =>
+              runCommand({
+                command,
+                client,
+                journal,
+                epoch,
+                workspaceRoot,
+                agentDataDir: config.agentDataDir,
+                fixtureAdapter: config.fixtureAdapter || fixtureAdapterEnabled(),
+                cancelledTurns,
+              }),
+            ),
+          );
         }
         failures = 0;
       } catch (error) {
@@ -159,9 +174,11 @@ async function runCommand(options: {
   epoch: number;
   workspaceRoot: string;
   agentDataDir: string;
+  fixtureAdapter: boolean;
+  cancelledTurns: Set<string>;
 }): Promise<void> {
   const existing = options.journal.getDispatch(options.command.id);
-  if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected") {
+  if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected" || existing?.state === "cancelled") {
     if (existing.receipt) {
       options.journal.enqueueEvent(existing.dispatchId, JSON.parse(existing.receipt) as unknown);
     }
@@ -183,23 +200,55 @@ async function runCommand(options: {
   });
   await options.client.renew(options.command.id, options.command.fencingGeneration);
 
-  const executed = executeFixtureCommand({
-    type: options.command.type,
-    payload: options.command.payload ?? {},
-    workspaceRoot: options.workspaceRoot,
-    agentDataDir: options.agentDataDir,
-    journal: options.journal,
-    commandId: options.command.id,
-  });
-  if (executed.folders) {
-    await options.client.inventory(executed.folders);
+  let executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown>; folders?: unknown };
+  if (options.command.type === "session.turn") {
+    const turnId = typeof options.command.payload.turnId === "string" ? options.command.payload.turnId : options.command.id;
+    if (!options.fixtureAdapter) {
+      executed = {
+        status: "failed",
+        result: { text: null, error: "adapter_unavailable", terminal: "failed", retryable: false },
+        receipt: { commandId: options.command.id, executed: false, reason: "adapter_unavailable" },
+      };
+    } else {
+      try {
+        const liveControl = await options.client.control(0);
+        rememberControl(liveControl, options.cancelledTurns);
+      } catch {
+        // cancel can still arrive from the control timer
+      }
+      const envDelay = Number(process.env.FIXTURE_DELAY_MS ?? "");
+      const delayMs = typeof options.command.payload.delayMs === "number"
+        ? options.command.payload.delayMs
+        : (Number.isFinite(envDelay) && envDelay > 0 ? envDelay : 250);
+      const turn = await runFixtureTurn({
+        commandId: options.command.id,
+        turnId,
+        text: typeof options.command.payload.text === "string" ? options.command.payload.text : "",
+        agentDataDir: options.agentDataDir,
+        delayMs,
+        cancelled: () => options.cancelledTurns.has(turnId),
+      });
+      executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+    }
+  } else {
+    executed = executeFixtureCommand({
+      type: options.command.type,
+      payload: options.command.payload ?? {},
+      workspaceRoot: options.workspaceRoot,
+      agentDataDir: options.agentDataDir,
+      journal: options.journal,
+      commandId: options.command.id,
+    });
+    if (executed.folders) {
+      await options.client.inventory(executed.folders as never);
+    }
   }
   const event = {
     eventId: dispatchId,
     commandId: options.command.id,
     fencingGeneration: options.command.fencingGeneration,
     attempt: options.command.attempt,
-    status: executed.status,
+    status: executed.status === "uncertain" ? "failed" : executed.status,
     result: executed.result,
     receipt: executed.receipt,
   };
@@ -236,6 +285,17 @@ async function reconcile(client: ControlPlaneClient, journal: WorkerJournal, epo
     await client.reconcile(receipts, epoch);
   }
   await flushOutbox(client, journal, epoch);
+}
+
+function rememberControl(control: Record<string, unknown>, cancelledTurns: Set<string>): void {
+  const messages = Array.isArray(control.messages) ? control.messages : [];
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    const item = message as { kind?: unknown; turnId?: unknown };
+    if (item.kind === "cancel" && typeof item.turnId === "string") {
+      cancelledTurns.add(item.turnId);
+    }
+  }
 }
 
 function sleep(ms: number, stopped: () => boolean): Promise<void> {

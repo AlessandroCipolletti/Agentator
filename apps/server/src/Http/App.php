@@ -19,6 +19,7 @@ use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\CommandQueue;
 use Agentator\Server\Session\ConversationService;
+use Agentator\Server\Session\TurnService;
 use Agentator\Server\Storage\PrivateStorage;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
@@ -103,6 +104,7 @@ final class App
         $inventory = new InventoryService($pdo, $changes);
         $projects = new ProjectService($pdo, $changes, $inventory);
         $conversations = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
+        $turns = new TurnService($pdo, $changes);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -124,7 +126,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -164,7 +166,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -256,6 +258,7 @@ final class App
         InventoryService $inventory,
         ChangeLog $changes,
         AuditLog $audit,
+        TurnService $turns,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -327,10 +330,15 @@ final class App
 
         if ($method === 'GET' && $path === '/api/v1/worker/control') {
             $cursor = isset($query['cursor']) ? (int) $query['cursor'] : 0;
+            $messages = $turns->controlSince($workerId, $cursor);
+            $nextCursor = $cursor;
+            foreach ($messages as $message) {
+                $nextCursor = max($nextCursor, (int) ($message['cursor'] ?? $nextCursor));
+            }
             return new ApiResult(
                 Envelope::success([
-                    'messages' => [],
-                    'nextCursor' => $cursor,
+                    'messages' => $messages,
+                    'nextCursor' => $nextCursor,
                     'nextPollIntervalMs' => 2500,
                 ], $requestId),
                 200,
@@ -348,6 +356,9 @@ final class App
                     continue;
                 }
                 $accepted = $queue->acceptEvent($workerId, $epoch, $event);
+                if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false) {
+                    $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
+                }
                 if (($accepted['reason'] ?? '') === 'stale_epoch' || ($accepted['reason'] ?? '') === 'stale_fence') {
                     $audit->record('worker_event', 'worker', 'rejected', 'command', (string) ($event['commandId'] ?? ''), [
                         'reason' => $accepted['reason'],
@@ -361,8 +372,18 @@ final class App
         if ($method === 'POST' && $path === '/api/v1/worker/reconcile') {
             $receipts = isset($parsed['receipts']) && is_array($parsed['receipts']) ? $parsed['receipts'] : [];
             $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
+            $resolved = $queue->reconcile($workerId, $epoch, $receipts);
+            foreach ($receipts as $receipt) {
+                if (!is_array($receipt) || !isset($receipt['event']) || !is_array($receipt['event'])) {
+                    continue;
+                }
+                $commandId = isset($receipt['commandId']) && is_string($receipt['commandId']) ? $receipt['commandId'] : '';
+                if ($commandId !== '') {
+                    $turns->applyAcceptedEvent($commandId, $receipt['event']);
+                }
+            }
             return new ApiResult(
-                Envelope::success(['resolved' => $queue->reconcile($workerId, $epoch, $receipts)], $requestId),
+                Envelope::success(['resolved' => $resolved], $requestId),
                 200,
                 $requestId,
             );
@@ -392,6 +413,7 @@ final class App
         ConversationService $conversations,
         ChangeLog $changes,
         AuditLog $audit,
+        TurnService $turns,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -556,6 +578,7 @@ final class App
                 $conversations,
                 $queue,
                 $audit,
+                $turns,
             );
             if ($handled !== null) {
                 return $handled;
@@ -598,6 +621,7 @@ final class App
         ConversationService $conversations,
         CommandQueue $queue,
         AuditLog $audit,
+        TurnService $turns,
     ): ?ApiResult {
         try {
             if ($method === 'GET' && $path === '/api/v1/projects') {
@@ -642,11 +666,58 @@ final class App
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
                 }
                 if ($method === 'GET') {
-                    return new ApiResult(Envelope::success($session, $requestId), 200, $requestId);
+                    return new ApiResult(Envelope::success($turns->projection($session), $requestId), 200, $requestId);
                 }
                 if ($method === 'PATCH') {
                     $updated = $conversations->patch($matches[1], $parsed);
                     $audit->record('session_patch', 'owner', 'ok', 'session', $matches[1]);
+                    return new ApiResult(Envelope::success($turns->projection($updated), $requestId), 200, $requestId);
+                }
+            }
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel)$#', $path, $matches) === 1) {
+                $session = $conversations->get($matches[1]);
+                if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                $action = $matches[2];
+                if ($method === 'GET' && $action === 'messages') {
+                    return new ApiResult(Envelope::success($turns->messages($matches[1], $query), $requestId), 200, $requestId);
+                }
+                if ($method === 'POST' && $action === 'messages') {
+                    try {
+                        $accepted = $turns->send($session, $parsed);
+                    } catch (\InvalidArgumentException $error) {
+                        if ($error->getMessage() === 'workflow_unsupported') {
+                            return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
+                        }
+                        throw $error;
+                    }
+                    $fresh = $conversations->get($matches[1]);
+                    if (is_array($fresh)) {
+                        $accepted['session'] = $turns->projection($fresh);
+                    }
+                    $audit->record('message_send', 'owner', 'ok', 'session', $matches[1]);
+                    return new ApiResult(Envelope::success($accepted, $requestId), 200, $requestId);
+                }
+                if ($method === 'GET' && $action === 'queue') {
+                    return new ApiResult(Envelope::success($turns->queue($matches[1]), $requestId), 200, $requestId);
+                }
+                if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel'], true)) {
+                    if (!isset($parsed['expectedSessionRevision']) && !isset($parsed['expectedRevision'])) {
+                        return Envelope::failure('invalid', 'expectedSessionRevision is required', false, $requestId);
+                    }
+                    $expected = (int) ($parsed['expectedSessionRevision'] ?? $parsed['expectedRevision']);
+                    if ($expected !== (int) $session['revision']) {
+                        return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                    }
+                    match ($action) {
+                        'pause' => $turns->pause($session),
+                        'resume' => $turns->resume($session),
+                        default => $turns->cancel($session, $parsed),
+                    };
+                    $fresh = $conversations->get($matches[1]) ?? $session;
+                    $updated = $turns->projection($fresh);
+                    $audit->record('session_' . $action, 'owner', 'ok', 'session', $matches[1]);
                     return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
                 }
             }
@@ -671,6 +742,9 @@ final class App
             $reason = $error->getMessage();
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
+            }
+            if ($reason === 'workflow_unsupported') {
+                return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
             }
             return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $reason]);
         }

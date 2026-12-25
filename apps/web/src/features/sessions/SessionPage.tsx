@@ -1,7 +1,34 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { ProjectRecord, SessionRecord, WorkspaceData } from "@agentator/contracts";
-import { createSession, fetchConversation, fetchProject, fetchWorkspace, patchSession } from "../../api/client";
+import type { ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
+import {
+  cancelSession,
+  createSession,
+  fetchAllMessages,
+  fetchChanges,
+  fetchConversation,
+  fetchProject,
+  fetchQueue,
+  fetchWorkspace,
+  patchSession,
+  pauseSession,
+  resumeSession,
+  sendMessage,
+} from "../../api/client";
+
+const DRAFT_PREFIX = "agentator.draft.";
+
+function draftKey(sessionId: string): string {
+  return `${DRAFT_PREFIX}${sessionId}`;
+}
+
+function readDraft(sessionId: string): string {
+  try {
+    return localStorage.getItem(draftKey(sessionId)) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export function SessionPage() {
   const { sessionId } = useParams();
@@ -10,11 +37,51 @@ export function SessionPage() {
   const [session, setSession] = useState<SessionRecord | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const [messages, setMessages] = useState<TranscriptMessage[]>([]);
+  const [queue, setQueue] = useState<SessionQueue | null>(null);
   const [title, setTitle] = useState("");
+  const [draft, setDraft] = useState("");
+  const [modelId, setModelId] = useState("fixture");
+  const [mode, setMode] = useState("agent");
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [pendingClientId, setPendingClientId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [copyFallback, setCopyFallback] = useState<string | null>(null);
+  const cursorRef = useRef(0);
+  const composerSessionRef = useRef<string | null>(null);
+  const loadedTitleRef = useRef("");
 
   const createProjectId = search.get("projectId");
+
+  async function loadSession(id: string) {
+    const loaded = await fetchConversation(id);
+    setSession(loaded);
+    setTitle((current) => (current === "" || current === loadedTitleRef.current ? loaded.title : current));
+    loadedTitleRef.current = loaded.title;
+    if (composerSessionRef.current !== loaded.id) {
+      composerSessionRef.current = loaded.id;
+      setMode(loaded.mode === "plan" ? "plan" : "agent");
+      setModelId(loaded.model && loaded.model !== "" ? loaded.model : "fixture");
+    }
+    if (loaded.projectId) {
+      setProject(await fetchProject(loaded.projectId));
+    } else {
+      setProject(null);
+    }
+    setMessages(await fetchAllMessages(id));
+    setQueue(await fetchQueue(id));
+  }
+
+  function requestError(caught: unknown, fallback: string): string {
+    const reason = (caught as Error & { reason?: string }).reason;
+    const message = caught instanceof Error ? caught.message : "";
+    if (reason) return `${fallback} (${reason}).`;
+    if (message && message !== "Response data was invalid") return `${fallback}: ${message}`;
+    return fallback;
+  }
 
   useEffect(() => {
     const loadWorkspace = () =>
@@ -25,29 +92,45 @@ export function SessionPage() {
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadWorkspace();
     }, 4000);
-    return () => window.clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadWorkspace();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   useEffect(() => {
     if (!sessionId) return;
+    setDraft(readDraft(sessionId));
     const load = () =>
-      fetchConversation(sessionId)
-        .then((loaded) => {
-          setSession(loaded);
-          setTitle((current) => (current === "" || current === loaded.title ? loaded.title : current));
-          if (loaded.projectId) {
-            return fetchProject(loaded.projectId).then(setProject);
-          }
-          setProject(null);
-          return undefined;
-        })
-        .catch(() => setError("Session could not be loaded."));
+      loadSession(sessionId).catch(() => setError("Session could not be loaded."));
     void load();
+    const active = session?.state === "queued" || session?.state === "running" || session?.state === "paused";
+    const interval = active ? 2500 : 8000;
     const timer = window.setInterval(() => {
-      if (!document.hidden) void load();
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [sessionId]);
+      if (document.hidden) return;
+      void fetchChanges(cursorRef.current)
+        .then((changes) => {
+          cursorRef.current = changes.nextCursor;
+          if (changes.resyncRequired) {
+            cursorRef.current = changes.nextCursor;
+          }
+          return load();
+        })
+        .catch(() => load());
+    }, interval);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [sessionId, session?.state]);
 
   useEffect(() => {
     if (sessionId || !createProjectId) {
@@ -58,6 +141,25 @@ export function SessionPage() {
       .then(setProject)
       .catch(() => setError("Project could not be loaded."));
   }, [sessionId, createProjectId]);
+
+  const snapshot = session?.scopeSnapshot;
+  const running = session ? !["idle", "ready"].includes(session.state) : false;
+  const reachability = workspace?.worker?.reachability ?? "offline";
+  const canRebind = !!session && !running && session.archivedAt === null && reachability === "online";
+  const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
+  const canCreate =
+    !createProjectId || (!!project && project.archivedAt === null && !project.brokenRoots && (project.roots ?? []).every((root) => root.status === "available"));
+  const showRunning = reachability === "online" && session?.state === "running";
+  const showQueued = session?.state === "queued";
+
+  const lifecycle = useMemo(() => {
+    if (!session) return null;
+    return {
+      completed: session.completedCount ?? 0,
+      queued: session.queuedCount ?? 0,
+      promptCount: session.promptCountKnown === false ? "unknown" : String(session.promptCount ?? 0),
+    };
+  }, [session]);
 
   async function create() {
     try {
@@ -84,13 +186,116 @@ export function SessionPage() {
     }
   }
 
-  const snapshot = session?.scopeSnapshot;
-  const running = session ? session.state !== "idle" && session.state !== "ready" : false;
-  const reachability = workspace?.worker?.reachability ?? "offline";
-  const canRebind = !!session && !running && session.archivedAt === null && reachability === "online";
-  const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
-  const canCreate =
-    !createProjectId || (!!project && project.archivedAt === null && !project.brokenRoots && (project.roots ?? []).every((root) => root.status === "available"));
+  async function send() {
+    if (!session || sending || draft.trim() === "") return;
+    const key = pendingKey ?? crypto.randomUUID();
+    const clientMessageId = pendingClientId ?? crypto.randomUUID();
+    setPendingKey(key);
+    setPendingClientId(clientMessageId);
+    setSending(true);
+    const payload = {
+      text: draft,
+      selection: { kind: "native", mode },
+      model: { id: modelId, speed: "standard" },
+      attachmentIds: [],
+      clientMessageId,
+    };
+    try {
+      const fresh = await fetchConversation(session.id);
+      await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
+      setDraft("");
+      localStorage.removeItem(draftKey(session.id));
+      setPendingKey(null);
+      setPendingClientId(null);
+      await loadSession(session.id);
+      setError(null);
+    } catch (caught) {
+      const status = (caught as Error & { status?: number }).status;
+      try {
+        const fresh = await fetchConversation(session.id);
+        setSession(fresh);
+        if (status === 409) {
+          await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
+          setDraft("");
+          localStorage.removeItem(draftKey(session.id));
+          setPendingKey(null);
+          setPendingClientId(null);
+          await loadSession(session.id);
+          setError(null);
+          return;
+        }
+      } catch {
+        // keep the original failure and the same idempotency key
+      }
+      setError(requestError(caught, "Send failed. Retry uses the same idempotency key"));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function mutateControl(
+    action: "pause" | "resume" | "cancel" | "cancel-unsent",
+    turnId?: string,
+  ) {
+    if (!session) return;
+    try {
+      const fresh = await fetchConversation(session.id);
+      if (action === "pause") {
+        await pauseSession(fresh.id, fresh.revision);
+      } else if (action === "resume") {
+        await resumeSession(fresh.id, fresh.revision);
+      } else if (action === "cancel-unsent") {
+        await cancelSession(fresh.id, {
+          expectedSessionRevision: fresh.revision,
+          cancelUnsent: true,
+          cancelActive: false,
+          turnIds: turnId ? [turnId] : [],
+        });
+      } else {
+        await cancelSession(fresh.id, {
+          expectedSessionRevision: fresh.revision,
+          cancelUnsent: true,
+          cancelActive: true,
+        });
+      }
+      await loadSession(session.id);
+      setError(null);
+    } catch (caught) {
+      setError(requestError(caught, "The queue control request failed. Reload and retry"));
+      await loadSession(session.id).catch(() => undefined);
+    }
+  }
+
+  async function copyText(label: string, value: string) {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("clipboard");
+      }
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      setCopyFallback(null);
+      setError(null);
+      return;
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = value;
+      area.setAttribute("readonly", "true");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      const copiedOk = document.execCommand("copy");
+      document.body.removeChild(area);
+      if (copiedOk) {
+        setCopied(label);
+        setCopyFallback(null);
+        setError(null);
+        return;
+      }
+      setCopyFallback(value);
+      setError("Clipboard is unavailable. The text is selected below so you can copy it.");
+    }
+  }
 
   return (
     <section className="stack">
@@ -100,11 +305,13 @@ export function SessionPage() {
           <p>{error}</p>
         </div>
       ) : null}
-      <p>Transcripts arrive later. This screen stores the frozen scope and does not start an agent.</p>
       <p>
         Worker status: <strong>{reachability}</strong>
-        {reachability !== "online" ? ". Rebind waits until the Mac is online. Session create still uses the last inventory." : "."}
+        {reachability !== "online"
+          ? `. Last heartbeat is shown. Queue length is ${session?.queuedCount ?? 0}. Work is not claimed as started while the Mac is offline.`
+          : "."}
       </p>
+      {workspace?.worker?.lastHeartbeatAt ? <p>Last heartbeat: {workspace.worker.lastHeartbeatAt}</p> : <p>Last heartbeat: never</p>}
       {!session && createProjectId ? (
         <p>
           Project: {project ? <Link to={`/project/${project.id}`}>{project.name}</Link> : createProjectId}
@@ -123,16 +330,27 @@ export function SessionPage() {
       ) : null}
       {session ? (
         <>
-          <p>State: {session.state}</p>
-          <p>
-            Project: {session.projectId ? <Link to={`/project/${session.projectId}`}>{project?.name ?? session.projectId}</Link> : "global"}
-          </p>
-          <p>Model: {session.model ?? "default"}</p>
-          <p>Mode: {session.mode ?? "default"}</p>
-          <p>Created: {session.createdAt}</p>
-          <p>Last activity: {session.lastActivityAt}</p>
-          <p>Revision: {session.revision}</p>
-          {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
+          <div className="lifecycle">
+            <p>State: {reachability !== "online" && session.state !== "idle" ? "offline" : session.state}</p>
+            <p>
+              Project: {session.projectId ? <Link to={`/project/${session.projectId}`}>{project?.name ?? session.projectId}</Link> : "global"}
+            </p>
+            <p>Created: {session.createdAt}</p>
+            <p>Last activity: {session.lastActivityAt}</p>
+            <p>Active model: {session.currentModel ?? session.model ?? "default"}</p>
+            <p>Current mode: {session.mode ?? "agent"}</p>
+            <p>
+              Completed / queued: {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
+            </p>
+            <p>Prompt count: {lifecycle?.promptCount ?? "unknown"}</p>
+            <p>Current prompt: {session.currentPromptTitle ?? "none"}</p>
+            <p>Current phase: {session.currentPhase ?? session.state}</p>
+            <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
+            <p>Blocked reason: {session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</p>
+            {showRunning ? <p>Fixture turn in progress.</p> : null}
+            {showQueued ? <p>Work is queued. It has not started.</p> : null}
+            {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
+          </div>
           <p>Scope kind: {snapshot?.kind}</p>
           <p>Primary root: {primaryRoot ? `${primaryRoot.relativePath} (${snapshot?.primaryRootId})` : snapshot?.primaryRootId}</p>
           <p>Scope revision: {session.scopeRevision}</p>
@@ -171,6 +389,129 @@ export function SessionPage() {
               </label>
             </>
           ) : null}
+
+          <h2>Transcript</h2>
+          <p>This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
+          {messages.length === 0 ? <p>No messages yet.</p> : null}
+          <ul className="device-list">
+            {messages.map((message) => (
+              <li key={message.id} className="transcript-item">
+                <p>
+                  #{message.sequence} {message.role} · {message.finalStatus ?? "accepted"} · {message.createdAt}
+                  {message.durationMs != null ? ` · ${message.durationMs} ms` : ""}
+                </p>
+                <p>{message.content}</p>
+                {message.errorSummary ? <p>Error: {message.errorSummary}</p> : null}
+                {message.role === "assistant" ? (
+                  message.usage ? <p>Usage: {JSON.stringify(message.usage)}</p> : <p>Usage: not reported</p>
+                ) : null}
+                <button type="button" onClick={() => void copyText(message.id, message.content)}>
+                  {message.role === "owner" ? "Copy prompt" : "Copy result"}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {copied ? <p>Copied.</p> : null}
+          {copyFallback ? (
+            <label>
+              Selected text
+              <textarea readOnly value={copyFallback} onFocus={(event) => event.currentTarget.select()} />
+            </label>
+          ) : null}
+
+          <h2>Queue</h2>
+          {queue?.active ? (
+            <p className="queue-item">
+              Active: {queue.active.status} · {queue.active.prompt}
+              {queue.active.durationMs != null ? ` · ${queue.active.durationMs} ms` : ""}
+              {queue.active.errorSummary ? ` · ${queue.active.errorSummary}` : ""}
+              {queue.active.usage ? ` · usage recorded` : ""}
+            </p>
+          ) : (
+            <p>No active turn.</p>
+          )}
+          <ol>
+            {(queue?.pending ?? []).map((item) => (
+              <li key={item.id}>
+                {item.status}: {item.prompt}
+                <button type="button" onClick={() => void mutateControl("cancel-unsent", item.id)}>
+                  Cancel unsent
+                </button>
+              </li>
+            ))}
+          </ol>
+          {(queue?.cancelledUnsent ?? []).length > 0 ? (
+            <>
+              <p>Cancelled unsent items remain visible and were not executed.</p>
+              <ul>
+                {(queue?.cancelledUnsent ?? []).map((item) => (
+                  <li key={item.id}>
+                    {item.status}: {item.prompt}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+
+          <form
+            className="composer stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <label>
+              Prompt
+              <textarea
+                value={draft}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  localStorage.setItem(draftKey(session.id), event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+            </label>
+            <label>
+              Model
+              <select value={modelId} onChange={(event) => setModelId(event.target.value)}>
+                <option value="fixture">fixture</option>
+              </select>
+            </label>
+            <label>
+              Native mode
+              <select value={mode} onChange={(event) => setMode(event.target.value)}>
+                <option value="agent">agent</option>
+                <option value="plan">plan</option>
+              </select>
+            </label>
+            <div className="row">
+              <button type="submit" disabled={sending || draft.trim() === "" || session.archivedAt !== null}>
+                {sending ? "Sending…" : "Send"}
+              </button>
+              <button type="button" disabled title="Attachments arrive later">
+                Attach
+              </button>
+              <button type="button" disabled title="Dictation arrives later">
+                Dictate
+              </button>
+              <button type="button" onClick={() => void mutateControl("pause")}>
+                Pause
+              </button>
+              <button type="button" onClick={() => void mutateControl("resume")}>
+                Resume
+              </button>
+              <button type="button" onClick={() => void mutateControl("cancel")}>
+                Stop / cancel
+              </button>
+            </div>
+            <p>Pause waits for a safe turn boundary. Stop / cancel is a separate action and does not roll back completed work.</p>
+            <p>Fixture runtime is test-only and is not production Grok proof.</p>
+          </form>
         </>
       ) : null}
     </section>

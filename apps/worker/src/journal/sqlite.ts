@@ -138,7 +138,7 @@ export class WorkerJournal {
 
   completedReceipts(): Array<Record<string, unknown>> {
     const rows = this.db.prepare(
-      "SELECT command_id, receipt FROM dispatch_journal WHERE state IN ('succeeded', 'failed', 'rejected') AND receipt IS NOT NULL",
+      "SELECT command_id, receipt FROM dispatch_journal WHERE state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'uncertain') AND receipt IS NOT NULL",
     ).all() as Array<{ command_id: string; receipt: string }>;
     return rows.map((row) => ({
       commandId: row.command_id,

@@ -10,6 +10,7 @@ export type WorkerConfig = {
   pollIntervalMs: number;
   grokAdapter: string;
   agentDataDir: string;
+  fixtureAdapter: boolean;
 };
 
 const REQUIRED = [
@@ -77,5 +78,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = loadWorkerEnv()): Work
     pollIntervalMs: Number(env.POLL_INTERVAL_MS),
     grokAdapter: env.GROK_ADAPTER as string,
     agentDataDir: env.AGENT_DATA_DIR as string,
+    fixtureAdapter: env.FIXTURE_ADAPTER === "1",
   };
 }

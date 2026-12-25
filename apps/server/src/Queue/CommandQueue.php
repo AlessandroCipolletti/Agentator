@@ -9,8 +9,8 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo'];
-    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn'];
     public const LEASE_SECONDS = 30;
 
     public function __construct(private PDO $pdo, private ChangeLog $changes)
@@ -90,23 +90,38 @@ final class CommandQueue
     public function claim(string $workerRowId, int $epoch, int $limit): array
     {
         $this->expireLeases();
-        $limit = max(1, min(5, $limit));
+        $limit = max(1, min(8, $limit));
         $this->pdo->beginTransaction();
         try {
             $select = $this->pdo->prepare(
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
-                   AND type IN ('inventory.refresh', 'fixture.echo')
+                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
-                 LIMIT {$limit}
+                 LIMIT 40
                  FOR UPDATE SKIP LOCKED"
             );
             $select->execute(['worker_id' => $workerRowId]);
             $claimed = [];
+            $claimedSessions = [];
+            $sessionClaims = 0;
+            $otherClaims = 0;
             foreach ($select->fetchAll() as $row) {
                 if (!is_array($row)) {
+                    continue;
+                }
+                if ((string) $row['type'] === 'session.turn') {
+                    if ($sessionClaims >= $limit) {
+                        continue;
+                    }
+                    $sessionId = (string) ($row['session_id'] ?? '');
+                    if ($sessionId === '' || isset($claimedSessions[$sessionId]) || !$this->sessionTurnClaimable($sessionId)) {
+                        continue;
+                    }
+                    $claimedSessions[$sessionId] = true;
+                } elseif ($otherClaims >= 2) {
                     continue;
                 }
                 $fence = (int) $row['fencing_generation'] + 1;
@@ -131,9 +146,27 @@ final class CommandQueue
                     continue;
                 }
                 $this->changes->append('command', (string) $fresh['id'], (int) $fresh['revision'], 'claimed');
+                if ((string) $fresh['type'] === 'session.turn' && is_string($fresh['turn_id'] ?? null)) {
+                    $turnUpdate = $this->pdo->prepare(
+                        "UPDATE turns SET status = 'running', started_at = COALESCE(started_at, UTC_TIMESTAMP()),
+                             revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                         WHERE id = :id AND status = 'queued'"
+                    );
+                    $turnUpdate->execute(['id' => $fresh['turn_id']]);
+                    $sessionUpdate = $this->pdo->prepare(
+                        "UPDATE sessions SET state = 'running', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                         WHERE id = :id AND state <> 'paused'"
+                    );
+                    $sessionUpdate->execute(['id' => $fresh['session_id']]);
+                }
                 $public = $this->publicCommand($fresh);
                 $public['epoch'] = $epoch;
                 $claimed[] = $public;
+                if ((string) $fresh['type'] === 'session.turn') {
+                    $sessionClaims++;
+                } else {
+                    $otherClaims++;
+                }
             }
             $this->pdo->commit();
             return $claimed;
@@ -186,7 +219,7 @@ final class CommandQueue
         $fence = isset($event['fencingGeneration']) ? (int) $event['fencingGeneration'] : 0;
         $attempt = isset($event['attempt']) ? (int) $event['attempt'] : 0;
         $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : '';
-        if ($eventId === '' || $commandId === '' || !in_array($status, ['succeeded', 'failed', 'rejected'], true)) {
+        if ($eventId === '' || $commandId === '' || !in_array($status, ['succeeded', 'failed', 'rejected', 'cancelled'], true)) {
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
         }
 
@@ -207,7 +240,7 @@ final class CommandQueue
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
         }
         if (!in_array((string) $command['status'], ['claimed', 'running', 'queued'], true)) {
-            if (in_array((string) $command['status'], ['succeeded', 'failed', 'rejected'], true)) {
+            if (in_array((string) $command['status'], ['succeeded', 'failed', 'rejected', 'cancelled'], true)) {
                 return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => true];
             }
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
@@ -355,6 +388,16 @@ final class CommandQueue
                 $update->execute(['id' => $row['id']]);
                 if ($update->rowCount() === 1) {
                     $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'lease_expired');
+                    $turnLookup = $this->pdo->prepare('SELECT turn_id FROM commands WHERE id = :id');
+                    $turnLookup->execute(['id' => $row['id']]);
+                    $turnId = $turnLookup->fetchColumn();
+                    if (is_string($turnId) && $turnId !== '') {
+                        $turnReset = $this->pdo->prepare(
+                            "UPDATE turns SET status = 'queued', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                             WHERE id = :id AND status IN ('claimed', 'dispatching', 'running')"
+                        );
+                        $turnReset->execute(['id' => $turnId]);
+                    }
                 }
             }
             $this->pdo->commit();
@@ -364,6 +407,23 @@ final class CommandQueue
             }
             throw $error;
         }
+    }
+
+    private function sessionTurnClaimable(string $sessionId): bool
+    {
+        $session = $this->pdo->prepare('SELECT state, archived_at FROM sessions WHERE id = :id');
+        $session->execute(['id' => $sessionId]);
+        $row = $session->fetch();
+        if (!is_array($row) || (string) $row['state'] === 'paused' || $row['archived_at'] !== null) {
+            return false;
+        }
+        $active = $this->pdo->prepare(
+            "SELECT 1 FROM commands
+             WHERE session_id = :session_id AND type = 'session.turn' AND status IN ('claimed', 'running')
+             LIMIT 1"
+        );
+        $active->execute(['session_id' => $sessionId]);
+        return !$active->fetchColumn();
     }
 
     /** @return array<string, mixed>|null */

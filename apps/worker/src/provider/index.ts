@@ -2,5 +2,7 @@
 export const SIGNED_OFF_ADAPTER = "acp-stdio";
 
 export function describeAdapterBoundary(): string {
-  return "Grok-only adapter boundary; later providers may be added behind this module.";
+  return "Grok-only adapter boundary; later providers may be added behind this module. The fixture adapter is test-only.";
 }
+
+export { fixtureAdapterEnabled, runFixtureTurn } from "./fixture.js";

@@ -171,9 +171,26 @@ select {
 }
 
 textarea {
-  width: min(100%, 28rem);
-  min-height: 88px;
+  width: min(100%, 40rem);
+  min-height: 120px;
   padding: 8px 12px;
+}
+
+.composer textarea {
+  width: 100%;
+  min-height: 140px;
+}
+
+.transcript-item,
+.queue-item {
+  border: 1px solid var(--line);
+  background: white;
+  padding: 12px;
+}
+
+.lifecycle {
+  display: grid;
+  gap: 4px;
 }
 
 select {

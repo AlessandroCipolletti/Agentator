@@ -1,0 +1,776 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Agentator\Server\Session;
+
+use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Queue\ChangeLog;
+use PDO;
+
+final class TurnService
+{
+    public const MAX_PROMPT = 8000;
+    public const TURN_STATES = [
+        'queued',
+        'claimed',
+        'dispatching',
+        'running',
+        'waiting_interaction',
+        'succeeded',
+        'failed_retryable',
+        'failed_permanent',
+        'uncertain',
+        'cancelled',
+    ];
+    public const ACTIVE_TURN_STATES = ['claimed', 'dispatching', 'running', 'waiting_interaction'];
+    public const TERMINAL_TURN_STATES = ['succeeded', 'failed_retryable', 'failed_permanent', 'uncertain', 'cancelled'];
+    public const NATIVE_MODES = ['agent', 'plan'];
+
+    public function __construct(private PDO $pdo, private ChangeLog $changes)
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function send(array $session, array $input): array
+    {
+        if (($session['archivedAt'] ?? null) !== null) {
+            throw new \InvalidArgumentException('session_archived');
+        }
+        $text = isset($input['text']) && is_string($input['text']) ? trim($input['text']) : '';
+        if ($text === '' || strlen($text) > self::MAX_PROMPT) {
+            throw new \InvalidArgumentException('invalid_prompt');
+        }
+        $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
+            ? trim($input['clientMessageId'])
+            : '';
+        if ($clientMessageId === '' || strlen($clientMessageId) > 64 || preg_match('/^[A-Za-z0-9._:-]+$/', $clientMessageId) !== 1) {
+            throw new \InvalidArgumentException('invalid_client_message_id');
+        }
+        if (!isset($input['expectedSessionRevision'])) {
+            throw new \InvalidArgumentException('expected_revision');
+        }
+        $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
+        $kind = isset($selection['kind']) && is_string($selection['kind']) ? $selection['kind'] : 'native';
+        if ($kind === 'workflow') {
+            throw new \InvalidArgumentException('workflow_unsupported');
+        }
+        if ($kind !== 'native') {
+            throw new \InvalidArgumentException('invalid_selection');
+        }
+        $mode = isset($selection['mode']) && is_string($selection['mode']) ? $selection['mode'] : 'agent';
+        if (!in_array($mode, self::NATIVE_MODES, true)) {
+            throw new \InvalidArgumentException('invalid_mode');
+        }
+        $model = isset($input['model']) && is_array($input['model']) ? $input['model'] : [];
+        $modelId = isset($model['id']) && is_string($model['id']) && trim($model['id']) !== ''
+            ? substr(trim($model['id']), 0, 64)
+            : 'fixture';
+        $speed = isset($model['speed']) && is_string($model['speed']) ? substr($model['speed'], 0, 32) : 'standard';
+        $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
+        if ($attachments !== []) {
+            throw new \InvalidArgumentException('attachments_unsupported');
+        }
+
+        $payloadHash = hash('sha256', json_encode([
+            'text' => $text,
+            'mode' => $mode,
+            'model' => $modelId,
+            'speed' => $speed,
+        ], JSON_UNESCAPED_SLASHES) ?: '');
+
+        $existing = $this->pdo->prepare(
+            'SELECT * FROM messages WHERE session_id = :session_id AND client_message_id = :client_message_id LIMIT 1'
+        );
+        $existing->execute(['session_id' => $session['id'], 'client_message_id' => $clientMessageId]);
+        $prior = $existing->fetch();
+        if (is_array($prior)) {
+            if ((string) $prior['payload_hash'] !== $payloadHash) {
+                throw new \RuntimeException('conflict');
+            }
+            return $this->acceptance((string) $session['id'], (string) $prior['id'], (string) $prior['turn_id']);
+        }
+
+        if ((int) $input['expectedSessionRevision'] !== (int) $session['revision']) {
+            throw new \RuntimeException('conflict');
+        }
+
+        $messageId = Ids::uuid();
+        $turnId = Ids::uuid();
+        $commandId = Ids::uuid();
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT revision, state, worker_id, title FROM sessions WHERE id = :id FOR UPDATE');
+            $lock->execute(['id' => $session['id']]);
+            $locked = $lock->fetch();
+            if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
+                throw new \RuntimeException('conflict');
+            }
+            $sequenceStatement = $this->pdo->prepare(
+                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
+            );
+            $sequenceStatement->execute(['session_id' => $session['id']]);
+            $sequence = (int) $sequenceStatement->fetchColumn();
+            $insertMessage = $this->pdo->prepare(
+                'INSERT INTO messages
+                 (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
+                 VALUES
+                 (:id, :session_id, :sequence, :role, :origin, :content, NULL, :client_message_id, :payload_hash, :turn_id, :final_status, UTC_TIMESTAMP())'
+            );
+            $insertMessage->execute([
+                'id' => $messageId,
+                'session_id' => $session['id'],
+                'sequence' => $sequence,
+                'role' => 'owner',
+                'origin' => 'manual',
+                'content' => $text,
+                'client_message_id' => $clientMessageId,
+                'payload_hash' => $payloadHash,
+                'turn_id' => $turnId,
+                'final_status' => 'queued',
+            ]);
+            $insertTurn = $this->pdo->prepare(
+                'INSERT INTO turns
+                 (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, status, profile_alias,
+                  dispatch_id, native_id, result_text, error_summary, usage_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
+                 VALUES
+                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :status, NULL,
+                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insertTurn->execute([
+                'id' => $turnId,
+                'session_id' => $session['id'],
+                'message_id' => $messageId,
+                'mode' => $mode,
+                'model_id' => $modelId,
+                'model_speed' => $speed,
+                'status' => 'queued',
+            ]);
+            $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+            $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+            $insertCommand = $this->pdo->prepare(
+                'INSERT INTO commands
+                 (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                  fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                 VALUES
+                 (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
+                  0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insertCommand->execute([
+                'id' => $commandId,
+                'type' => 'session.turn',
+                'worker_id' => $session['workerId'] ?? $locked['worker_id'],
+                'session_id' => $session['id'],
+                'payload' => json_encode([
+                    'sessionId' => $session['id'],
+                    'turnId' => $turnId,
+                    'messageId' => $messageId,
+                    'text' => $text,
+                    'mode' => $mode,
+                    'model' => $modelId,
+                    'scope' => $session['scopeSnapshot'] ?? null,
+                ], JSON_UNESCAPED_SLASHES),
+                'turn_id' => $turnId,
+                'sequence' => $commandSequence,
+                'status' => 'queued',
+                'dedup_key' => 'session.turn:' . $session['id'] . ':' . $clientMessageId,
+            ]);
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+
+            $nextState = (string) $locked['state'] === 'paused' ? 'paused' : ((string) $locked['state'] === 'running' ? 'running' : 'queued');
+            $nextTitle = (string) $locked['title'];
+            if ($sequence === 1 && in_array($nextTitle, ['Global session', 'New session'], true)) {
+                $nextTitle = substr($text, 0, 80);
+            }
+            $updateSession = $this->pdo->prepare(
+                'UPDATE sessions
+                 SET state = :state, title = :title, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP(),
+                     mode_default = :mode_default, model_default = :model_default
+                 WHERE id = :id'
+            );
+            $updateSession->execute([
+                'state' => $nextState,
+                'title' => $nextTitle,
+                'mode_default' => $mode,
+                'model_default' => $modelId,
+                'id' => $session['id'],
+            ]);
+            $freshRevision = (int) $locked['revision'] + 1;
+            $this->changes->append('session', (string) $session['id'], $freshRevision, 'message_accepted');
+            $this->changes->append('turn', $turnId, 1, 'queued');
+            $this->changes->append('command', $commandId, 1, 'queued');
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+            throw $error;
+        }
+
+        return $this->acceptance((string) $session['id'], $messageId, $turnId);
+    }
+
+    /** @return array<string, mixed> */
+    public function messages(string $sessionId, array $query): array
+    {
+        $limit = isset($query['limit']) ? max(1, min(100, (int) $query['limit'])) : 50;
+        $after = isset($query['after']) ? (int) $query['after'] : 0;
+        $statement = $this->pdo->prepare(
+            'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text
+             FROM messages m
+             LEFT JOIN turns t ON t.id = m.turn_id
+             WHERE m.session_id = :session_id AND m.sequence > :after
+             ORDER BY m.sequence ASC LIMIT ' . ($limit + 1)
+        );
+        $statement->execute(['session_id' => $sessionId, 'after' => $after]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $items[] = $this->publicMessage($row);
+            }
+        }
+        $next = null;
+        if (count($items) > $limit) {
+            $items = array_slice($items, 0, $limit);
+            $next = (string) ($items[count($items) - 1]['sequence'] ?? '');
+        }
+        return ['items' => $items, 'nextCursor' => $next !== '' ? $next : null, 'schemaVersion' => 1];
+    }
+
+    /** @return array<string, mixed> */
+    public function queue(string $sessionId): array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT t.*, m.content, m.sequence AS message_sequence, c.id AS command_id, c.status AS command_status
+             FROM turns t
+             JOIN messages m ON m.id = t.message_id
+             LEFT JOIN commands c ON c.turn_id = t.id
+             WHERE t.session_id = :session_id
+             ORDER BY m.sequence ASC"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $active = null;
+        $pending = [];
+        $cancelled = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $item = $this->publicTurn($row);
+            $status = (string) $row['status'];
+            if (in_array($status, self::ACTIVE_TURN_STATES, true)) {
+                $active = $item;
+            } elseif ($status === 'queued') {
+                $pending[] = $item;
+            } elseif ($status === 'cancelled' && ($row['started_at'] ?? null) === null) {
+                $cancelled[] = $item;
+            }
+        }
+        return [
+            'active' => $active,
+            'pending' => $pending,
+            'cancelledUnsent' => $cancelled,
+            'schemaVersion' => 1,
+        ];
+    }
+
+    /** @param array<string, mixed> $session */
+    public function pause(array $session): array
+    {
+        if ((string) $session['state'] === 'paused') {
+            return $this->projection($session);
+        }
+        return $this->setSessionState($session, 'paused', 'paused', 'pause');
+    }
+
+    /** @param array<string, mixed> $session */
+    public function resume(array $session): array
+    {
+        if ((string) $session['state'] !== 'paused') {
+            throw new \InvalidArgumentException('not_paused');
+        }
+        $next = $this->hasOpenWork((string) $session['id']) ? ($this->hasActiveTurn((string) $session['id']) ? 'running' : 'queued') : 'idle';
+        return $this->setSessionState($session, $next, 'resumed', 'resume');
+    }
+
+    /**
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $input
+     */
+    public function cancel(array $session, array $input): array
+    {
+        $cancelUnsent = ($input['cancelUnsent'] ?? true) === true;
+        $cancelActive = ($input['cancelActive'] ?? false) === true;
+        $turnIds = isset($input['turnIds']) && is_array($input['turnIds']) ? $input['turnIds'] : [];
+        $this->pdo->beginTransaction();
+        try {
+            if ($cancelUnsent) {
+                $queued = $this->pdo->prepare("SELECT id, message_id FROM turns WHERE session_id = :session_id AND status = 'queued'");
+                $queued->execute(['session_id' => $session['id']]);
+                foreach ($queued->fetchAll() as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    if ($turnIds !== [] && !in_array($row['id'], $turnIds, true)) {
+                        continue;
+                    }
+                    $this->markTurnCancelled((string) $row['id'], (string) $row['message_id'], false);
+                }
+            }
+            if ($cancelActive) {
+                $active = $this->pdo->prepare(
+                    "SELECT id FROM turns WHERE session_id = :session_id AND status IN ('claimed', 'dispatching', 'running', 'waiting_interaction') LIMIT 1"
+                );
+                $active->execute(['session_id' => $session['id']]);
+                $turnId = $active->fetchColumn();
+                if (is_string($turnId) && $turnId !== '') {
+                    $row = $this->sessionRow((string) $session['id']);
+                    $this->insertControl((string) ($row['workerId'] ?? ''), (string) $session['id'], $turnId, 'cancel', [
+                        'turnId' => $turnId,
+                    ]);
+                }
+            }
+            $this->refreshSessionState((string) $session['id']);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        $fresh = $this->sessionRow((string) $session['id']);
+        return $this->projection($fresh ?? $session);
+    }
+
+    public function applyAcceptedEvent(string $commandId, array $event): void
+    {
+        $command = $this->pdo->prepare('SELECT * FROM commands WHERE id = :id');
+        $command->execute(['id' => $commandId]);
+        $row = $command->fetch();
+        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+            return;
+        }
+        $turn = $this->turnRow((string) $row['turn_id']);
+        if ($turn === null || in_array((string) $turn['status'], self::TERMINAL_TURN_STATES, true)) {
+            return;
+        }
+        $result = isset($event['result']) && is_array($event['result']) ? $this->redactResult($event['result']) : [];
+        $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : 'failed_permanent';
+        $turnStatus = match ($status) {
+            'succeeded' => 'succeeded',
+            'cancelled', 'rejected' => $status === 'cancelled' ? 'cancelled' : 'failed_permanent',
+            'failed' => (($result['retryable'] ?? false) === true) ? 'failed_retryable' : 'failed_permanent',
+            'uncertain' => 'uncertain',
+            default => 'failed_permanent',
+        };
+        if (($result['terminal'] ?? '') === 'uncertain') {
+            $turnStatus = 'uncertain';
+        }
+        if (($result['terminal'] ?? '') === 'cancelled') {
+            $turnStatus = 'cancelled';
+        }
+        $text = isset($result['text']) && is_string($result['text']) ? $result['text'] : null;
+        $error = isset($result['error']) && is_string($result['error']) ? substr($result['error'], 0, 500) : null;
+        $usage = isset($result['usage']) && is_array($result['usage']) ? $result['usage'] : null;
+        $duration = isset($result['durationMs']) ? max(0, (int) $result['durationMs']) : null;
+        $this->pdo->beginTransaction();
+        try {
+            $update = $this->pdo->prepare(
+                'UPDATE turns
+                 SET status = :status, result_text = :result_text, error_summary = :error_summary, usage_json = :usage_json,
+                     finished_at = UTC_TIMESTAMP(), duration_ms = :duration_ms, dispatch_id = COALESCE(dispatch_id, :dispatch_id),
+                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id'
+            );
+            $update->execute([
+                'status' => $turnStatus,
+                'result_text' => $text,
+                'error_summary' => $error,
+                'usage_json' => $usage === null ? null : json_encode($usage, JSON_UNESCAPED_SLASHES),
+                'duration_ms' => $duration,
+                'dispatch_id' => isset($event['eventId']) && is_string($event['eventId']) ? $event['eventId'] : null,
+                'id' => $turn['id'],
+            ]);
+            $owner = $this->pdo->prepare('UPDATE messages SET final_status = :final_status WHERE id = :id');
+            $owner->execute(['final_status' => $turnStatus, 'id' => $turn['message_id']]);
+            $sequenceStatement = $this->pdo->prepare(
+                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
+            );
+            $sequenceStatement->execute(['session_id' => $turn['session_id']]);
+            $sequence = (int) $sequenceStatement->fetchColumn();
+            $assistant = $this->pdo->prepare(
+                'INSERT INTO messages
+                 (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
+                 VALUES
+                 (:id, :session_id, :sequence, :role, :origin, :content, NULL, NULL, NULL, :turn_id, :final_status, UTC_TIMESTAMP())'
+            );
+            $assistantText = $text !== null && $text !== ''
+                ? $text
+                : ('Turn ended with status ' . $turnStatus . ($error ? ': ' . $error : ''));
+            $assistant->execute([
+                'id' => Ids::uuid(),
+                'session_id' => $turn['session_id'],
+                'sequence' => $sequence,
+                'role' => 'assistant',
+                'origin' => 'fixture',
+                'content' => $assistantText,
+                'turn_id' => $turn['id'],
+                'final_status' => $turnStatus,
+            ]);
+            $this->changes->append('turn', (string) $turn['id'], (int) $turn['revision'] + 1, $turnStatus);
+            $this->refreshSessionState((string) $turn['session_id']);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    public function markClaimed(string $commandId): void
+    {
+        $command = $this->pdo->prepare('SELECT turn_id, type FROM commands WHERE id = :id');
+        $command->execute(['id' => $commandId]);
+        $row = $command->fetch();
+        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+            return;
+        }
+        $update = $this->pdo->prepare(
+            "UPDATE turns SET status = 'claimed', started_at = COALESCE(started_at, UTC_TIMESTAMP()), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id AND status = 'queued'"
+        );
+        $update->execute(['id' => $row['turn_id']]);
+        $turn = $this->turnRow((string) $row['turn_id']);
+        if ($turn !== null) {
+            $this->refreshSessionState((string) $turn['session_id']);
+        }
+    }
+
+    public function requeueExpired(string $commandId): void
+    {
+        $command = $this->pdo->prepare('SELECT turn_id, type FROM commands WHERE id = :id');
+        $command->execute(['id' => $commandId]);
+        $row = $command->fetch();
+        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+            return;
+        }
+        $update = $this->pdo->prepare(
+            "UPDATE turns SET status = 'queued', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id AND status IN ('claimed', 'dispatching', 'running')"
+        );
+        $update->execute(['id' => $row['turn_id']]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function controlSince(string $workerId, int $cursor): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM control_messages WHERE worker_id = :worker_id AND cursor_id > :cursor ORDER BY cursor_id ASC LIMIT 50'
+        );
+        $statement->execute(['worker_id' => $workerId, 'cursor' => $cursor]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $payload = json_decode((string) $row['payload'], true);
+            $items[] = [
+                'cursor' => (int) $row['cursor_id'],
+                'kind' => $row['kind'],
+                'sessionId' => $row['session_id'],
+                'turnId' => $row['turn_id'],
+                'payload' => is_array($payload) ? $payload : [],
+            ];
+        }
+        return $items;
+    }
+
+    /** @param array<string, mixed> $session */
+    public function projection(array $session): array
+    {
+        $sessionId = (string) $session['id'];
+        $counts = $this->pdo->prepare(
+            "SELECT
+                SUM(status = 'succeeded') AS completed_count,
+                SUM(status = 'queued') AS queued_count,
+                SUM(status IN ('claimed', 'dispatching', 'running', 'waiting_interaction')) AS active_count,
+                COUNT(*) AS prompt_count
+             FROM turns WHERE session_id = :session_id"
+        );
+        $counts->execute(['session_id' => $sessionId]);
+        $row = $counts->fetch() ?: [];
+        $active = $this->pdo->prepare(
+            "SELECT t.*, m.content FROM turns t JOIN messages m ON m.id = t.message_id
+             WHERE t.session_id = :session_id AND t.status IN ('claimed', 'dispatching', 'running', 'waiting_interaction', 'queued')
+             ORDER BY m.sequence ASC LIMIT 1"
+        );
+        $active->execute(['session_id' => $sessionId]);
+        $current = $active->fetch();
+        $elapsed = null;
+        if (is_array($current) && is_string($current['started_at'] ?? null) && $current['started_at'] !== '') {
+            $started = strtotime($current['started_at'] . ' UTC');
+            $elapsed = $started === false ? null : max(0, (time() - $started) * 1000);
+        }
+        $blocked = null;
+        if ((string) ($session['state'] ?? '') === 'paused') {
+            $blocked = 'paused';
+        } elseif ((string) ($session['state'] ?? '') === 'failed') {
+            $blocked = 'failed';
+        }
+        $session['completedCount'] = (int) ($row['completed_count'] ?? 0);
+        $session['queuedCount'] = (int) ($row['queued_count'] ?? 0);
+        $session['promptCount'] = (int) ($row['prompt_count'] ?? 0);
+        $session['promptCountKnown'] = true;
+        $session['currentPromptTitle'] = is_array($current) ? substr((string) $current['content'], 0, 80) : null;
+        $session['currentPhase'] = is_array($current) ? (string) $current['status'] : (string) ($session['state'] ?? 'idle');
+        $session['elapsedMs'] = $elapsed;
+        $session['blockedReason'] = $blocked;
+        $session['currentModel'] = $session['model'] ?? null;
+        return $session;
+    }
+
+    /** @param array<string, mixed> $result */
+    public function redactResult(array $result): array
+    {
+        $clean = [];
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable'] as $key) {
+            if (array_key_exists($key, $result)) {
+                $clean[$key] = $result[$key];
+            }
+        }
+        if (isset($clean['text']) && is_string($clean['text'])) {
+            $clean['text'] = substr($clean['text'], 0, self::MAX_PROMPT);
+        }
+        return $clean;
+    }
+
+    public function canClaimTurn(string $sessionId): bool
+    {
+        $session = $this->sessionRow($sessionId);
+        if ($session === null || (string) $session['state'] === 'paused' || ($session['archivedAt'] ?? null) !== null) {
+            return false;
+        }
+        return !$this->hasActiveTurn($sessionId);
+    }
+
+    /** @return array<string, mixed> */
+    private function acceptance(string $sessionId, string $messageId, string $turnId): array
+    {
+        $session = $this->sessionRow($sessionId);
+        $message = $this->messageRow($messageId);
+        $turn = $this->turnRow($turnId);
+        return [
+            'session' => $session === null ? null : $this->projection($session),
+            'message' => $message === null ? null : $this->publicMessage($message),
+            'turn' => $turn === null ? null : $this->publicTurn($turn),
+        ];
+    }
+
+    /** @param array<string, mixed> $session */
+    private function setSessionState(array $session, string $state, string $event, string $controlKind): array
+    {
+        if (!isset($session['expectedRevision']) && isset($session['revision'])) {
+            // callers pass the loaded session; revision check happens in App
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $update = $this->pdo->prepare(
+                'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND revision = :revision'
+            );
+            $update->execute(['state' => $state, 'id' => $session['id'], 'revision' => $session['revision']]);
+            if ($update->rowCount() !== 1) {
+                throw new \RuntimeException('conflict');
+            }
+            $row = $this->sessionRow((string) $session['id']);
+            $this->insertControl((string) ($row['workerId'] ?? ''), (string) $session['id'], null, $controlKind, ['state' => $state]);
+            $this->changes->append('session', (string) $session['id'], (int) $session['revision'] + 1, $event);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        $fresh = $this->sessionRow((string) $session['id']);
+        return $this->projection($fresh ?? $session);
+    }
+
+    private function refreshSessionState(string $sessionId): void
+    {
+        $session = $this->sessionRow($sessionId);
+        if ($session === null) {
+            return;
+        }
+        if ((string) $session['state'] === 'paused') {
+            $this->changes->append('session', $sessionId, (int) $session['revision'], 'queue');
+            return;
+        }
+        $next = 'idle';
+        if ($this->hasActiveTurn($sessionId)) {
+            $next = 'running';
+        } elseif ($this->hasQueuedTurn($sessionId)) {
+            $next = 'queued';
+        } elseif ($this->lastTurnFailed($sessionId)) {
+            $next = 'failed';
+        }
+        $update = $this->pdo->prepare(
+            'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+        );
+        $update->execute(['state' => $next, 'id' => $sessionId]);
+        $this->changes->append('session', $sessionId, (int) $session['revision'] + 1, $next);
+    }
+
+    private function markTurnCancelled(string $turnId, string $messageId, bool $started): void
+    {
+        $turn = $this->pdo->prepare(
+            "UPDATE turns SET status = 'cancelled', finished_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id AND status = 'queued'"
+        );
+        $turn->execute(['id' => $turnId]);
+        $message = $this->pdo->prepare("UPDATE messages SET final_status = 'cancelled' WHERE id = :id");
+        $message->execute(['id' => $messageId]);
+        $command = $this->pdo->prepare(
+            "UPDATE commands SET status = 'cancelled', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE turn_id = :turn_id AND status = 'queued'"
+        );
+        $command->execute(['turn_id' => $turnId]);
+        unset($started);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function insertControl(string $workerId, string $sessionId, ?string $turnId, string $kind, array $payload): void
+    {
+        $insert = $this->pdo->prepare(
+            'INSERT INTO control_messages (worker_id, session_id, turn_id, kind, payload, created_at)
+             VALUES (:worker_id, :session_id, :turn_id, :kind, :payload, UTC_TIMESTAMP())'
+        );
+        $insert->execute([
+            'worker_id' => $workerId,
+            'session_id' => $sessionId,
+            'turn_id' => $turnId,
+            'kind' => $kind,
+            'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
+        ]);
+    }
+
+    private function hasActiveTurn(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM turns WHERE session_id = :session_id AND status IN ('claimed', 'dispatching', 'running', 'waiting_interaction') LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function hasQueuedTurn(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare("SELECT 1 FROM turns WHERE session_id = :session_id AND status = 'queued' LIMIT 1");
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function hasOpenWork(string $sessionId): bool
+    {
+        return $this->hasActiveTurn($sessionId) || $this->hasQueuedTurn($sessionId);
+    }
+
+    private function lastTurnFailed(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare('SELECT status FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1');
+        $statement->execute(['session_id' => $sessionId]);
+        $status = $statement->fetchColumn();
+        return is_string($status) && in_array($status, ['failed_retryable', 'failed_permanent', 'uncertain'], true);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function sessionRow(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM sessions WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        if (!is_array($row)) {
+            return null;
+        }
+        return [
+            'id' => $row['id'],
+            'projectId' => $row['project_id'],
+            'workspaceId' => $row['workspace_id'],
+            'workerId' => $row['worker_id'],
+            'title' => $row['title'],
+            'mode' => $row['mode_default'],
+            'model' => $row['model_default'],
+            'state' => $row['state'],
+            'revision' => (int) $row['revision'],
+            'archivedAt' => $row['archived_at'],
+        ];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function messageRow(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM messages WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function turnRow(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM turns WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function publicMessage(array $row): array
+    {
+        $assistant = (string) $row['role'] === 'assistant';
+        return [
+            'id' => $row['id'],
+            'sessionId' => $row['session_id'],
+            'sequence' => (int) $row['sequence'],
+            'role' => $row['role'],
+            'origin' => $row['origin'],
+            'content' => $row['content'],
+            'turnId' => $row['turn_id'],
+            'finalStatus' => $row['final_status'],
+            'createdAt' => gmdate('c', strtotime((string) $row['created_at'] . ' UTC') ?: time()),
+            'durationMs' => $assistant && isset($row['duration_ms']) && $row['duration_ms'] !== null ? (int) $row['duration_ms'] : null,
+            'errorSummary' => $assistant ? ($row['error_summary'] ?? null) : null,
+            'usage' => $assistant && isset($row['usage_json']) ? (json_decode((string) $row['usage_json'], true) ?: null) : null,
+            'turnStatus' => $row['turn_status'] ?? $row['final_status'],
+        ];
+    }
+
+    /** @param array<string, mixed> $row */
+    private function publicTurn(array $row): array
+    {
+        $usage = isset($row['usage_json']) ? json_decode((string) $row['usage_json'], true) : null;
+        return [
+            'id' => $row['id'],
+            'sessionId' => $row['session_id'],
+            'messageId' => $row['message_id'],
+            'status' => $row['status'],
+            'mode' => $row['mode'],
+            'modelId' => $row['model_id'],
+            'prompt' => $row['content'] ?? null,
+            'resultText' => $row['result_text'] ?? null,
+            'errorSummary' => $row['error_summary'] ?? null,
+            'usage' => is_array($usage) ? $usage : null,
+            'durationMs' => isset($row['duration_ms']) && $row['duration_ms'] !== null ? (int) $row['duration_ms'] : null,
+            'startedAt' => !empty($row['started_at']) ? gmdate('c', strtotime((string) $row['started_at'] . ' UTC') ?: time()) : null,
+            'finishedAt' => !empty($row['finished_at']) ? gmdate('c', strtotime((string) $row['finished_at'] . ' UTC') ?: time()) : null,
+            'commandId' => $row['command_id'] ?? null,
+            'commandStatus' => $row['command_status'] ?? null,
+        ];
+    }
+}

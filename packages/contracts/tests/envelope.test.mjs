@@ -12,6 +12,9 @@ import {
   isHealthData,
   isProjectRecord,
   isSessionRecord,
+  isTranscriptPage,
+  isSessionQueue,
+  isMessageAcceptance,
   PROJECT_FIXTURES,
 } from "../dist/index.js";
 
@@ -104,6 +107,12 @@ test("rejects an envelope with an unknown error code", () => {
     }),
     false,
   );
+});
+
+test("accepts transcript, queue, and message acceptance shapes", () => {
+  assert.equal(isTranscriptPage({ items: [], nextCursor: null, schemaVersion: 1 }), true);
+  assert.equal(isSessionQueue({ active: null, pending: [], cancelledUnsent: [], schemaVersion: 1 }), true);
+  assert.equal(isMessageAcceptance({ message: { id: "m" }, turn: { id: "t" } }), true);
 });
 
 test("rejects an envelope without a request id", () => {

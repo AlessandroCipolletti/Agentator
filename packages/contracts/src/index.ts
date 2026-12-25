@@ -309,6 +309,60 @@ export type SessionRecord = {
   lastActivityAt: string;
   createdAt: string;
   updatedAt: string;
+  completedCount?: number;
+  queuedCount?: number;
+  promptCount?: number;
+  promptCountKnown?: boolean;
+  currentPromptTitle?: string | null;
+  currentPhase?: string | null;
+  elapsedMs?: number | null;
+  blockedReason?: string | null;
+  currentModel?: string | null;
+};
+
+export type TranscriptMessage = {
+  id: string;
+  sessionId: string;
+  sequence: number;
+  role: string;
+  origin: string;
+  content: string;
+  turnId: string | null;
+  finalStatus: string | null;
+  createdAt: string;
+  durationMs?: number | null;
+  errorSummary?: string | null;
+  usage?: Record<string, unknown> | null;
+  turnStatus?: string | null;
+};
+
+export type TurnRecord = {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  status: string;
+  mode: string;
+  modelId: string;
+  prompt: string | null;
+  resultText: string | null;
+  errorSummary: string | null;
+  usage: Record<string, unknown> | null;
+  durationMs: number | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type SessionQueue = {
+  active: TurnRecord | null;
+  pending: TurnRecord[];
+  cancelledUnsent: TurnRecord[];
+  schemaVersion: number;
+};
+
+export type MessageAcceptance = {
+  session: SessionRecord | null;
+  message: TranscriptMessage | null;
+  turn: TurnRecord | null;
 };
 
 export const PROJECT_FIXTURES = {
@@ -348,4 +402,20 @@ export function isSessionRecord(value: unknown): value is SessionRecord {
 
 export function isSessionPage(value: unknown): value is CursorPage<SessionRecord> {
   return isCursorPage(value);
+}
+
+export function isTranscriptPage(value: unknown): value is CursorPage<TranscriptMessage> {
+  return isCursorPage(value);
+}
+
+export function isSessionQueue(value: unknown): value is SessionQueue {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return Array.isArray(data.pending) && Array.isArray(data.cancelledUnsent);
+}
+
+export function isMessageAcceptance(value: unknown): value is MessageAcceptance {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return !!data.message && !!data.turn;
 }
