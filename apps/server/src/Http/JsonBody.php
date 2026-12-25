@@ -13,7 +13,7 @@ final class JsonBody
             return [];
         }
 
-        $decoded = json_decode($raw, true);
+        $decoded = json_decode($raw, true, 16);
         return is_array($decoded) ? $decoded : null;
     }
 

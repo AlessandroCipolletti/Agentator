@@ -245,3 +245,107 @@ export function isChangesData(value: unknown): value is ChangesData {
   const data = value as Record<string, unknown>;
   return Array.isArray(data.items) && typeof data.nextCursor === "number" && typeof data.resyncRequired === "boolean";
 }
+
+export type RootAccess = "read_write" | "read_only";
+
+export type ProjectDefaults = {
+  instruction: string | null;
+  model: string | null;
+  mode: string | null;
+  concurrency: number | null;
+};
+
+export type ProjectRoot = {
+  folderId: string;
+  stableRootId?: string;
+  relativePath: string;
+  access: RootAccess;
+  primary: boolean;
+  status?: string;
+  broken?: boolean;
+};
+
+export type ProjectRecord = {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string | null;
+  defaults: ProjectDefaults;
+  sortOrder: number;
+  scopeRevision: number;
+  revision: number;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  brokenRoots: boolean;
+  roots?: ProjectRoot[];
+};
+
+export type ScopeSnapshot = {
+  schemaVersion: number;
+  kind: "project" | "global";
+  workspaceId: string;
+  projectId: string | null;
+  scopeRevision: number;
+  primaryRootId: string;
+  roots: Array<{ folderId: string; relativePath: string; access: RootAccess }>;
+  instruction: string | null;
+  capturedAt: string;
+};
+
+export type SessionRecord = {
+  id: string;
+  projectId: string | null;
+  workspaceId: string;
+  title: string;
+  mode: string | null;
+  model: string | null;
+  state: string;
+  revision: number;
+  scopeRevision: number;
+  scopeSnapshot: ScopeSnapshot;
+  nativeSessionRef: string | null;
+  archivedAt: string | null;
+  lastActivityAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const PROJECT_FIXTURES = {
+  projectA: {
+    name: "New application",
+    roots: [
+      { relativePath: "NewApp", access: "read_write" as const, primary: true },
+      { relativePath: "Payvora", access: "read_only" as const, primary: false },
+      { relativePath: "Filevora", access: "read_only" as const, primary: false },
+    ],
+  },
+  projectB: {
+    name: "Cross-library refactor",
+    roots: [
+      { relativePath: "Payvora", access: "read_write" as const, primary: true },
+      { relativePath: "Filevora", access: "read_write" as const, primary: false },
+      { relativePath: "SharedUI", access: "read_write" as const, primary: false },
+    ],
+  },
+};
+
+export function isProjectRecord(value: unknown): value is ProjectRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.name === "string" && typeof data.revision === "number";
+}
+
+export function isProjectPage(value: unknown): value is CursorPage<ProjectRecord> {
+  return isCursorPage(value);
+}
+
+export function isSessionRecord(value: unknown): value is SessionRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.title === "string" && !!data.scopeSnapshot;
+}
+
+export function isSessionPage(value: unknown): value is CursorPage<SessionRecord> {
+  return isCursorPage(value);
+}

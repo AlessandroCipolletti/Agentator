@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SessionRecord",
+  "type": "object",
+  "required": ["id", "workspaceId", "title", "state", "revision", "scopeRevision", "scopeSnapshot"],
+  "properties": {
+    "id": { "type": "string" },
+    "projectId": { "type": ["string", "null"] },
+    "workspaceId": { "type": "string" },
+    "title": { "type": "string", "maxLength": 191 },
+    "state": { "type": "string" },
+    "revision": { "type": "integer" },
+    "scopeRevision": { "type": "integer" },
+    "scopeSnapshot": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "workspaceId", "projectId", "scopeRevision", "primaryRootId", "roots", "capturedAt"],
+      "properties": {
+        "schemaVersion": { "type": "integer" },
+        "kind": { "enum": ["project", "global"] },
+        "workspaceId": { "type": "string" },
+        "projectId": { "type": ["string", "null"] },
+        "scopeRevision": { "type": "integer" },
+        "primaryRootId": { "type": "string" },
+        "roots": { "type": "array", "maxItems": 500 },
+        "instruction": { "type": ["string", "null"] },
+        "capturedAt": { "type": "string" }
+      }
+    }
+  }
+}

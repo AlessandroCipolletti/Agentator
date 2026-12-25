@@ -10,6 +10,9 @@ import {
   isApiEnvelope,
   isCursorPage,
   isHealthData,
+  isProjectRecord,
+  isSessionRecord,
+  PROJECT_FIXTURES,
 } from "../dist/index.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,6 +77,20 @@ test("maps standing HTTP error codes", () => {
     "throttle",
     "temporary",
   ]);
+});
+
+test("accepts project and session examples with Project A/B fixtures", async () => {
+  const project = await readJson("examples/project.ok.json");
+  const session = await readJson("examples/session.ok.json");
+  const fixtures = await readJson("examples/project-fixtures.json");
+  assert.equal(isApiEnvelope(project), true);
+  assert.equal(isProjectRecord(project.data), true);
+  assert.equal(isApiEnvelope(session), true);
+  assert.equal(isSessionRecord(session.data), true);
+  assert.equal(fixtures.projectA.name, PROJECT_FIXTURES.projectA.name);
+  assert.equal(fixtures.projectB.roots.length, 3);
+  assert.equal(session.data.scopeSnapshot.kind, "project");
+  assert.equal(session.data.scopeSnapshot.roots.some((root) => root.relativePath === "."), false);
 });
 
 test("rejects an envelope without a request id", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import type { FolderInventoryItem, QueueCommand, WorkspaceData } from "@agentator/contracts";
-import { fetchChanges, fetchFolders, fetchWorkspace, refreshWorkspace } from "../../api/client";
+import { Link } from "react-router-dom";
+import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
+import { fetchChanges, fetchFolders, fetchProjectPage, fetchSessionPage, fetchWorkspace, patchProject, queueWorkspaceMutation, refreshWorkspace } from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
 
 const CACHE_KEY = "agentator.workspace.cache";
@@ -40,6 +41,16 @@ export function WorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!cached);
   const [cursor, setCursor] = useState(0);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [globalSessions, setGlobalSessions] = useState<SessionRecord[]>([]);
+  const [destination, setDestination] = useState("");
+  const [cloneUrl, setCloneUrl] = useState("");
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [archiveFilter, setArchiveFilter] = useState(() => localStorage.getItem("agentator.sessions.archive") ?? "active");
+  const [projectArchive, setProjectArchive] = useState(() => localStorage.getItem("agentator.projects.archive") ?? "active");
+  const [projectCursor, setProjectCursor] = useState<string | null>(null);
+  const [sessionCursor, setSessionCursor] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -48,6 +59,20 @@ export function WorkspacePage() {
       setFolders(nextFolders);
       writeCache(nextWorkspace, nextFolders);
       setCachedAt(new Date().toISOString());
+      try {
+        const page = await fetchProjectPage(projectArchive);
+        setProjects(page.items);
+        setProjectCursor(page.nextCursor);
+      } catch {
+        // Keep the last successful project list if this refresh fails.
+      }
+      try {
+        const page = await fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20`);
+        setGlobalSessions(page.items);
+        setSessionCursor(page.nextCursor);
+      } catch {
+        // Keep the last successful global session list if this refresh fails.
+      }
       setError(null);
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
@@ -59,7 +84,7 @@ export function WorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [clearPrivateState]);
+  }, [archiveFilter, clearPrivateState, projectArchive]);
 
   useEffect(() => {
     void reload();
@@ -171,6 +196,163 @@ export function WorkspacePage() {
           </li>
         ))}
       </ul>
+      <h2>Projects</h2>
+      <Link to="/project">Create project</Link>
+      <label>
+        Project archive filter
+        <select
+          value={projectArchive}
+          onChange={(event) => {
+            localStorage.setItem("agentator.projects.archive", event.target.value);
+            setProjectArchive(event.target.value);
+          }}
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <ul className="device-list">
+        {projects.map((project) => (
+          <li key={project.id}>
+            <Link to={`/project/${project.id}`}>{project.name}</Link>
+            <p>Sort: {project.sortOrder}</p>
+            {project.roots && project.roots.length > 0 ? (
+              <p>Roots: {project.roots.map((root) => `${root.relativePath}${root.primary ? " (primary)" : ""}`).join(", ")}</p>
+            ) : null}
+            {project.archivedAt ? <p>Archived. Open the project to restore it.</p> : null}
+            {project.brokenRoots ? <p>This project has a broken root. The nearest parent is not used as a fallback.</p> : null}
+            {renameId === project.id ? (
+              <label>
+                Rename
+                <input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
+              </label>
+            ) : null}
+            <div className="row">
+              <button
+                type="button"
+                onClick={() => {
+                  if (renameId === project.id) {
+                    void patchProject(project.id, { expectedRevision: project.revision, name: renameValue })
+                      .then(() => {
+                        setRenameId(null);
+                        return reload();
+                      })
+                      .catch(() => setError("Project rename could not be saved."));
+                    return;
+                  }
+                  setRenameId(project.id);
+                  setRenameValue(project.name);
+                }}
+              >
+                {renameId === project.id ? "Save name" : "Rename"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder - 1 })
+                    .then(() => reload())
+                    .catch(() => setError("Project reorder could not be saved."))
+                }
+              >
+                Move up
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder + 1 })
+                    .then(() => reload())
+                    .catch(() => setError("Project reorder could not be saved."))
+                }
+              >
+                Move down
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {projectCursor ? (
+        <button
+          type="button"
+          onClick={() => {
+            void fetchProjectPage(projectArchive, projectCursor).then((page) => {
+              setProjects((current) => [...current, ...page.items]);
+              setProjectCursor(page.nextCursor);
+            });
+          }}
+        >
+          Load more projects
+        </button>
+      ) : null}
+      <h2>Global conversations</h2>
+      <Link to="/conversation">New global session</Link>
+      <label>
+        Archive filter
+        <select
+          value={archiveFilter}
+          onChange={(event) => {
+            localStorage.setItem("agentator.sessions.archive", event.target.value);
+            setArchiveFilter(event.target.value);
+          }}
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <ul className="device-list">
+        {globalSessions.map((session) => (
+          <li key={session.id}>
+            <Link to={`/conversation/${session.id}`}>{session.title}</Link>
+            <p>Last activity: {session.lastActivityAt}</p>
+          </li>
+        ))}
+      </ul>
+      {sessionCursor ? (
+        <button
+          type="button"
+          onClick={() => {
+            void fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20&after=${encodeURIComponent(sessionCursor)}`).then((page) => {
+              setGlobalSessions((current) => [...current, ...page.items]);
+              setSessionCursor(page.nextCursor);
+            });
+          }}
+        >
+          Load more sessions
+        </button>
+      ) : null}
+      <h2>Queued workspace changes</h2>
+      <p>Create and clone stay queued. Native execution waits for a later step.</p>
+      <label>
+        Destination
+        <input value={destination} onChange={(event) => setDestination(event.target.value)} />
+      </label>
+      <label>
+        Clone URL
+        <input value={cloneUrl} onChange={(event) => setCloneUrl(event.target.value)} />
+      </label>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() => {
+            void queueWorkspaceMutation("create-folder", { destination })
+              .then(() => reload())
+              .catch(() => setError("Folder create could not be queued. The destination must stay under the workspace."));
+          }}
+        >
+          Queue folder
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void queueWorkspaceMutation("clone", { destination, url: cloneUrl })
+              .then(() => reload())
+              .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
+          }}
+        >
+          Queue clone
+        </button>
+      </div>
     </section>
   );
 }

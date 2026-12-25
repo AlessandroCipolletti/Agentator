@@ -1,6 +1,6 @@
 # Security notes
 
-Step 06 adds outbound worker polling, command leases, and workspace inventory. Step 05 added owner login, CSRF, throttling, worker enrollment, and private storage checks.
+Step 07 adds project and session scope. Step 06 added outbound worker polling, command leases, and workspace inventory. Step 05 added owner login, CSRF, throttling, worker enrollment, and private storage checks.
 
 - Exactly one owner. No signup, reset, invite, or email delivery.
 - `APP_PASSWORD_HASH` lives in a server-side `.env` outside the public document root. The shared password is never stored in frontend JS or sent to the worker.
@@ -20,3 +20,4 @@ Step 06 adds outbound worker polling, command leases, and workspace inventory. S
 - Transcript rendering is not implemented yet; later chat output must be escaped.
 - Production direct-URL protection remains unverified on the real host.
 - The Mac worker connects outbound only. Command types are application operations, not a remote shell. Inventory publishes metadata, not file contents. Canonical path checks fail closed on traversal and symlink escape. The SQLite journal lives in a private application-data directory outside the workspace root.
+- Project and session scope is a stored permission set. A prompt that names directories does not widen it. Project sessions never receive the workspace root. Missing or moved roots fail closed. Read-only roots reject writes. Idle rebind requires an online worker and still fails closed when a root is missing or moved. `workspace.create_folder` and `workspace.clone_repo` stay queued until a later step performs native execution, and destinations must stay under the workspace on an approved HTTPS host.

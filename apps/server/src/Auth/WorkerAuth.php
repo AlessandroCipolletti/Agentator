@@ -45,6 +45,15 @@ final class WorkerAuth
         ];
     }
 
+    /** @return array<string, mixed>|null */
+    public function find(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM workers WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
     public function revoke(string $installationId): bool
     {
         $statement = $this->pdo->prepare(

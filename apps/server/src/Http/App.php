@@ -18,8 +18,11 @@ use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\CommandQueue;
+use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Storage\PrivateStorage;
 use Agentator\Server\Workspace\InventoryService;
+use Agentator\Server\Workspace\ProjectService;
+use Agentator\Server\Workspace\WorkspaceCommand;
 
 final class App
 {
@@ -98,6 +101,8 @@ final class App
         $changes = new ChangeLog($pdo);
         $queue = new CommandQueue($pdo, $changes);
         $inventory = new InventoryService($pdo, $changes);
+        $projects = new ProjectService($pdo, $changes, $inventory);
+        $conversations = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -159,7 +164,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $changes, $audit, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -383,6 +388,8 @@ final class App
         WorkerAuth $workers,
         CommandQueue $queue,
         InventoryService $inventory,
+        ProjectService $projects,
+        ConversationService $conversations,
         ChangeLog $changes,
         AuditLog $audit,
         array $server,
@@ -527,7 +534,147 @@ final class App
             return new ApiResult(Envelope::success($changes->since($after), $requestId), 200, $requestId);
         }
 
+        $workspace = $this->requireWorkspace($workers, $queue, $inventory, $requestId);
+        if ($workspace instanceof ApiResult) {
+            if (
+                str_starts_with($path, '/api/v1/projects')
+                || str_starts_with($path, '/api/v1/sessions')
+                || str_starts_with($path, '/api/v1/workspace/create-folder')
+                || str_starts_with($path, '/api/v1/workspace/clone')
+            ) {
+                return $workspace;
+            }
+        } else {
+            $handled = $this->projectSessionRoute(
+                $method,
+                $path,
+                $requestId,
+                $parsed,
+                $query,
+                $workspace,
+                $projects,
+                $conversations,
+                $queue,
+                $audit,
+            );
+            if ($handled !== null) {
+                return $handled;
+            }
+        }
+
         return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /**
+     * @return array{workerId: string, workspaceId: string}|ApiResult
+     */
+    private function requireWorkspace(WorkerAuth $workers, CommandQueue $queue, InventoryService $inventory, string $requestId): array|ApiResult
+    {
+        $worker = $workers->primaryWorker();
+        if ($worker === null) {
+            return Envelope::failure('missing', 'No enrolled worker is available', false, $requestId);
+        }
+        $workerId = (string) $worker['id'];
+        $queue->ensureWorkspace($workerId);
+        return [
+            'workerId' => $workerId,
+            'workspaceId' => $inventory->workspaceId($workerId),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $query
+     * @param array{workerId: string, workspaceId: string} $workspace
+     */
+    private function projectSessionRoute(
+        string $method,
+        string $path,
+        string $requestId,
+        array $parsed,
+        array $query,
+        array $workspace,
+        ProjectService $projects,
+        ConversationService $conversations,
+        CommandQueue $queue,
+        AuditLog $audit,
+    ): ?ApiResult {
+        try {
+            if ($method === 'GET' && $path === '/api/v1/projects') {
+                if (isset($query['workspaceId']) && is_string($query['workspaceId']) && $query['workspaceId'] !== '' && $query['workspaceId'] !== $workspace['workspaceId']) {
+                    return Envelope::failure('forbidden', 'Workspace is outside this owner installation', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($projects->list($workspace['workspaceId'], $query), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/projects') {
+                $created = $projects->create($workspace['workspaceId'], $parsed);
+                $audit->record('project_create', 'owner', 'ok', 'project', (string) $created['id']);
+                return new ApiResult(Envelope::success($created, $requestId), 200, $requestId);
+            }
+            if (preg_match('#^/api/v1/projects/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $project = $projects->get($matches[1]);
+                if ($project === null || (string) $project['workspaceId'] !== $workspace['workspaceId']) {
+                    return Envelope::failure('missing', 'Project not found', false, $requestId);
+                }
+                if ($method === 'GET') {
+                    return new ApiResult(Envelope::success($project, $requestId), 200, $requestId);
+                }
+                if ($method === 'PATCH') {
+                    $updated = $projects->patch($matches[1], $parsed);
+                    $audit->record('project_patch', 'owner', 'ok', 'project', $matches[1]);
+                    return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+                }
+            }
+            if ($method === 'GET' && $path === '/api/v1/sessions') {
+                if (isset($query['workspaceId']) && is_string($query['workspaceId']) && $query['workspaceId'] !== '' && $query['workspaceId'] !== $workspace['workspaceId']) {
+                    return Envelope::failure('forbidden', 'Workspace is outside this owner installation', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($conversations->list($workspace['workspaceId'], $query), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/sessions') {
+                $created = $conversations->create($workspace['workspaceId'], $workspace['workerId'], $parsed);
+                $audit->record('session_create', 'owner', 'ok', 'session', (string) $created['id']);
+                return new ApiResult(Envelope::success($created, $requestId), 200, $requestId);
+            }
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $session = $conversations->get($matches[1]);
+                if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                if ($method === 'GET') {
+                    return new ApiResult(Envelope::success($session, $requestId), 200, $requestId);
+                }
+                if ($method === 'PATCH') {
+                    $updated = $conversations->patch($matches[1], $parsed);
+                    $audit->record('session_patch', 'owner', 'ok', 'session', $matches[1]);
+                    return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+                }
+            }
+            if ($method === 'POST' && ($path === '/api/v1/workspace/create-folder' || $path === '/api/v1/workspace/clone')) {
+                $type = $path === '/api/v1/workspace/clone' ? WorkspaceCommand::CLONE : WorkspaceCommand::CREATE;
+                $payload = WorkspaceCommand::validate($type, $parsed);
+                $command = $queue->enqueue(
+                    $workspace['workerId'],
+                    $type,
+                    $payload,
+                    $type . ':' . $workspace['workerId'] . ':' . hash('sha256', json_encode($payload) ?: ''),
+                );
+                $audit->record('workspace_mutation', 'owner', 'queued', 'command', (string) $command['id'], ['type' => $type]);
+                return new ApiResult(Envelope::success(['command' => $command, 'executed' => false], $requestId), 200, $requestId);
+            }
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() === 'conflict') {
+                return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+            }
+            throw $error;
+        } catch (\InvalidArgumentException $error) {
+            $reason = $error->getMessage();
+            if ($reason === 'missing' || $reason === 'missing_project') {
+                return Envelope::failure('missing', 'Resource not found', false, $requestId);
+            }
+            return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $reason]);
+        }
+        return null;
     }
 
     /** @param array<string, mixed> $server */

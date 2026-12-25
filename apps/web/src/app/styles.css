@@ -65,6 +65,10 @@ body {
   gap: 16px;
 }
 
+.nav-toggle {
+  display: none;
+}
+
 .nav {
   display: flex;
   flex-wrap: wrap;
@@ -125,6 +129,13 @@ input {
   background: white;
 }
 
+input[type="checkbox"] {
+  width: 1.25rem;
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  padding: 0;
+}
+
 .stack {
   display: grid;
   gap: 12px;
@@ -151,6 +162,20 @@ input {
   padding: 12px;
 }
 
+textarea,
+select {
+  min-height: var(--tap);
+  border: 1px solid var(--line);
+  background: white;
+  font: inherit;
+}
+
+textarea {
+  width: min(100%, 28rem);
+  min-height: 88px;
+  padding: 8px 12px;
+}
+
 select {
   appearance: none;
   -webkit-appearance: none;
@@ -159,6 +184,20 @@ select {
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 16px;
+}
+
+@media (max-width: 799px) {
+  .nav-toggle {
+    display: inline-flex;
+  }
+
+  .nav {
+    display: none;
+  }
+
+  .nav.open {
+    display: flex;
+  }
 }
 
 @media (min-width: 800px) {

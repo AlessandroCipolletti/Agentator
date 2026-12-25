@@ -7,6 +7,8 @@ import { HealthProvider } from "./HealthStatus";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { AuthProvider, LoginPage, useAuth } from "../features/auth";
 import { WorkspacePage } from "../features/workspace";
+import { ProjectPage } from "../features/projects";
+import { SessionPage } from "../features/sessions";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -42,7 +44,39 @@ export function App() {
                   </RequireAuth>
                 }
               />
-              {PLACEHOLDER_ROUTES.filter((route) => route.path !== "/login" && route.path !== "/workspace").map((route) => (
+              <Route
+                path="/project"
+                element={
+                  <RequireAuth>
+                    <ProjectPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/project/:projectId"
+                element={
+                  <RequireAuth>
+                    <ProjectPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/conversation"
+                element={
+                  <RequireAuth>
+                    <SessionPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/conversation/:sessionId"
+                element={
+                  <RequireAuth>
+                    <SessionPage />
+                  </RequireAuth>
+                }
+              />
+              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation"].includes(route.path)).map((route) => (
                 <Route
                   key={route.path}
                   path={route.path}

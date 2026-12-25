@@ -9,7 +9,8 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo'];
     public const LEASE_SECONDS = 30;
 
     public function __construct(private PDO $pdo, private ChangeLog $changes)
@@ -96,6 +97,7 @@ final class CommandQueue
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
+                   AND type IN ('inventory.refresh', 'fixture.echo')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
                  LIMIT {$limit}

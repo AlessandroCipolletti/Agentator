@@ -1,0 +1,18 @@
+{
+  "projectA": {
+    "name": "New application",
+    "roots": [
+      { "relativePath": "NewApp", "access": "read_write", "primary": true },
+      { "relativePath": "Payvora", "access": "read_only", "primary": false },
+      { "relativePath": "Filevora", "access": "read_only", "primary": false }
+    ]
+  },
+  "projectB": {
+    "name": "Cross-library refactor",
+    "roots": [
+      { "relativePath": "Payvora", "access": "read_write", "primary": true },
+      { "relativePath": "Filevora", "access": "read_write", "primary": false },
+      { "relativePath": "SharedUI", "access": "read_write", "primary": false }
+    ]
+  }
+}

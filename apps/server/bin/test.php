@@ -6,4 +6,5 @@ define('AGENTATOR_TEST_CONTINUE', true);
 require dirname(__DIR__) . '/tests/FoundationTest.php';
 require dirname(__DIR__) . '/tests/AuthTest.php';
 require dirname(__DIR__) . '/tests/QueueTest.php';
+require dirname(__DIR__) . '/tests/ProjectTest.php';
 exit($failures === 0 ? 0 : 1);

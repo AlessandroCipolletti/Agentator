@@ -678,3 +678,92 @@ Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`. Tempora
 ### Next
 
 Wait for the owner. Do not start Step 07 until the owner accepts this receipt.
+
+## Step 07 — Multi-root projects and global session organization
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 06 PASS. Step 02 isolation ADR remains binding.  
+Scope completed: named multi-root projects, frozen project and global session snapshots, reversible archive/restore, offline cached folder selection, rename/reorder, and queued create/clone commands with restricted destinations. A later gap-fill added schema invariants, fail-closed rebind, local path membership, list pagination, mobile navigation, and clearer project/session screens.  
+Out of scope and not started: persistent turns, composer, fixture chat, transcript, production Grok adapter, native folder create/clone execution, interaction bridge, Git commit/push product features, workflows, push, uploads, dictation, Step 08.
+
+PASS here means the Step 07 exit gate was met against real MariaDB, the project/session APIs, worker confinement checks, and two browser clients. It does not prove native create/clone execution or agent turns.
+
+### Migration
+
+- Applied `20261225_0005_projects_sessions`.
+- Applied `20261225_0006_project_invariants`.
+- Tables: `projects`, `project_roots`, `sessions`.
+- Indexes: workspace+archive+sort, project+archive+activity, session state.
+- `project_roots.primary_slot` is unique per project. `sessions.worker_id` references `workers.id`.
+- Project archive does not cascade-delete sessions. The 0006 down migration restores schema version 5. The 0005 down migration restores schema version 4.
+- Command: `pnpm db:migrate`.
+
+### Commands and results
+
+```bash
+pnpm db:migrate
+php apps/server/bin/test.php
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/contracts test
+pnpm --filter @agentator/web test
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+```
+
+- PHP project tests passed against MariaDB: four-root project, overlapping Project A/B, exact independent B session roots, primary root is not the workspace, new sessions retain no previous chat, schema-validated snapshots, auto-title, global session, project sessions do not receive the workspace root, rename/reorder leave folder ids unchanged, frozen snapshot after root edit, reversible project and session archive, missing/moved roots fail closed, running-session archive confirmation, session pagination, stale `expectedRevision`, primary uniqueness, database rejection of a second primary, global snapshots with more than sixteen folders, offline rebind fail-closed, change cursor on project create, foreign workspace filter 403, oversized instruction 400, create/clone stay queued, clone confinement, browser/worker auth separation, idempotent HTTP create, idempotency conflict 409, HTTP pagination, HTTP 409 stale revision, unknown folder 400, oversized name 400, create-folder and clone queued with `executed: false`, project list includes roots.
+- Worker unit tests passed create/clone destination confinement, missing/moved folder revalidation, and project-scope rejection of workspace fallback, read-only writes, and foreign folders.
+- Contracts tests accepted project/session examples and Project A/B fixtures.
+- After the gap-fill, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded with the `8200` listener stopped so auth e2e could rotate the shared password fingerprint. Smoke, auth e2e, worker e2e, secret scan, and build succeeded. PHP on `8200` was started again afterward.
+- Secret scan of public and built assets passed.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`. Temporary workspace `/tmp/agentator-step07-ws` was used. The owner's real `~/Workspace` was not scanned.
+
+- Project A `New application` used NewApp as writable primary plus Payvora and Filevora read-only. A later rename stored `New application renamed`.
+- Project B `Cross-library refactor` used Payvora, Filevora, and SharedUI. Sessions `B session one` and `B session two` each showed those three roots, primary Payvora, and folder-qualified location ids. Neither snapshot included a workspace root.
+- Four-root project `Four root project` stored Fourth as writable primary plus Filevora, Payvora, and SharedUI read-only. The project page loaded those four roots.
+- Gap-fill created `Four root UI project` through the checkbox UI: Fourth writable primary plus Filevora, Payvora, and SharedUI read-only. The primary access select stayed disabled. A later session `Offline four-root session` was created while the worker was offline and froze those same four roots.
+- Global session `Global workspace session` showed `kind: global` and the available fixture folders.
+- Workspace project cards listed root names and the primary folder. A second client listed `Four root UI project` with the same roots.
+- Workspace rename and Move up changed list order without changing folder ids.
+- With the fixture worker stopped, `/project` showed a cached inventory timestamp and the five available folders. Creating `Offline cached project` from that cached list succeeded. A second client then listed the same project.
+- Archive hid `Offline cached project` from the active list, the archived filter showed it, and restore returned it to the active list. While archived, New session was disabled.
+- Gap-fill archived and restored both `Four root UI project` and its first session. While the project was archived, New session was disabled and the existing session remained listed.
+- Idle rebind succeeded while the fixture worker was online. After the worker stopped, the Rebind button was disabled and a stale-worker rebind attempt returned `rebind_requires_worker` without changing revision 2.
+- `workspace.create_folder` and `workspace.clone_repo` appeared as `queued`. `/tmp/agentator-step07-ws/QueuedApp` was not created.
+- Desktop used a sidebar. A 390×844 viewport showed a Menu drawer, 20px checkboxes, and select chevrons with `appearance: none`, `padding-right: 40px`, and `background-position: calc(100% - 12px) 50%`. Reduced-motion media was emulated as matching. CSS already disables animation and transition under `prefers-reduced-motion: reduce`.
+
+### Scope and safety
+
+- Session snapshots freeze folder ids, relative paths, access, primary root, instruction, and scope revision. Later project root edits do not widen an existing session. Idle rebind is explicit, requires an online worker, and fails closed when a root is missing or moved.
+- Project sessions never receive the workspace root. Global sessions use the registered workspace id as `primaryRootId`.
+- Prompt text is not a security boundary. Root membership is stored and revalidated from inventory ids and worker mappings.
+- Create and clone commands are authorized, destination-confined, and left queued. Native execution waits for Step 10.
+
+### Remaining limitations
+
+- Native folder create/clone execution is Step 10 and was not claimed.
+- Persistent turns, transcripts, and Grok dispatch are later steps.
+- Production HTTPS and a physical iPhone were not run. Mobile checks used a 390-wide viewport.
+- Rebind validates inventory availability on the server and requires an online worker. Local canonical revalidation, read-only writes, and path membership are covered by worker unit tests and will run again before later execution.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Real-provider / Grok calls
+- Native create/clone execution
+- Live Step 02 Seatbelt/Docker agent confinement, because no agent turn was dispatched
+
+### Next
+
+Wait for the owner. Do not start Step 08 until the owner accepts this receipt.

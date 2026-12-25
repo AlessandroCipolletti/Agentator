@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProjectRecord",
+  "type": "object",
+  "required": ["id", "workspaceId", "name", "defaults", "sortOrder", "scopeRevision", "revision", "brokenRoots"],
+  "properties": {
+    "id": { "type": "string" },
+    "workspaceId": { "type": "string" },
+    "name": { "type": "string", "maxLength": 191 },
+    "sortOrder": { "type": "integer" },
+    "scopeRevision": { "type": "integer" },
+    "revision": { "type": "integer" },
+    "brokenRoots": { "type": "boolean" }
+  }
+}

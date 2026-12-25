@@ -3,3 +3,5 @@ export function describeWorkspace(): string {
 }
 
 export { scanWorkspace, stableFolderId } from "./inventory.js";
+export { validateWorkspaceCommand, revalidateScope } from "./commands.js";
+export { parseLocationId, resolveScopedPath } from "./scope.js";

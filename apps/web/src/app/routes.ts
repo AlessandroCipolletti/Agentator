@@ -7,17 +7,17 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/workspace",
     label: "Workspace",
-    summary: "Folder inventory, worker status, and queued fixture commands.",
+    summary: "Folder inventory, worker status, projects, and global sessions.",
   },
   {
     path: "/project",
     label: "Project",
-    summary: "Project scope editing arrives later. This screen does not show roots or permissions.",
+    summary: "Select roots, set permissions, and manage project sessions.",
   },
   {
     path: "/conversation",
     label: "Conversation",
-    summary: "Conversation transcripts arrive later. This screen does not show messages or a running turn.",
+    summary: "Frozen session scope. Transcripts arrive later.",
   },
   {
     path: "/inbox",

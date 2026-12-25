@@ -1,1 +1,1 @@
-export const SESSIONS_FEATURE_PLACEHOLDER = "Sessions are Step 08.";
+export { SessionPage } from "./SessionPage";

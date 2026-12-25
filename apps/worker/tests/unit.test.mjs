@@ -10,6 +10,8 @@ import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { acquireProcessLock } from "../dist/journal/lock.js";
 import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
+import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
+import { resolveScopedPath } from "../dist/workspace/scope.js";
 
 test("poll backoff grows while idle or failing", () => {
   assert.equal(nextPollDelayMs({ baseMs: 2500, idle: false, failing: false, failures: 0, random: () => 0 }), 2500);
@@ -153,6 +155,55 @@ test("fixture command writes one receipt and rejects unauthorized types", () => 
   assert.equal(renamedScope.result.reason, "invalid_scope");
   assert.equal(badPayload.status, "rejected");
   journal.close();
+});
+
+test("workspace create and clone stay confined", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "RepoA"));
+  const journal = new WorkerJournal(data);
+  scanWorkspace(root, journal);
+  const created = validateWorkspaceCommand("workspace.create_folder", { destination: "NewApp" });
+  const cloned = validateWorkspaceCommand("workspace.clone_repo", {
+    destination: "Payvora",
+    url: "https://github.com/example/repo.git",
+  });
+  assert.equal(created.destination, "NewApp");
+  assert.equal(cloned.url, "https://github.com/example/repo.git");
+  assert.throws(() => validateWorkspaceCommand("workspace.create_folder", { destination: "../outside" }));
+  assert.throws(() => validateWorkspaceCommand("workspace.clone_repo", { destination: "Ok", url: "https://evil.example/repo.git" }));
+  assert.throws(() => revalidateScope(root, journal, [{ folderId: "missing", relativePath: "Missing" }]));
+  const mapped = revalidateScope(root, journal, [{ folderId: "repo", relativePath: "RepoA" }]);
+  assert.equal(mapped.length, 1);
+  rmSync(join(root, "RepoA"), { recursive: true, force: true });
+  mkdirSync(join(root, "RepoA-moved"));
+  assert.throws(() => revalidateScope(root, journal, [{ folderId: "repo", relativePath: "RepoA" }]));
+  journal.close();
+});
+
+test("project scope rejects workspace fallback, read-only writes, and foreign folders", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-scope-"));
+  mkdirSync(join(root, "NewApp"));
+  mkdirSync(join(root, "Payvora"));
+  writeFileSync(join(root, "NewApp", "readme.txt"), "ok\n");
+  writeFileSync(join(root, "Payvora", "readme.txt"), "ok\n");
+  const snapshot = {
+    kind: "project",
+    workspaceId: "workspace-id",
+    primaryRootId: "newapp-id",
+    roots: [
+      { folderId: "newapp-id", relativePath: "NewApp", access: "read_write" },
+      { folderId: "payvora-id", relativePath: "Payvora", access: "read_only" },
+    ],
+  };
+  const writable = resolveScopedPath(root, snapshot, "newapp-id:readme.txt", true);
+  assert.equal(writable.endsWith("/NewApp/readme.txt") || writable.endsWith("\\NewApp\\readme.txt"), true);
+  assert.throws(() => resolveScopedPath(root, snapshot, "payvora-id:readme.txt", true), /read_only/);
+  assert.equal(resolveScopedPath(root, snapshot, "payvora-id:readme.txt", false).includes("Payvora"), true);
+  assert.throws(() => resolveScopedPath(root, snapshot, "workspace-id:NewApp/readme.txt", false), /outside_scope/);
+  assert.throws(() => resolveScopedPath(root, snapshot, "missing-id:readme.txt", false), /outside_scope/);
+  assert.throws(() => resolveScopedPath(root, snapshot, "newapp-id:../Payvora/readme.txt", false));
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("process interlock rejects a second worker lock", () => {

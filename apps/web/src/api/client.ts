@@ -7,12 +7,19 @@ import {
   isChangesData,
   isFolderPage,
   isHealthData,
+  isProjectPage,
+  isProjectRecord,
+  isSessionPage,
+  isSessionRecord,
   isWorkspaceData,
   type AuthDevicesData,
   type AuthSessionData,
   type ChangesData,
   type FolderInventoryItem,
   type HealthData,
+  type CursorPage,
+  type ProjectRecord,
+  type SessionRecord,
   type WorkspaceData,
 } from "@agentator/contracts";
 
@@ -41,8 +48,12 @@ async function parseEnvelope<T>(response: Response, guard: (value: unknown) => v
   }
   if (!payload.ok || !guard(payload.data)) {
     const error = new Error(payload.ok ? "Response data was invalid" : payload.error.message);
-    (error as Error & { status?: number; code?: string }).status = response.status;
-    (error as Error & { status?: number; code?: string }).code = payload.ok ? "invalid" : payload.error.code;
+    (error as Error & { status?: number; code?: string; reason?: string }).status = response.status;
+    (error as Error & { status?: number; code?: string; reason?: string }).code = payload.ok ? "invalid" : payload.error.code;
+    const reason = !payload.ok && payload.error.details && typeof payload.error.details.reason === "string" ? payload.error.details.reason : undefined;
+    if (reason) {
+      (error as Error & { reason?: string }).reason = reason;
+    }
     throw error;
   }
   return payload.data;
@@ -122,7 +133,85 @@ export async function fetchChanges(after: number): Promise<ChangesData> {
   return parseEnvelope(response, isChangesData);
 }
 
-async function mutate(path: string, body: Record<string, unknown>): Promise<void> {
+export async function fetchProjectPage(archive = "active", after?: string | null): Promise<CursorPage<ProjectRecord>> {
+  const query = new URLSearchParams({ archive, limit: "20" });
+  if (after) query.set("after", after);
+  const response = await fetch(`/api/v1/projects?${query.toString()}`, { credentials: "include" });
+  return parseEnvelope(response, isProjectPage);
+}
+
+export async function fetchProjects(archive = "active"): Promise<ProjectRecord[]> {
+  const items: ProjectRecord[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await fetchProjectPage(archive, after);
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
+}
+
+export async function fetchProject(id: string): Promise<ProjectRecord> {
+  const response = await fetch(`/api/v1/projects/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isProjectRecord);
+}
+
+export async function createProject(body: Record<string, unknown>): Promise<ProjectRecord> {
+  return mutateJson("/api/v1/projects", body, isProjectRecord);
+}
+
+export async function patchProject(id: string, body: Record<string, unknown>): Promise<ProjectRecord> {
+  return mutateJson(`/api/v1/projects/${id}`, body, isProjectRecord, "PATCH");
+}
+
+export async function fetchSessionPage(query: string): Promise<CursorPage<SessionRecord>> {
+  const response = await fetch(`/api/v1/sessions?${query}`, { credentials: "include" });
+  return parseEnvelope(response, isSessionPage);
+}
+
+export async function fetchSessions(query: string): Promise<SessionRecord[]> {
+  const items: SessionRecord[] = [];
+  let after: string | null = null;
+  const params = new URLSearchParams(query);
+  if (!params.has("limit")) params.set("limit", "20");
+  for (let page = 0; page < 20; page += 1) {
+    if (after) params.set("after", after);
+    const result = await fetchSessionPage(params.toString());
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
+}
+
+export async function fetchConversation(id: string): Promise<SessionRecord> {
+  const response = await fetch(`/api/v1/sessions/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isSessionRecord);
+}
+
+export async function createSession(body: Record<string, unknown>): Promise<SessionRecord> {
+  return mutateJson("/api/v1/sessions", body, isSessionRecord);
+}
+
+export async function patchSession(id: string, body: Record<string, unknown>): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${id}`, body, isSessionRecord, "PATCH");
+}
+
+export async function queueWorkspaceMutation(kind: "create-folder" | "clone", body: Record<string, unknown>): Promise<void> {
+  await mutate(`/api/v1/workspace/${kind}`, body);
+}
+
+async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {
+  await mutateJson(path, body, (value): value is Record<string, unknown> => !!value && typeof value === "object", method);
+}
+
+async function mutateJson<T>(
+  path: string,
+  body: Record<string, unknown>,
+  guard: (value: unknown) => value is T,
+  method = "POST",
+): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     [IDEMPOTENCY_HEADER]: crypto.randomUUID(),
@@ -131,10 +220,10 @@ async function mutate(path: string, body: Record<string, unknown>): Promise<void
     headers[CSRF_HEADER] = csrfToken;
   }
   const response = await fetch(path, {
-    method: "POST",
+    method,
     credentials: "include",
     headers,
     body: JSON.stringify(body),
   });
-  await parseEnvelope(response, (value): value is Record<string, unknown> => !!value && typeof value === "object");
+  return parseEnvelope(response, guard);
 }

@@ -9,7 +9,7 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
-Step 05 implements owner login, device sessions, CSRF, worker enrollment, and private storage checks. Queue, inventory, native dispatch, and workflows are later steps. Browser authentication expiry never drives execution state.
+Step 07 stores projects, project roots, and session scope snapshots. A project session freezes the selected roots at creation. A global session uses the registered workspace and does not grant that workspace root to project sessions. Existing snapshots stay unchanged until an explicit idle rebind. Rebind requires an idle session and an online worker. Archive is reversible and does not delete sources or session history. Schema version 6 adds a unique primary-root slot and a session worker foreign key. Folder create and clone commands can be queued, but native execution waits for a later step. Browser authentication expiry never drives execution state.
 
 ## Standing API and data rules
 
@@ -24,14 +24,14 @@ Step 05 implements owner login, device sessions, CSRF, worker enrollment, and pr
 - Opaque UUIDs, UTC timestamps, versioned InnoDB migrations, parameterized SQL.
 - JSON bodies are capped. Invalid JSON is rejected.
 - Clients have no direct database access.
-- Change cursors and entity revisions will be committed in the same transaction as later visible writes.
+- Change cursors and entity revisions are committed in the same transaction as visible project, session, queue, and inventory writes.
 - No native provider calls while a database transaction is open.
 
 ## Later tables
 
-Created in Step 05: auth_sessions, workers, idempotency_records, audit_events. Supporting auth tables: login_throttle, auth_meta.
+Created through Step 07: auth_sessions, workers, idempotency_records, audit_events, login_throttle, auth_meta, workspaces, folder_inventory, commands, changes, execution_receipts, worker_events, projects, project_roots, sessions.
 
-Still later: workspaces, folder_inventory, projects, project_roots, sessions, messages, turns, commands, execution_receipts, workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, interactions, attachments, credentials_metadata, usage_records, push_subscriptions, notifications, notification_outbox, changes.
+Still later: messages, turns, workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, interactions, attachments, credentials_metadata, usage_records, push_subscriptions, notifications, notification_outbox.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

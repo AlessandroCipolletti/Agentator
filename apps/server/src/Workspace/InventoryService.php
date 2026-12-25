@@ -188,6 +188,50 @@ final class InventoryService
         return $items;
     }
 
+    /** @return array<string, mixed>|null */
+    public function folderById(string $workspaceId, string $folderId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM folder_inventory WHERE workspace_id = :workspace_id AND id = :id LIMIT 1'
+        );
+        $statement->execute(['workspace_id' => $workspaceId, 'id' => $folderId]);
+        $row = $statement->fetch();
+        if (!is_array($row)) {
+            return null;
+        }
+        return [
+            'id' => $row['id'],
+            'stableRootId' => $row['stable_root_id'],
+            'relativePath' => $row['relative_path'],
+            'gitBranch' => $row['git_branch'],
+            'gitRemoteAlias' => $row['git_remote_alias'],
+            'status' => $row['status'],
+            'inventoryRevision' => (int) $row['inventory_revision'],
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function availableFolders(string $workspaceId): array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT * FROM folder_inventory WHERE workspace_id = :workspace_id AND status = 'available' ORDER BY relative_path ASC"
+        );
+        $statement->execute(['workspace_id' => $workspaceId]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $items[] = [
+                'id' => $row['id'],
+                'stableRootId' => $row['stable_root_id'],
+                'relativePath' => $row['relative_path'],
+                'status' => $row['status'],
+            ];
+        }
+        return $items;
+    }
+
     public function workspaceId(string $workerRowId): string
     {
         $statement = $this->pdo->prepare('SELECT id FROM workspaces WHERE worker_id = :worker_id');
