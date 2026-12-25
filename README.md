@@ -25,16 +25,16 @@ pnpm dev:server
 pnpm dev:web
 ```
 
-The Vite dev server proxies `/api` to `http://127.0.0.1:8080`. Worker secrets may also be placed in a private `.env.local`.
+Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PHP `18200`, MariaDB `13370`. The Vite dev server proxies `/api` to `http://127.0.0.1:8200`. Worker secrets may also be placed in a private `.env.local`.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
 | `pnpm install` | Install JS workspace dependencies |
-| `pnpm dev:web` | Vite development server |
+| `pnpm dev:web` | Vite development server on `127.0.0.1:5190` |
 | `pnpm build:web` | Production static SPA build |
-| `pnpm dev:server` | Local PHP API on `127.0.0.1:8080` |
+| `pnpm dev:server` | Local PHP API on `127.0.0.1:8200` |
 | `pnpm db:migrate` | Apply versioned migrations |
 | `pnpm db:rollback` | Roll back the latest migration |
 | `pnpm worker:start` | Step 04 no-op worker CLI; exits cleanly |

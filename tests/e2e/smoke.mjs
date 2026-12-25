@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isApiEnvelope } from "../../packages/contracts/dist/index.js";
 
-const server = spawn("php", ["-S", "127.0.0.1:18080", "-t", "apps/server/public", "apps/server/public/router.php"], {
+const server = spawn("php", ["-S", "127.0.0.1:18200", "-t", "apps/server/public", "apps/server/public/router.php"], {
   cwd: new URL("../..", import.meta.url),
   stdio: "ignore",
 });
@@ -11,7 +11,7 @@ const server = spawn("php", ["-S", "127.0.0.1:18080", "-t", "apps/server/public"
 async function waitForHealth() {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
-      const response = await fetch("http://127.0.0.1:18080/api/v1/health");
+      const response = await fetch("http://127.0.0.1:18200/api/v1/health");
       return response;
     } catch {
       await delay(150);
@@ -33,13 +33,13 @@ try {
   assert.equal(text.includes("DB_PASSWORD"), false);
   assert.equal(text.includes("local-dev-only"), false);
 
-  const missing = await fetch("http://127.0.0.1:18080/api/v1/sessions");
+  const missing = await fetch("http://127.0.0.1:18200/api/v1/sessions");
   const missingPayload = await missing.json();
   assert.equal(missing.status, 401);
   assert.equal(isApiEnvelope(missingPayload), true);
   assert.equal(missingPayload.error.code, "auth");
 
-  const oversized = await fetch("http://127.0.0.1:18080/api/v1/health", {
+  const oversized = await fetch("http://127.0.0.1:18200/api/v1/health", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

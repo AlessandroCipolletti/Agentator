@@ -77,12 +77,13 @@ Local Mac checks do not clear those items.
 - `pnpm install`
 - `composer install --working-dir=apps/server`
 - Copy `.env.example` to a private `.env` and replace placeholders. Worker secrets may also live in `.env.local`.
-- `docker compose up -d` for local MariaDB on port 3307
+- `docker compose up -d` for local MariaDB on port 13370
 - Back up the database before applying migrations
 - `pnpm db:migrate`
 - `pnpm db:rollback` reverses the latest migration when a down file exists
-- `pnpm dev:server` for the PHP API on `127.0.0.1:8080`
-- `pnpm dev:web` for the Vite shell
+- `pnpm dev:server` for the PHP API on `127.0.0.1:8200`
+- `pnpm dev:web` for the Vite shell on `127.0.0.1:5190`
+- Smoke tests use PHP on `127.0.0.1:18200` so they can run beside the dev API
 - `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
 - Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
 

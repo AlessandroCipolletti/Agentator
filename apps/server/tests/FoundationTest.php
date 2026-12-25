@@ -40,10 +40,10 @@ expect($invalid->isValid() === false, 'config fails closed when required keys ar
 
 $placeholder = new Config([
     'APP_ENV' => 'local',
-    'APP_URL' => 'http://127.0.0.1:8080',
+    'APP_URL' => 'http://127.0.0.1:8200',
     'APP_PASSWORD_HASH' => '<provision-securely>',
     'DB_HOST' => '127.0.0.1',
-    'DB_PORT' => '3307',
+    'DB_PORT' => '13370',
     'DB_NAME' => 'agentator',
     'DB_USER' => 'agentator',
     'DB_PASSWORD' => '<secret>',
