@@ -6,6 +6,7 @@ namespace Agentator\Server\Auth;
 
 use Agentator\Server\Http\Headers;
 use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Queue\ChangeLog;
 use PDO;
 
 final class WorkerAuth
@@ -94,10 +95,85 @@ final class WorkerAuth
         return $row;
     }
 
+    /**
+     * @param array<string, mixed> $worker
+     * @param array<string, mixed> $parsed
+     * @return array<string, mixed>
+     */
+    public function heartbeat(array $worker, array $parsed, ?ChangeLog $changes = null): array
+    {
+        $start = ($parsed['start'] ?? false) === true;
+        $previousReachability = $this->reachability($worker);
+        $version = isset($parsed['version']) && is_string($parsed['version']) ? substr($parsed['version'], 0, 64) : ($worker['version'] ?? null);
+        $capabilities = isset($parsed['capabilities']) && is_array($parsed['capabilities'])
+            ? $parsed['capabilities']
+            : (json_decode((string) ($worker['capabilities'] ?? '[]'), true) ?: ['enrolled']);
+        $sql = $start
+            ? 'UPDATE workers SET epoch = epoch + 1, heartbeat_at = UTC_TIMESTAMP(), version = :version, capabilities = :capabilities, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = :status'
+            : 'UPDATE workers SET heartbeat_at = UTC_TIMESTAMP(), version = :version, capabilities = :capabilities, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = :status';
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $statement = $this->pdo->prepare($sql);
+            $statement->execute([
+                'version' => $version,
+                'capabilities' => json_encode($capabilities, JSON_UNESCAPED_SLASHES),
+                'id' => $worker['id'],
+                'status' => 'enrolled',
+            ]);
+            $fresh = $this->pdo->prepare('SELECT * FROM workers WHERE id = :id');
+            $fresh->execute(['id' => $worker['id']]);
+            $row = $fresh->fetch();
+            $result = is_array($row) ? $row : $worker;
+            if ($changes !== null && ($start || $previousReachability !== 'online')) {
+                $changes->append('worker', (string) $worker['id'], (int) ($result['epoch'] ?? 1), $start ? 'started' : 'online');
+            }
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+            return $result;
+        } catch (\Throwable $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    /** @param array<string, mixed> $worker */
+    public function reachability(array $worker): string
+    {
+        $heartbeat = $worker['heartbeat_at'] ?? null;
+        if (!is_string($heartbeat) || $heartbeat === '') {
+            return 'offline';
+        }
+        $age = time() - (strtotime($heartbeat . ' UTC') ?: 0);
+        if ($age <= 10) {
+            return 'online';
+        }
+        if ($age <= 45) {
+            return 'stale';
+        }
+        return 'offline';
+    }
+
+    /** @return array<string, mixed>|null */
+    public function primaryWorker(): ?array
+    {
+        $statement = $this->pdo->query(
+            "SELECT * FROM workers WHERE status = 'enrolled' ORDER BY updated_at DESC LIMIT 1"
+        );
+        $row = $statement !== false ? $statement->fetch() : false;
+        return is_array($row) ? $row : null;
+    }
+
     /** @param array<string, mixed> $worker */
     public function publicWorker(array $worker): array
     {
         $capabilities = json_decode((string) ($worker['capabilities'] ?? '[]'), true);
+        $heartbeat = $worker['heartbeat_at'] ?? null;
         return [
             'id' => $worker['id'] ?? null,
             'installationId' => $worker['installation_id'] ?? null,
@@ -105,6 +181,11 @@ final class WorkerAuth
             'epoch' => isset($worker['epoch']) ? (int) $worker['epoch'] : null,
             'capabilities' => is_array($capabilities) ? $capabilities : [],
             'status' => $worker['status'] ?? null,
+            'reachability' => $this->reachability($worker),
+            'lastHeartbeatAt' => is_string($heartbeat) && $heartbeat !== ''
+                ? gmdate('c', strtotime($heartbeat . ' UTC') ?: time())
+                : null,
+            'version' => $worker['version'] ?? null,
         ];
     }
 }

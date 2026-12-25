@@ -36,8 +36,9 @@ test("worker check fails closed when required keys are placeholders", () => {
   assert.match(result.stderr, /config incomplete/);
 });
 
-test("worker start is enrollment-ready in Step 05", () => {
-  const result = run("start");
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /enrollment-ready CLI/);
+test("worker start is no longer a Step 05 no-op", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(resolve(root, "src/cli.ts"), "utf8");
+  assert.match(source, /startWorker/);
+  assert.equal(source.includes("Heartbeat and polling are Step 06"), false);
 });

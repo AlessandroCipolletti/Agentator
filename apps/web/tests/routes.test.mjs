@@ -35,6 +35,19 @@ test("select styling keeps the chevron inset", async () => {
   assert.match(css, /background-position:\s*right 12px center/);
 });
 
+test("workspace and settings expose worker inventory status", async () => {
+  const workspace = await readFile(resolve(root, "src/features/workspace/WorkspacePage.tsx"), "utf8");
+  const settings = await readFile(resolve(root, "src/features/settings/WorkerStatusPanel.tsx"), "utf8");
+  assert.match(workspace, /Refresh inventory/);
+  assert.match(workspace, /Cached inventory timestamp/);
+  assert.match(workspace, /broken scope/);
+  assert.match(workspace, /Root reference/);
+  assert.match(workspace, /visibilitychange/);
+  assert.match(settings, /visibilitychange/);
+  assert.match(settings, /pnpm worker:start/);
+  assert.match(settings, /online|stale|offline|Reachability/);
+});
+
 test("shell encodes reduced motion, skip link, and loading states", async () => {
   const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
   const page = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");

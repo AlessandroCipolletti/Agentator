@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 export function describeSecurity(): string {
-  return "Worker credentials stay independent of browser cookies. Enrollment is a local CLI step.";
+  return "Worker credentials stay independent of browser cookies. Canonical path checks fail closed.";
 }
+
+export { assertOwnedDirectory, assertPrivateDataDir, resolveInsideRoot, isInsideRoot } from "./paths.js";
 
 export function redactSecrets(text: string, secrets: string[]): string {
   return secrets.reduce((current, secret) => {

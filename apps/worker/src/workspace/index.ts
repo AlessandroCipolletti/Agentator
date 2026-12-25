@@ -1,3 +1,5 @@
 export function describeWorkspace(): string {
-  return "Workspace inventory placeholder. Folder discovery is Step 06.";
+  return "Bounded workspace inventory with stable folder ids and canonical path checks.";
 }
+
+export { scanWorkspace, stableFolderId } from "./inventory.js";

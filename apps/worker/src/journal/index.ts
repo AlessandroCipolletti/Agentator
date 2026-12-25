@@ -1,3 +1,6 @@
 export function describeJournal(): string {
-  return "SQLite journal placeholder. Durable local journal is Step 06.";
+  return "SQLite journal and outbox in a private application-data directory.";
 }
+
+export { WorkerJournal } from "./sqlite.js";
+export { acquireProcessLock } from "./lock.js";

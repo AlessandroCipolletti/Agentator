@@ -22,7 +22,7 @@
     "worker:check": "pnpm --filter @agentator/worker build && pnpm --filter @agentator/worker check",
     "lint": "pnpm --filter @agentator/contracts build && pnpm --filter @agentator/web lint && pnpm --filter @agentator/worker lint && pnpm --filter @agentator/contracts lint",
     "typecheck": "pnpm --filter @agentator/contracts build && pnpm --filter @agentator/web typecheck && pnpm --filter @agentator/worker typecheck && pnpm --filter @agentator/contracts typecheck",
-    "test": "pnpm --filter @agentator/contracts test && pnpm --filter @agentator/web test && pnpm --filter @agentator/worker test && php apps/server/bin/test.php && node tests/e2e/smoke.mjs && node tests/e2e/auth.mjs && node tests/e2e/secret-scan.mjs",
+    "test": "pnpm --filter @agentator/contracts test && pnpm --filter @agentator/web test && pnpm --filter @agentator/worker test && php apps/server/bin/test.php && node tests/e2e/smoke.mjs && node tests/e2e/auth.mjs && node tests/e2e/worker.mjs && node tests/e2e/secret-scan.mjs",
     "test:server": "php apps/server/bin/test.php",
     "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "build": "pnpm build:web && pnpm --filter @agentator/worker build && pnpm --filter @agentator/contracts build"

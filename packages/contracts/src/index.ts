@@ -82,6 +82,72 @@ export type CursorPage<T> = {
   schemaVersion: number;
 };
 
+export type WorkerReachability = "online" | "stale" | "offline";
+
+export type WorkerStatus = {
+  id: string;
+  installationId: string;
+  approvedName: string;
+  epoch: number;
+  capabilities: string[];
+  status: string;
+  reachability: WorkerReachability;
+  lastHeartbeatAt: string | null;
+  version: string | null;
+};
+
+export type WorkspaceSummary = {
+  id: string;
+  displayLabel: string;
+  rootRef: string;
+  inventoryRevision: number;
+  lastInventoryAt: string | null;
+};
+
+export type FolderInventoryItem = {
+  id: string;
+  stableRootId: string;
+  relativePath: string;
+  gitBranch: string | null;
+  gitRemoteAlias: string | null;
+  status: "available" | "unavailable";
+  inventoryRevision: number;
+};
+
+export type QueueCommand = {
+  id: string;
+  type: string;
+  status: string;
+  payload: Record<string, unknown>;
+  sequence: number;
+  revision: number;
+  fencingGeneration: number;
+  attempt: number;
+  leaseExpiresAt: string | null;
+  result: Record<string, unknown> | null;
+};
+
+export type WorkspaceData = {
+  worker: WorkerStatus | null;
+  workspace: WorkspaceSummary | null;
+  commands: QueueCommand[];
+};
+
+export type ChangeItem = {
+  cursor: number;
+  entityType: string;
+  entityId: string;
+  revision: number;
+  eventKind: string;
+  createdAt: string;
+};
+
+export type ChangesData = {
+  items: ChangeItem[];
+  nextCursor: number;
+  resyncRequired: boolean;
+};
+
 export type MutationGuard = {
   expectedRevision: number;
   idempotencyKey: string;
@@ -162,4 +228,20 @@ export function isAuthDevicesData(value: unknown): value is AuthDevicesData {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   return Array.isArray(data.devices);
+}
+
+export function isWorkspaceData(value: unknown): value is WorkspaceData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return Array.isArray(data.commands);
+}
+
+export function isFolderPage(value: unknown): value is CursorPage<FolderInventoryItem> {
+  return isCursorPage(value);
+}
+
+export function isChangesData(value: unknown): value is ChangesData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return Array.isArray(data.items) && typeof data.nextCursor === "number" && typeof data.resyncRequired === "boolean";
 }

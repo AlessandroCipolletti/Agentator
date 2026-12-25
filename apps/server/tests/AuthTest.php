@@ -80,8 +80,10 @@ if ($config->isValid()) {
     $throttle->clear($source);
 
     $app = new App($config, $root . '/migrations');
+    $throttle->clear('ip:127.0.0.1');
+    $throttle->clear('global');
     $origin = ['Origin' => 'http://127.0.0.1:8200', 'Content-Type' => 'application/json'];
-    $denied = $app->handle('POST', '/api/v1/auth/login', $origin + ['Idempotency-Key' => 'auth-missing-origin-skip'], json_encode(['password' => 'wrong']), ['REMOTE_ADDR' => '127.0.0.1']);
+    $denied = $app->handle('POST', '/api/v1/auth/login', $origin + ['Idempotency-Key' => 'auth-wrong-' . bin2hex(random_bytes(4))], json_encode(['password' => 'wrong']), ['REMOTE_ADDR' => '127.0.0.1']);
     expect($denied->status === 401 && ($denied->payload['error']['message'] ?? '') === 'Login failed', 'wrong password returns a generic failure');
 
     $noOrigin = $app->handle('POST', '/api/v1/auth/login', [

@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { nextPollDelayMs, fenceIsCurrent, payloadHash } from "../dist/control-plane/poll.js";
+import { executeFixtureCommand } from "../dist/execution/fixture.js";
+import { WorkerJournal } from "../dist/journal/sqlite.js";
+import { acquireProcessLock } from "../dist/journal/lock.js";
+import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
+import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
+
+test("poll backoff grows while idle or failing", () => {
+  assert.equal(nextPollDelayMs({ baseMs: 2500, idle: false, failing: false, failures: 0, random: () => 0 }), 2500);
+  assert.ok(nextPollDelayMs({ baseMs: 2500, idle: true, failing: false, failures: 0, random: () => 0 }) >= 5000);
+  assert.ok(nextPollDelayMs({ baseMs: 2500, idle: false, failing: true, failures: 3, random: () => 0 }) > 2500);
+  assert.equal(fenceIsCurrent(2, 2), true);
+  assert.equal(fenceIsCurrent(2, 1), false);
+  assert.equal(payloadHash({ message: "one" }), payloadHash({ message: "one" }));
+  assert.notEqual(payloadHash({ message: "one" }), payloadHash({ message: "two" }));
+});
+
+test("inventory excludes secrets and rejects traversal and symlink escape", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "RepoA"));
+  mkdirSync(join(root, "node_modules"));
+  mkdirSync(join(root, ".git"));
+  writeFileSync(join(root, ".env"), "SECRET=1\n");
+  const outside = mkdtempSync(join(tmpdir(), "agentator-out-"));
+  symlinkSync(outside, join(root, "escape"));
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal);
+  assert.equal(folders.some((folder) => folder.relativePath === "RepoA"), true);
+  assert.equal(folders.some((folder) => folder.relativePath.includes("node_modules")), false);
+  assert.equal(folders.some((folder) => folder.relativePath === "escape"), false);
+  assert.equal(stableFolderId("RepoA"), stableFolderId("RepoA"));
+  assert.throws(() => resolveInsideRoot(root, "../outside"));
+  assert.throws(() => resolveInsideRoot(root, "escape"));
+  if (root.startsWith("/var/")) {
+    assert.equal(resolveInsideRoot(root.replace("/var/", "/private/var/"), "RepoA").endsWith("RepoA"), true);
+  }
+  journal.close();
+});
+
+test("missing mapped folders stay visible as unavailable broken scopes", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "RepoA"));
+  const journal = new WorkerJournal(data);
+  const first = scanWorkspace(root, journal);
+  assert.equal(first.some((folder) => folder.relativePath === "RepoA" && folder.status === "available"), true);
+  rmSync(join(root, "RepoA"), { recursive: true, force: true });
+  const second = scanWorkspace(root, journal);
+  assert.equal(second.some((folder) => folder.relativePath === "RepoA" && folder.status === "unavailable"), true);
+  journal.close();
+});
+
+test("agent data directory cannot sit inside the workspace root", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  assert.throws(() => assertPrivateDataDir(join(root, "private"), root), /outside the workspace root/);
+  if (root.startsWith("/var/")) {
+    assert.throws(
+      () => assertPrivateDataDir(join(root.replace("/var/", "/private/var/"), "private"), root),
+      /outside the workspace root/,
+    );
+  }
+  assert.equal(assertPrivateDataDir(data, root).includes("agentator-data-"), true);
+});
+
+test("inventory git metadata does not run repository hooks", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-git-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  const repo = join(root, "RepoGit");
+  mkdirSync(repo);
+  spawnSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+  spawnSync("git", ["remote", "add", "origin", "https://example.invalid/repo.git"], { cwd: repo, stdio: "ignore" });
+  mkdirSync(join(repo, ".git", "hooks"), { recursive: true });
+  writeFileSync(join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\necho HOOK > hook-ran\n", { mode: 0o755 });
+  writeFileSync(join(repo, ".git", "hooks", "pre-auto-gc"), "#!/bin/sh\necho HOOK > hook-ran\n", { mode: 0o755 });
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal);
+  const gitFolder = folders.find((folder) => folder.relativePath === "RepoGit");
+  assert.equal(existsSync(join(repo, "hook-ran")), false);
+  assert.equal(gitFolder?.gitRemoteAlias, "origin");
+  journal.close();
+});
+
+test("fixture command writes one receipt and rejects unauthorized types", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  const journal = new WorkerJournal(data);
+  const first = executeFixtureCommand({
+    type: "fixture.echo",
+    payload: { message: "hello" },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-1",
+  });
+  const second = executeFixtureCommand({
+    type: "fixture.echo",
+    payload: { message: "hello" },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-1",
+  });
+  const rejected = executeFixtureCommand({
+    type: "shell.exec",
+    payload: { cmd: "id" },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-2",
+  });
+  const invalidScope = executeFixtureCommand({
+    type: "fixture.echo",
+    payload: { message: "scope", folderId: "missing-folder" },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-3",
+  });
+  mkdirSync(join(root, "RepoA"));
+  scanWorkspace(root, journal);
+  const mappedId = [...journal.listMappings()].find((item) => item.relativePath === "RepoA")?.stableId;
+  rmSync(join(root, "RepoA"), { recursive: true, force: true });
+  const renamedScope = executeFixtureCommand({
+    type: "fixture.echo",
+    payload: { message: "scope", folderId: mappedId },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-5",
+  });
+  const badPayload = executeFixtureCommand({
+    type: "fixture.echo",
+    payload: { message: "x", path: "/etc/passwd" },
+    workspaceRoot: root,
+    agentDataDir: data,
+    journal,
+    commandId: "cmd-4",
+  });
+  assert.equal(first.status, "succeeded");
+  assert.equal(second.result.replayed, true);
+  assert.equal(rejected.status, "rejected");
+  assert.equal(invalidScope.status, "failed");
+  assert.equal(invalidScope.result.reason, "invalid_scope");
+  assert.equal(renamedScope.status, "failed");
+  assert.equal(renamedScope.result.reason, "invalid_scope");
+  assert.equal(badPayload.status, "rejected");
+  journal.close();
+});
+
+test("process interlock rejects a second worker lock", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-lock-"));
+  const release = acquireProcessLock(data);
+  assert.throws(() => acquireProcessLock(data), /already holds the dispatch lock/);
+  release();
+});

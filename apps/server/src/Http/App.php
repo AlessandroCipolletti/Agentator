@@ -16,7 +16,10 @@ use Agentator\Server\Auth\Throttle;
 use Agentator\Server\Auth\WorkerAuth;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
+use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Queue\CommandQueue;
 use Agentator\Server\Storage\PrivateStorage;
+use Agentator\Server\Workspace\InventoryService;
 
 final class App
 {
@@ -91,6 +94,10 @@ final class App
 
         $idempotencyKey = Idempotency::keyFromHeaders($headers);
         $bodyHash = hash('sha256', $body);
+        $query = $this->queryFromServer($server);
+        $changes = new ChangeLog($pdo);
+        $queue = new CommandQueue($pdo, $changes);
+        $inventory = new InventoryService($pdo, $changes);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -105,14 +112,18 @@ final class App
                 $audit->record('worker_auth', 'worker', 'denied', null, null, ['path' => $path]);
                 return Envelope::failure('auth', 'Worker authentication failed', false, $requestId);
             }
-            if ($method === 'GET' && $path === '/api/v1/worker/session') {
-                return new ApiResult(
-                    Envelope::success($workers->publicWorker($worker), $requestId),
-                    200,
-                    $requestId,
-                );
+            if ($this->isMutation($method) && $idempotencyKey !== null) {
+                $scope = 'worker ' . $method . ' ' . $path . ' ' . $worker['id'];
+                $replay = $idempotency->replay($scope, $idempotencyKey, $bodyHash, $requestId);
+                if ($replay !== null) {
+                    return $replay;
+                }
             }
-            return Envelope::failure('missing', 'Route not found', false, $requestId);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit);
+            if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
+                $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
+            }
+            return $result;
         }
 
         if (str_starts_with($path, '/api/v1/')) {
@@ -148,7 +159,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $session, $sessions, $audit, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $changes, $audit, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -225,6 +236,139 @@ final class App
 
     /**
      * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $query
+     * @param array<string, mixed> $worker
+     */
+    private function workerRoute(
+        string $method,
+        string $path,
+        string $requestId,
+        array $parsed,
+        array $query,
+        array $worker,
+        WorkerAuth $workers,
+        CommandQueue $queue,
+        InventoryService $inventory,
+        ChangeLog $changes,
+        AuditLog $audit,
+    ): ApiResult {
+        $workerId = (string) $worker['id'];
+        $queue->ensureWorkspace($workerId);
+
+        if ($method === 'GET' && $path === '/api/v1/worker/session') {
+            return new ApiResult(
+                Envelope::success($workers->publicWorker($worker), $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/heartbeat') {
+            $fresh = $workers->heartbeat($worker, $parsed, $changes);
+            $public = $workers->publicWorker($fresh);
+            $public['nextPollIntervalMs'] = 2500;
+            return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/inventory') {
+            $folders = isset($parsed['folders']) && is_array($parsed['folders']) ? $parsed['folders'] : null;
+            if ($folders === null) {
+                return Envelope::failure('invalid', 'Inventory folders are required', false, $requestId);
+            }
+            try {
+                $published = $inventory->publish($workerId, $folders);
+            } catch (\InvalidArgumentException $error) {
+                $code = $error->getMessage() === 'oversized_inventory' ? 'invalid' : 'invalid';
+                $message = $error->getMessage() === 'oversized_inventory'
+                    ? 'Inventory payload is too large'
+                    : 'Inventory payload is invalid';
+                $audit->record('inventory', 'worker', 'denied', 'worker', $workerId, ['reason' => $error->getMessage()]);
+                return Envelope::failure($code, $message, false, $requestId);
+            }
+            return new ApiResult(Envelope::success($published, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/claim') {
+            $limit = isset($parsed['limit']) ? (int) $parsed['limit'] : 1;
+            if (isset($parsed['epoch']) && (int) $parsed['epoch'] !== (int) $worker['epoch']) {
+                return Envelope::failure('conflict', 'Worker epoch is stale', false, $requestId);
+            }
+            if ($workers->reachability($worker) === 'offline') {
+                return Envelope::failure('conflict', 'Worker is offline', true, $requestId);
+            }
+            $claimed = $queue->claim($workerId, (int) $worker['epoch'], $limit);
+            return new ApiResult(
+                Envelope::success([
+                    'commands' => $claimed,
+                    'nextPollIntervalMs' => $claimed === [] ? 5000 : 2500,
+                ], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/leases/renew') {
+            $commandId = isset($parsed['commandId']) && is_string($parsed['commandId']) ? $parsed['commandId'] : '';
+            $fence = isset($parsed['fencingGeneration']) ? (int) $parsed['fencingGeneration'] : 0;
+            if ($commandId === '' || $fence < 1) {
+                return Envelope::failure('invalid', 'Lease renewal requires commandId and fencingGeneration', false, $requestId);
+            }
+            $ok = $queue->renew($workerId, $commandId, $fence);
+            if (!$ok) {
+                return Envelope::failure('conflict', 'Lease fence is stale', false, $requestId);
+            }
+            return new ApiResult(Envelope::success(['renewed' => true], $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/worker/control') {
+            $cursor = isset($query['cursor']) ? (int) $query['cursor'] : 0;
+            return new ApiResult(
+                Envelope::success([
+                    'messages' => [],
+                    'nextCursor' => $cursor,
+                    'nextPollIntervalMs' => 2500,
+                ], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/events') {
+            $events = isset($parsed['events']) && is_array($parsed['events']) ? $parsed['events'] : [];
+            $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
+            $results = [];
+            foreach ($events as $event) {
+                if (!is_array($event)) {
+                    $results[] = ['accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
+                    continue;
+                }
+                $accepted = $queue->acceptEvent($workerId, $epoch, $event);
+                if (($accepted['reason'] ?? '') === 'stale_epoch' || ($accepted['reason'] ?? '') === 'stale_fence') {
+                    $audit->record('worker_event', 'worker', 'rejected', 'command', (string) ($event['commandId'] ?? ''), [
+                        'reason' => $accepted['reason'],
+                    ]);
+                }
+                $results[] = $accepted;
+            }
+            return new ApiResult(Envelope::success(['results' => $results], $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/reconcile') {
+            $receipts = isset($parsed['receipts']) && is_array($parsed['receipts']) ? $parsed['receipts'] : [];
+            $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
+            return new ApiResult(
+                Envelope::success(['resolved' => $queue->reconcile($workerId, $epoch, $receipts)], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $query
      * @param array<string, mixed> $session
      * @param array<string, mixed> $server
      */
@@ -233,8 +377,13 @@ final class App
         string $path,
         string $requestId,
         array $parsed,
+        array $query,
         array $session,
         SessionService $sessions,
+        WorkerAuth $workers,
+        CommandQueue $queue,
+        InventoryService $inventory,
+        ChangeLog $changes,
         AuditLog $audit,
         array $server,
     ): ApiResult {
@@ -305,7 +454,92 @@ final class App
             );
         }
 
+        if ($method === 'GET' && $path === '/api/v1/workspace') {
+            $worker = $workers->primaryWorker();
+            if ($worker === null) {
+                return new ApiResult(
+                    Envelope::success([
+                        'worker' => null,
+                        'workspace' => null,
+                        'commands' => [],
+                    ], $requestId),
+                    200,
+                    $requestId,
+                );
+            }
+            $workerId = (string) $worker['id'];
+            $queue->ensureWorkspace($workerId);
+            $queue->expireLeases();
+            return new ApiResult(
+                Envelope::success([
+                    'worker' => $workers->publicWorker($worker),
+                    'workspace' => $inventory->workspaceSummary($workerId),
+                    'commands' => $queue->recent($workerId),
+                ], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/workspace/folders') {
+            $worker = $workers->primaryWorker();
+            $after = isset($query['after']) && is_string($query['after']) ? $query['after'] : null;
+            $limit = isset($query['limit']) ? (int) $query['limit'] : 50;
+            $folders = $worker === null ? [] : $inventory->folders((string) $worker['id'], $after, $limit);
+            $next = count($folders) === max(1, min(100, $limit))
+                ? (string) ($folders[count($folders) - 1]['relativePath'] ?? '')
+                : null;
+            return new ApiResult(
+                Envelope::success([
+                    'items' => $folders,
+                    'nextCursor' => $next !== '' ? $next : null,
+                    'schemaVersion' => Envelope::SCHEMA_VERSION,
+                ], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/workspace/refresh') {
+            $worker = $workers->primaryWorker();
+            if ($worker === null) {
+                return Envelope::failure('missing', 'No enrolled worker is available', false, $requestId);
+            }
+            $workerId = (string) $worker['id'];
+            $queue->ensureWorkspace($workerId);
+            $expected = isset($parsed['expectedRevision']) ? (int) $parsed['expectedRevision'] : null;
+            $summary = $inventory->workspaceSummary($workerId);
+            if ($expected !== null && $expected !== (int) ($summary['inventoryRevision'] ?? 0)) {
+                return Envelope::failure('conflict', 'Inventory revision changed', false, $requestId);
+            }
+            $command = $queue->enqueue(
+                $workerId,
+                'inventory.refresh',
+                ['reason' => 'manual'],
+                'inventory.refresh:' . $workerId . ':' . gmdate('YmdHis') . ':' . bin2hex(random_bytes(4)),
+            );
+            $audit->record('workspace_refresh', 'owner', 'queued', 'command', (string) $command['id']);
+            return new ApiResult(Envelope::success(['command' => $command], $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/changes') {
+            $after = isset($query['after']) ? (int) $query['after'] : 0;
+            return new ApiResult(Envelope::success($changes->since($after), $requestId), 200, $requestId);
+        }
+
         return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /** @param array<string, mixed> $server */
+    private function queryFromServer(array $server): array
+    {
+        $uri = $server['REQUEST_URI'] ?? '';
+        if (!is_string($uri) || $uri === '') {
+            return [];
+        }
+        $query = [];
+        parse_str((string) (parse_url($uri, PHP_URL_QUERY) ?? ''), $query);
+        return $query;
     }
 
     private function health(string $requestId): ApiResult

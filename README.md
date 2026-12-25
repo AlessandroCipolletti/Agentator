@@ -2,7 +2,7 @@
 
 Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
 
-This repository is at Step 05: owner authentication and worker enrollment. Inventory, chat, workflows, push, uploads, and dictation are later steps.
+This repository is at Step 06: worker transport, queue primitives, and workspace inventory. Chat, workflows, push, uploads, and dictation are later steps.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 | `pnpm auth:rotate-sessions` | Revoke every browser session after a suspected compromise |
 | `pnpm worker:enroll` | Enroll a worker and write its secret to private storage |
 | `pnpm worker:revoke -- --id=<installation-id>` | Revoke a worker independently of browser sessions |
-| `pnpm worker:start` | Enrollment-ready worker CLI; heartbeat arrives in Step 06 |
+| `pnpm worker:start` | Start the outbound worker; Ctrl+C stops claiming and flushes the outbox |
 | `pnpm worker:check` | Validate worker config; fails closed on missing placeholders |
 | `pnpm lint` | Lint web, worker, and contracts |
 | `pnpm typecheck` | Typecheck web, worker, and contracts |

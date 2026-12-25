@@ -1,5 +1,5 @@
 import { useHealth } from "./HealthStatus";
-import { DevicesPanel } from "../features/settings";
+import { DevicesPanel, WorkerStatusPanel } from "../features/settings";
 
 export function PlaceholderPage({ title, summary }: { title: string; summary: string }) {
   const { loading, health, error, reload } = useHealth();
@@ -30,6 +30,7 @@ export function PlaceholderPage({ title, summary }: { title: string; summary: st
           API health: {health.status}; database {health.database}; config {health.config}
         </p>
       ) : null}
+      {title === "Settings" ? <WorkerStatusPanel /> : null}
       {title === "Settings" ? <DevicesPanel /> : null}
     </section>
   );

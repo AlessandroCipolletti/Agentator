@@ -1,0 +1,396 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Agentator\Server\Queue;
+
+use Agentator\Server\Persistence\Ids;
+use PDO;
+
+final class CommandQueue
+{
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo'];
+    public const LEASE_SECONDS = 30;
+
+    public function __construct(private PDO $pdo, private ChangeLog $changes)
+    {
+    }
+
+    public function ensureWorkspace(string $workerRowId, string $label = 'Local workspace'): string
+    {
+        $statement = $this->pdo->prepare('SELECT id FROM workspaces WHERE worker_id = :worker_id');
+        $statement->execute(['worker_id' => $workerRowId]);
+        $existing = $statement->fetchColumn();
+        if (is_string($existing) && $existing !== '') {
+            return $existing;
+        }
+        $id = Ids::uuid();
+        $insert = $this->pdo->prepare(
+            'INSERT INTO workspaces (id, worker_id, display_label, root_ref, inventory_revision, last_inventory_at, created_at, updated_at)
+             VALUES (:id, :worker_id, :display_label, :root_ref, 0, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+        );
+        $insert->execute([
+            'id' => $id,
+            'worker_id' => $workerRowId,
+            'display_label' => $label,
+            'root_ref' => 'local-workspace',
+        ]);
+        return $id;
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function enqueue(string $workerRowId, string $type, array $payload, string $dedupKey): array
+    {
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            throw new \InvalidArgumentException('unauthorized_command');
+        }
+        $existing = $this->pdo->prepare('SELECT * FROM commands WHERE dedup_key = :dedup_key');
+        $existing->execute(['dedup_key' => $dedupKey]);
+        $row = $existing->fetch();
+        if (is_array($row)) {
+            return $this->publicCommand($row);
+        }
+        $id = Ids::uuid();
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+            $sequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+            $insert = $this->pdo->prepare(
+                'INSERT INTO commands
+                 (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                  fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                 VALUES
+                 (:id, :type, :worker_id, NULL, :payload, NULL, :sequence, :status, :dedup_key, NULL, NULL,
+                  0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insert->execute([
+                'id' => $id,
+                'type' => $type,
+                'worker_id' => $workerRowId,
+                'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
+                'sequence' => $sequence,
+                'status' => 'queued',
+                'dedup_key' => $dedupKey,
+            ]);
+            $this->changes->append('command', $id, 1, 'queued');
+            $this->pdo->commit();
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+            throw $error;
+        }
+        return $this->publicCommand($this->find($id) ?? []);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function claim(string $workerRowId, int $epoch, int $limit): array
+    {
+        $this->expireLeases();
+        $limit = max(1, min(5, $limit));
+        $this->pdo->beginTransaction();
+        try {
+            $select = $this->pdo->prepare(
+                "SELECT * FROM commands
+                 WHERE worker_id = :worker_id
+                   AND status = 'queued'
+                   AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
+                 ORDER BY sequence ASC
+                 LIMIT {$limit}
+                 FOR UPDATE SKIP LOCKED"
+            );
+            $select->execute(['worker_id' => $workerRowId]);
+            $claimed = [];
+            foreach ($select->fetchAll() as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $fence = (int) $row['fencing_generation'] + 1;
+                $update = $this->pdo->prepare(
+                    "UPDATE commands
+                     SET status = 'claimed', lease_owner = :lease_owner,
+                         lease_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . self::LEASE_SECONDS . " SECOND),
+                         fencing_generation = :fencing_generation, attempts = attempts + 1,
+                         revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND status = 'queued'"
+                );
+                $update->execute([
+                    'lease_owner' => $workerRowId,
+                    'fencing_generation' => $fence,
+                    'id' => $row['id'],
+                ]);
+                if ($update->rowCount() !== 1) {
+                    continue;
+                }
+                $fresh = $this->find((string) $row['id']);
+                if ($fresh === null) {
+                    continue;
+                }
+                $this->changes->append('command', (string) $fresh['id'], (int) $fresh['revision'], 'claimed');
+                $public = $this->publicCommand($fresh);
+                $public['epoch'] = $epoch;
+                $claimed[] = $public;
+            }
+            $this->pdo->commit();
+            return $claimed;
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    public function renew(string $workerRowId, string $commandId, int $fence): bool
+    {
+        $check = $this->pdo->prepare(
+            "SELECT id FROM commands
+             WHERE id = :id AND lease_owner = :lease_owner AND fencing_generation = :fence
+               AND status IN ('claimed', 'running')"
+        );
+        $check->execute([
+            'id' => $commandId,
+            'lease_owner' => $workerRowId,
+            'fence' => $fence,
+        ]);
+        if (!$check->fetchColumn()) {
+            return false;
+        }
+        $statement = $this->pdo->prepare(
+            "UPDATE commands
+             SET lease_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . self::LEASE_SECONDS . " SECOND),
+                 updated_at = UTC_TIMESTAMP()
+             WHERE id = :id AND lease_owner = :lease_owner AND fencing_generation = :fence
+               AND status IN ('claimed', 'running')"
+        );
+        $statement->execute([
+            'id' => $commandId,
+            'lease_owner' => $workerRowId,
+            'fence' => $fence,
+        ]);
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @return array{accepted: bool, duplicate: bool, reason?: string}
+     */
+    public function acceptEvent(string $workerRowId, int $epoch, array $event, bool $recovery = false): array
+    {
+        $eventId = isset($event['eventId']) && is_string($event['eventId']) ? $event['eventId'] : '';
+        $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
+        $fence = isset($event['fencingGeneration']) ? (int) $event['fencingGeneration'] : 0;
+        $attempt = isset($event['attempt']) ? (int) $event['attempt'] : 0;
+        $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : '';
+        if ($eventId === '' || $commandId === '' || !in_array($status, ['succeeded', 'failed', 'rejected'], true)) {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
+        }
+
+        $dup = $this->pdo->prepare('SELECT 1 FROM worker_events WHERE worker_id = :worker_id AND event_id = :event_id');
+        $dup->execute(['worker_id' => $workerRowId, 'event_id' => $eventId]);
+        if ($dup->fetchColumn()) {
+            return ['accepted' => true, 'duplicate' => true];
+        }
+
+        $command = $this->find($commandId);
+        if ($command === null || (string) $command['worker_id'] !== $workerRowId) {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'missing'];
+        }
+        if (!$recovery && ((int) $command['fencing_generation'] !== $fence || (int) $command['attempts'] !== $attempt)) {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
+        }
+        if ($recovery && ((int) $command['fencing_generation'] < $fence || (int) $command['attempts'] < $attempt)) {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
+        }
+        if (!in_array((string) $command['status'], ['claimed', 'running', 'queued'], true)) {
+            if (in_array((string) $command['status'], ['succeeded', 'failed', 'rejected'], true)) {
+                return ['accepted' => true, 'duplicate' => true];
+            }
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
+        }
+        if (!$recovery && (string) $command['status'] === 'queued') {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
+        }
+
+        $worker = $this->pdo->prepare('SELECT epoch FROM workers WHERE id = :id');
+        $worker->execute(['id' => $workerRowId]);
+        if (!$recovery && (int) $worker->fetchColumn() !== $epoch) {
+            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_epoch'];
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $insertEvent = $this->pdo->prepare(
+                'INSERT INTO worker_events (worker_id, event_id, command_id, payload, created_at)
+                 VALUES (:worker_id, :event_id, :command_id, :payload, UTC_TIMESTAMP())'
+            );
+            $insertEvent->execute([
+                'worker_id' => $workerRowId,
+                'event_id' => $eventId,
+                'command_id' => $commandId,
+                'payload' => json_encode($event, JSON_UNESCAPED_SLASHES),
+            ]);
+            $receipt = $this->pdo->prepare(
+                'INSERT INTO execution_receipts
+                 (id, command_id, attempt, fencing_generation, worker_receipt, terminal_status, dedup_evidence, git_summary, created_at)
+                 VALUES
+                 (:id, :command_id, :attempt, :fencing_generation, :worker_receipt, :terminal_status, :dedup_evidence, NULL, UTC_TIMESTAMP())'
+            );
+            $receipt->execute([
+                'id' => Ids::uuid(),
+                'command_id' => $commandId,
+                'attempt' => $attempt,
+                'fencing_generation' => $fence,
+                'worker_receipt' => json_encode($event['receipt'] ?? ['eventId' => $eventId], JSON_UNESCAPED_SLASHES),
+                'terminal_status' => $status,
+                'dedup_evidence' => $eventId,
+            ]);
+            $update = $this->pdo->prepare(
+                'UPDATE commands
+                 SET status = :status, result_json = :result_json, lease_owner = NULL, lease_expires_at = NULL,
+                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id'
+            );
+            $update->execute([
+                'status' => $status,
+                'result_json' => json_encode($event['result'] ?? [], JSON_UNESCAPED_SLASHES),
+                'id' => $commandId,
+            ]);
+            $fresh = $this->find($commandId);
+            $this->changes->append('command', $commandId, (int) ($fresh['revision'] ?? 1), $status);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return ['accepted' => true, 'duplicate' => false];
+    }
+
+    /** @param list<array<string, mixed>> $receipts */
+    public function reconcile(string $workerRowId, int $epoch, array $receipts): array
+    {
+        $resolved = [];
+        foreach ($receipts as $receipt) {
+            if (!is_array($receipt)) {
+                continue;
+            }
+            $commandId = isset($receipt['commandId']) && is_string($receipt['commandId']) ? $receipt['commandId'] : '';
+            if ($commandId === '') {
+                continue;
+            }
+            $command = $this->find($commandId);
+            if ($command === null || (string) $command['worker_id'] !== $workerRowId) {
+                $resolved[] = [
+                    'commandId' => $commandId,
+                    'serverStatus' => 'missing',
+                    'hasReceipt' => false,
+                    'recovered' => false,
+                ];
+                continue;
+            }
+            $statement = $this->pdo->prepare(
+                'SELECT * FROM execution_receipts WHERE command_id = :command_id ORDER BY created_at DESC LIMIT 1'
+            );
+            $statement->execute(['command_id' => $commandId]);
+            $row = $statement->fetch();
+            $recovered = false;
+            if (!is_array($row) && isset($receipt['event']) && is_array($receipt['event'])) {
+                $accepted = $this->acceptEvent($workerRowId, $epoch, $receipt['event'], true);
+                $recovered = ($accepted['accepted'] ?? false) === true;
+                $command = $this->find($commandId) ?? $command;
+                $statement->execute(['command_id' => $commandId]);
+                $row = $statement->fetch();
+            }
+            $resolved[] = [
+                'commandId' => $commandId,
+                'serverStatus' => $command['status'] ?? 'missing',
+                'hasReceipt' => is_array($row),
+                'recovered' => $recovered,
+            ];
+        }
+        return $resolved;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function recent(string $workerRowId, int $limit = 20): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM commands WHERE worker_id = :worker_id ORDER BY sequence DESC LIMIT ' . max(1, min(50, $limit))
+        );
+        $statement->execute(['worker_id' => $workerRowId]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $items[] = $this->publicCommand($row);
+            }
+        }
+        return $items;
+    }
+
+    public function expireLeases(): void
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $statement = $this->pdo->query(
+                "SELECT id, revision FROM commands
+                 WHERE status IN ('claimed', 'running') AND lease_expires_at IS NOT NULL AND lease_expires_at < UTC_TIMESTAMP()
+                 FOR UPDATE"
+            );
+            foreach ($statement !== false ? $statement->fetchAll() : [] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $update = $this->pdo->prepare(
+                    "UPDATE commands
+                     SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL,
+                         next_attempt_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND status IN ('claimed', 'running')"
+                );
+                $update->execute(['id' => $row['id']]);
+                if ($update->rowCount() === 1) {
+                    $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'lease_expired');
+                }
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    public function find(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM commands WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @param array<string, mixed> $row */
+    public function publicCommand(array $row): array
+    {
+        $payload = json_decode((string) ($row['payload'] ?? '{}'), true);
+        $result = json_decode((string) ($row['result_json'] ?? 'null'), true);
+        return [
+            'id' => $row['id'] ?? null,
+            'type' => $row['type'] ?? null,
+            'status' => $row['status'] ?? null,
+            'payload' => is_array($payload) ? $payload : [],
+            'sequence' => isset($row['sequence']) ? (int) $row['sequence'] : null,
+            'revision' => isset($row['revision']) ? (int) $row['revision'] : null,
+            'fencingGeneration' => isset($row['fencing_generation']) ? (int) $row['fencing_generation'] : 0,
+            'attempt' => isset($row['attempts']) ? (int) $row['attempts'] : 0,
+            'leaseExpiresAt' => isset($row['lease_expires_at']) && $row['lease_expires_at']
+                ? gmdate('c', strtotime((string) $row['lease_expires_at'] . ' UTC') ?: time())
+                : null,
+            'result' => is_array($result) ? $result : null,
+        ];
+    }
+}

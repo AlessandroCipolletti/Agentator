@@ -4,10 +4,16 @@ import {
   isApiEnvelope,
   isAuthDevicesData,
   isAuthSessionData,
+  isChangesData,
+  isFolderPage,
   isHealthData,
+  isWorkspaceData,
   type AuthDevicesData,
   type AuthSessionData,
+  type ChangesData,
+  type FolderInventoryItem,
   type HealthData,
+  type WorkspaceData,
 } from "@agentator/contracts";
 
 let csrfToken: string | null = null;
@@ -86,6 +92,34 @@ export async function revokeDevice(sessionId: string): Promise<void> {
 export async function revokeAllDevices(): Promise<void> {
   await mutate("/api/v1/auth/revoke", { all: true });
   clearApiState();
+}
+
+export async function fetchWorkspace(): Promise<WorkspaceData> {
+  const response = await fetch("/api/v1/workspace", { credentials: "include" });
+  return parseEnvelope(response, isWorkspaceData);
+}
+
+export async function fetchFolders(): Promise<FolderInventoryItem[]> {
+  const items: FolderInventoryItem[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const query = after ? `?after=${encodeURIComponent(after)}&limit=100` : "?limit=100";
+    const response = await fetch(`/api/v1/workspace/folders${query}`, { credentials: "include" });
+    const result = await parseEnvelope(response, isFolderPage);
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
+}
+
+export async function refreshWorkspace(expectedRevision?: number): Promise<void> {
+  await mutate("/api/v1/workspace/refresh", expectedRevision === undefined ? {} : { expectedRevision });
+}
+
+export async function fetchChanges(after: number): Promise<ChangesData> {
+  const response = await fetch(`/api/v1/changes?after=${after}`, { credentials: "include" });
+  return parseEnvelope(response, isChangesData);
 }
 
 async function mutate(path: string, body: Record<string, unknown>): Promise<void> {

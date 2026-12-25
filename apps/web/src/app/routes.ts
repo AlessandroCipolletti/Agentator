@@ -7,7 +7,7 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/workspace",
     label: "Workspace",
-    summary: "Workspace inventory arrives later. This screen does not list folders or projects.",
+    summary: "Folder inventory, worker status, and queued fixture commands.",
   },
   {
     path: "/project",
@@ -32,6 +32,6 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/settings",
     label: "Settings",
-    summary: "Manage this browser session and trusted devices. Worker setup details arrive later.",
+    summary: "Manage this browser session, trusted devices, and worker setup.",
   },
 ] as const;

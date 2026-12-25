@@ -590,3 +590,91 @@ Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`.
 ### Next
 
 Wait for the owner. Do not start Step 06 until the owner accepts this receipt.
+
+## Step 06 — Worker transport, queue primitives and workspace inventory
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 05 PASS. Step 02 isolation ADR remains binding.  
+Scope completed: manual worker start/stop, outbound heartbeat/epoch/poll, atomic claim/lease/fence, SQLite journal/outbox, process interlock, workspace inventory, fixture command execution, worker status UI. A later gap-fill closed remaining queue, inventory, isolation, and UI holes.  
+Out of scope and not started: project CRUD, global/project sessions, native Grok dispatch, chat transcript, workflows, Git commit/push product features, push, uploads, dictation, Step 07.
+
+PASS here means the Step 06 exit gate was met against real MariaDB, the real worker process, and a temporary fixture workspace. It does not prove native agent dispatch or production hosting.
+
+### Migration
+
+- Applied `20261225_0004_worker_queue`.
+- Tables: `workspaces`, `folder_inventory`, `commands`, `changes`, `execution_receipts`, `worker_events`.
+- `workers.heartbeat_at` is indexed. Down migration reverses those changes.
+- Command: `pnpm db:migrate`.
+
+### Commands and results
+
+```bash
+pnpm db:migrate
+php apps/server/bin/test.php
+pnpm --filter @agentator/worker test
+node tests/e2e/worker.mjs
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+```
+
+- PHP queue tests passed against MariaDB: enqueue dedup, duplicate claim, lease renew, stale fence, idempotent event replay, stale epoch rejection, inventory publish, missing-folder broken scope, heartbeat change-log restraint, lease expiry, reclaim fence increment, reconcile recovery, concurrent claim, stale cursor resync, oversized inventory, cookie rejection on worker heartbeat, unauthorized command type.
+- Worker unit tests passed: poll backoff, fence comparison, exclusions, `/tmp` and `/private/tmp` alias re-resolve, traversal, symlink escape, missing mapped folders, agent-data isolation including uncreated nested paths, Git hook non-execution, remote alias `origin`, fixture receipt replay, invalid scope, unauthorized payload, process interlock.
+- Worker e2e used PHP `127.0.0.1:18200`, a temporary workspace, and the real worker process. An offline `fixture.echo` executed once after start. Restart did not rewrite the receipt. A second worker process lost the interlock. Inventory published `RepoA`. Stale `expectedRevision` on refresh returned 409. Browser cookie on worker heartbeat returned 401.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded after the gap-fill. Secret scan of public and built assets passed.
+
+### Worker lifecycle
+
+- `pnpm worker:start` starts the outbound loop. Ctrl+C / SIGINT stops claiming, flushes the outbox, and persists a checkpoint (`worker stop: checkpoint persisted`).
+- Start increments epoch. Heartbeats are separate from claim. Routine heartbeats update liveness without appending a change row on every beat. Active poll follows the server `nextPollIntervalMs` hint around 2.5s; idle/failing polls back off with jitter up to 15s.
+- Independent `GET /api/v1/worker/control` runs even when the queue is idle or a fixture command is executing.
+- Reachability is `online`, `stale`, or `offline` from last heartbeat. Offline UI does not claim work started. Settings waits for the first status load before showing reachability.
+
+### Offline enqueue and once-only execution
+
+- With the worker stopped, Workspace showed `offline`, last heartbeat `never`, and `fixture.echo: queued`.
+- After worker start, both browser clients showed worker `online`, folder `RepoA` with remote alias `origin`, and `fixture.echo: succeeded` with message `final-offline-once`.
+- The local receipt file existed once: `receipts/3545ccd3-93de-4819-8d04-45ad86d5d3b7.json` with `executed: true`.
+- Manual refresh while online succeeded. After the fixture folder was removed, both clients showed `RepoA` as `unavailable` with broken-scope copy and no parent fallback.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`. Temporary workspace `/tmp/agentator-step06-final-ws` was used. The owner's real `~/Workspace` was not scanned.
+
+- Two clients showed the same inventory, fixture result, and later broken scope by polling.
+- Settings showed worker setup instructions, last heartbeat, epoch, `online`, and later `stale` after the worker stopped.
+- Cached inventory timestamp was visible.
+- Desktop and a 390-wide viewport both showed Workspace. The refresh button measured 44px high.
+
+### Isolation and networking
+
+- Inventory and fixture commands re-resolved canonical paths, rejected traversal and symlink escape, skipped excluded names, and did not run Git hooks.
+- A missing or renamed mapped folder fails closed as `invalid_scope`. Agent data directories cannot sit inside the workspace, including `/tmp` versus `/private/tmp` aliases and paths that do not exist yet.
+- Journal and receipts lived in a private `0700` directory outside the workspace. `journal.sqlite` is `0600`.
+- The worker process opened no TCP listen socket. Local PHP remained on `127.0.0.1:8200`. No inbound Mac port was opened for this product.
+- Native Grok Seatbelt/Docker confinement was not re-run because this step does not dispatch agent turns. Path, alias, hook, and network checks were re-run on inventory and fixture commands.
+
+### Remaining limitations
+
+- Native Grok dispatch, sessions, and transcripts are later steps.
+- Control poll currently returns an empty message list; native interactions arrive later.
+- Production HTTPS and iPhone checks were not run.
+- Local enrollment for UI verification used a private `file:` secret under `/tmp`.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- iPhone UI
+- Real-provider / Grok calls
+- Live Step 02 Seatbelt/Docker agent confinement, because no agent turn was dispatched
+
+### Next
+
+Wait for the owner. Do not start Step 07 until the owner accepts this receipt.

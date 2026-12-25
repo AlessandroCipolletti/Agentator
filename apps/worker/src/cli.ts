@@ -1,6 +1,7 @@
 import { missingWorkerKeys } from "./config/index.js";
 import { describeAdapterBoundary, SIGNED_OFF_ADAPTER } from "./provider/index.js";
 import { describeSecurity } from "./security/index.js";
+import { startWorker } from "./runtime.js";
 
 const command = process.argv[2] ?? "check";
 
@@ -18,10 +19,11 @@ if (command === "check") {
 }
 
 if (command === "start") {
-  console.log("worker start: Step 05 enrollment-ready CLI. Heartbeat and polling are Step 06.");
-  console.log(`adapter boundary: ${SIGNED_OFF_ADAPTER}`);
-  process.exit(0);
+  startWorker().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : "worker start failed");
+    process.exit(1);
+  });
+} else {
+  console.error(`unknown worker command: ${command}`);
+  process.exit(1);
 }
-
-console.error(`unknown worker command: ${command}`);
-process.exit(1);

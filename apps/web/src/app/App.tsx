@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { HealthProvider } from "./HealthStatus";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { AuthProvider, LoginPage, useAuth } from "../features/auth";
+import { WorkspacePage } from "../features/workspace";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -33,7 +34,15 @@ export function App() {
             <Routes>
               <Route path="/" element={<Navigate to="/workspace" replace />} />
               <Route path="/login" element={<LoginPage />} />
-              {PLACEHOLDER_ROUTES.filter((route) => route.path !== "/login").map((route) => (
+              <Route
+                path="/workspace"
+                element={
+                  <RequireAuth>
+                    <WorkspacePage />
+                  </RequireAuth>
+                }
+              />
+              {PLACEHOLDER_ROUTES.filter((route) => route.path !== "/login" && route.path !== "/workspace").map((route) => (
                 <Route
                   key={route.path}
                   path={route.path}
