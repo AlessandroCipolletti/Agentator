@@ -380,10 +380,14 @@ final class TurnService
         $duration = isset($result['durationMs']) ? max(0, (int) $result['durationMs']) : null;
         $this->pdo->beginTransaction();
         try {
+            $nativeId = isset($result['nativeId']) && is_string($result['nativeId'])
+                ? substr($result['nativeId'], 0, 191)
+                : (isset($result['nativeSessionRef']) && is_string($result['nativeSessionRef']) ? substr($result['nativeSessionRef'], 0, 191) : null);
             $update = $this->pdo->prepare(
                 'UPDATE turns
                  SET status = :status, result_text = :result_text, error_summary = :error_summary, usage_json = :usage_json,
                      finished_at = UTC_TIMESTAMP(), duration_ms = :duration_ms, dispatch_id = COALESCE(dispatch_id, :dispatch_id),
+                     native_id = COALESCE(:native_id, native_id),
                      revision = revision + 1, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id'
             );
@@ -394,8 +398,18 @@ final class TurnService
                 'usage_json' => $usage === null ? null : json_encode($usage, JSON_UNESCAPED_SLASHES),
                 'duration_ms' => $duration,
                 'dispatch_id' => isset($event['eventId']) && is_string($event['eventId']) ? $event['eventId'] : null,
+                'native_id' => $nativeId,
                 'id' => $turn['id'],
             ]);
+            if (is_string($nativeId) && $nativeId !== '') {
+                $nativeSession = $this->pdo->prepare(
+                    'UPDATE sessions SET native_session_ref = :native_session_ref, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+                );
+                $nativeSession->execute([
+                    'native_session_ref' => $nativeId,
+                    'id' => $turn['session_id'],
+                ]);
+            }
             $owner = $this->pdo->prepare('UPDATE messages SET final_status = :final_status WHERE id = :id');
             $owner->execute(['final_status' => $turnStatus, 'id' => $turn['message_id']]);
             $sequenceStatement = $this->pdo->prepare(
@@ -417,7 +431,7 @@ final class TurnService
                 'session_id' => $turn['session_id'],
                 'sequence' => $sequence,
                 'role' => 'assistant',
-                'origin' => 'fixture',
+                'origin' => (($result['adapter'] ?? '') === 'acp-stdio') ? 'grok' : 'fixture',
                 'content' => $assistantText,
                 'turn_id' => $turn['id'],
                 'final_status' => $turnStatus,
@@ -522,6 +536,14 @@ final class TurnService
             $blocked = 'paused';
         } elseif ((string) ($session['state'] ?? '') === 'failed') {
             $blocked = 'failed';
+            $lastError = $this->pdo->prepare(
+                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $lastError->execute(['session_id' => $sessionId]);
+            $summary = $lastError->fetchColumn();
+            if (is_string($summary) && $summary !== '') {
+                $blocked = $summary;
+            }
         }
         $session['completedCount'] = (int) ($row['completed_count'] ?? 0);
         $session['queuedCount'] = (int) ($row['queued_count'] ?? 0);
@@ -539,10 +561,19 @@ final class TurnService
     public function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
+        }
+        if (isset($clean['nativeSessionRef']) && is_string($clean['nativeSessionRef'])) {
+            $clean['nativeSessionRef'] = substr($clean['nativeSessionRef'], 0, 191);
+        }
+        if (isset($clean['nativeId']) && is_string($clean['nativeId'])) {
+            $clean['nativeId'] = substr($clean['nativeId'], 0, 191);
+        }
+        if (isset($clean['stopReason']) && is_string($clean['stopReason'])) {
+            $clean['stopReason'] = substr($clean['stopReason'], 0, 64);
         }
         if (isset($clean['text']) && is_string($clean['text'])) {
             $clean['text'] = substr($clean['text'], 0, self::MAX_PROMPT);

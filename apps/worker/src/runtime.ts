@@ -4,7 +4,9 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
+import { runProductionTurn } from "./execution/turn.js";
 import { fixtureAdapterEnabled, runFixtureTurn } from "./provider/fixture.js";
+import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
@@ -83,7 +85,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     const started = await client.heartbeat({
       start: true,
       version: "0.0.0",
-      capabilities: ["heartbeat", "inventory", "fixture"],
+      capabilities: config.fixtureAdapter ? ["heartbeat", "inventory", "fixture"] : ["heartbeat", "inventory", "acp"],
     });
     epoch = Number(started.epoch ?? 1);
     journal.setInstallation(config.workerId, epoch, "started");
@@ -101,7 +103,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         const heartbeat = await client.heartbeat({
           start: false,
           version: "0.0.0",
-          capabilities: ["heartbeat", "inventory", "fixture"],
+          capabilities: config.fixtureAdapter ? ["heartbeat", "inventory", "fixture"] : ["heartbeat", "inventory", "acp"],
         });
         applyHeartbeat(heartbeat);
         const control = await client.control(controlCursor);
@@ -137,6 +139,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
                 workspaceRoot,
                 agentDataDir: config.agentDataDir,
                 fixtureAdapter: config.fixtureAdapter || fixtureAdapterEnabled(),
+                grokAdapter: config.grokAdapter,
                 cancelledTurns,
               }),
             ),
@@ -175,14 +178,30 @@ async function runCommand(options: {
   workspaceRoot: string;
   agentDataDir: string;
   fixtureAdapter: boolean;
+  grokAdapter: string;
   cancelledTurns: Set<string>;
 }): Promise<void> {
   const existing = options.journal.getDispatch(options.command.id);
-  if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected" || existing?.state === "cancelled") {
+  if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected" || existing?.state === "cancelled" || existing?.state === "uncertain") {
     if (existing.receipt) {
       options.journal.enqueueEvent(existing.dispatchId, JSON.parse(existing.receipt) as unknown);
     }
     await options.client.reconcile(options.journal.completedReceipts(), options.epoch);
+    await flushOutbox(options.client, options.journal, options.epoch);
+    return;
+  }
+  if (existing?.state === "started") {
+    const event = {
+      eventId: existing.dispatchId,
+      commandId: options.command.id,
+      fencingGeneration: options.command.fencingGeneration,
+      attempt: options.command.attempt,
+      status: "failed",
+      result: { text: null, error: "ambiguous_dispatch", terminal: "uncertain", retryable: false },
+      receipt: { commandId: options.command.id, executed: true, reason: "ambiguous_dispatch" },
+    };
+    options.journal.finishDispatch(options.command.id, "uncertain", JSON.stringify(event));
+    options.journal.enqueueEvent(existing.dispatchId, event);
     await flushOutbox(options.client, options.journal, options.epoch);
     return;
   }
@@ -203,19 +222,13 @@ async function runCommand(options: {
   let executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown>; folders?: unknown };
   if (options.command.type === "session.turn") {
     const turnId = typeof options.command.payload.turnId === "string" ? options.command.payload.turnId : options.command.id;
-    if (!options.fixtureAdapter) {
-      executed = {
-        status: "failed",
-        result: { text: null, error: "adapter_unavailable", terminal: "failed", retryable: false },
-        receipt: { commandId: options.command.id, executed: false, reason: "adapter_unavailable" },
-      };
-    } else {
-      try {
-        const liveControl = await options.client.control(0);
-        rememberControl(liveControl, options.cancelledTurns);
-      } catch {
-        // cancel can still arrive from the control timer
-      }
+    try {
+      const liveControl = await options.client.control(0);
+      rememberControl(liveControl, options.cancelledTurns);
+    } catch {
+      // cancel can still arrive from the control timer
+    }
+    if (options.fixtureAdapter) {
       const envDelay = Number(process.env.FIXTURE_DELAY_MS ?? "");
       const delayMs = typeof options.command.payload.delayMs === "number"
         ? options.command.payload.delayMs
@@ -229,6 +242,26 @@ async function runCommand(options: {
         cancelled: () => options.cancelledTurns.has(turnId),
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+    } else if (options.grokAdapter === SIGNED_OFF_ADAPTER) {
+      const turn = await runProductionTurn({
+        commandId: options.command.id,
+        turnId,
+        payload: options.command.payload ?? {},
+        workspaceRoot: options.workspaceRoot,
+        agentDataDir: options.agentDataDir,
+        journal: options.journal,
+        cancelled: () => options.cancelledTurns.has(turnId),
+        renew: async () => {
+          await options.client.renew(options.command.id, options.command.fencingGeneration);
+        },
+      });
+      executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+    } else {
+      executed = {
+        status: "failed",
+        result: { text: null, error: "adapter_unavailable", terminal: "failed", retryable: false },
+        receipt: { commandId: options.command.id, executed: false, reason: "adapter_unavailable" },
+      };
     }
   } else {
     executed = executeFixtureCommand({

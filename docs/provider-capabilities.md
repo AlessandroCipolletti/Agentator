@@ -1,6 +1,6 @@
-# Provider capabilities — Steps 01–03
+# Provider capabilities — Steps 01–03 and 09
 
-Captured: 2026-12-25. Matrix version: Step 03 sign-off. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP.
+Captured: 2026-12-25. Matrix version: Step 03 sign-off, with Step 09 product-adapter evidence appended below. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP and again on the production worker adapter.
 
 Pinned runtime:
 
@@ -177,6 +177,29 @@ Profile health states reserved for later: `unknown`, `ready`, `exhausted`, `thro
 10. **Auto Plan** = the owner's later use of the generic Workflow Builder. It is not a built-in workflow, seed, reserved mode, hardcoded prompt chain, or special execution path.
 
 The product must not replace Grok Build's agent intelligence, tool execution, plan generation, conversation memory, code search, or inference.
+
+## Step 09 product adapter
+
+The production worker now launches the signed-off ACP stdio transport. Fixture runtime remains test-only behind `FIXTURE_ADAPTER=1`. Production config cannot select the fake adapter.
+
+| Item | Evidence |
+|---|---|
+| Adapter version | Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`). Auto-update disabled with `--no-auto-update` and `GROK_DISABLE_AUTOUPDATER=1`. |
+| Transport ADR | ACP stdio, `docs/adr/transport-feasibility.md`. Launch: `grok --no-auto-update --no-memory --disable-web-search --model grok-4.7 --permission-mode default\|plan --sandbox <profile> --trust agent --no-leader stdio`. |
+| Auth | Cached Grok Build login. Journal auth identity ref `cached-grok-login`. `XAI_API_KEY` unset. |
+| Native context | Adapter probe session `f3c07ed0-76ca-42d3-af6e-2be7ed4f8460` kept `STEP09_TOKEN_ALPHA` across idle resume. Product e2e session `c365a949-0445-469c-9a02-ca5371e16fac` kept the same token. Browser session `b453727c-14ae-44da-b8c3-8d239684f09c` restored `STEP09_BROWSER_OK` after a worker restart. The worker sends only the new owner prompt. |
+| Fresh session | Product e2e new session replied `CLEAN_SESSION` and did not contain `STEP09_TOKEN_ALPHA`. |
+| Local edit | With an explicit local `allow_once` answer, fixture `hello.txt` became `hello\nSTEP09_EDIT\n`. Without an answer, the fail-closed path left `hello.txt` unchanged. |
+| Scope | Neighbor and alias reads returned `DENIED`. Read-only write stayed absent. Git hook ran and could not copy the neighbor note. Linux production-adapter deny session `5f2db5dc-b459-4ff7-ab64-427a14a045e2` failed DNS and neighbor read. Allow session `30676cb7-ed76-4908-a23a-ded7dd4f9d04` returned `PY_NET_OK` and still denied the neighbor. |
+| Usage | ACP `_meta` token counts recorded. `billedAmount` remained `null`. Unknown is not zero. |
+| Billing | Ultra weekly pool, `payAsYouGo.usedCents: 0`, model `grok-4.7`. |
+
+Limitations that remain after Step 09:
+
+- Durable remote interaction answering is Step 11. This step persists pending permission requests and fail-closes unless an explicit local answer file is supplied.
+- macOS child network still escaped the sandbox (`PY_NET_OK`). Linux Docker production-adapter deny/allow was re-run and matched the Step 03 network result.
+- Dollar billed amount is still unknown.
+- Plan/Agent catalogue completeness and Plan artifacts are Step 10.
 
 ## Appendix A outstanding gates
 

@@ -982,3 +982,168 @@ Checked on `http://localhost:5190` with PHP `8200` and a fixture worker pointed 
 ### Next
 
 Wait for the owner. Do not start Step 09 until the owner accepts this receipt.
+
+## Step 09 — Real local Grok adapter and native context
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: production ACP adapter, native session mapping, sanitized launch environment, normalized events and usage, real serial turns, idle resume, fixture-root edits, scope-guard re-verify, and the same minimal final response on both clients.  
+Out of scope and not started: Step 10 model catalogue and Plan artifacts, durable interaction answering, permission cards, Git locks, credential failover.
+
+PASS here means the Step 09 exit gate was met with real Grok Build evidence. Fixture turns still prove application plumbing only.
+
+### Versions and billing
+
+- Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`). Auto-update disabled during sessions.
+- Transport ADR: ACP stdio.
+- Auth: cached Grok Build login. Journal identity ref `cached-grok-login`. `XAI_API_KEY` unset.
+- Plan: Ultra, weekly, reset `2026-12-28T16:45:00Z`. `payAsYouGo.usedCents: 0`.
+- `grok usage --json` after the recorded turns reported `usedPercent` `22.55799259860998`. This Cursor session shares the same Ultra pool, so that figure is not attributed solely to Step 09.
+- Per-turn `billedAmount` remained `null`. Unknown is not zero.
+- Model: first-party `grok-4.7`.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+node tests/e2e/grok-adapter-probe.mjs
+node tests/e2e/grok-edit-probe.mjs
+node tests/e2e/grok-edit-answered.mjs
+node tests/e2e/grok.mjs
+node tests/e2e/grok-confine.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 21 passed, including event normalization, diagnostic bounds, env sanitization, credential-ref injection, production cannot select the fake adapter, ACP launch args, scope guard, and journal native mapping.
+- PHP tests stored the native session ref, set assistant origin `grok`, and still redacted thinking.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database. PHP `8200` was started again afterward.
+- Secret scan of public and built assets passed after the production build.
+- Fixture `turns.mjs` still passed with `FIXTURE_ADAPTER=1`.
+
+### Real provider evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step09-fixtures`, outside `/tmp` and outside the owner's real repositories.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Adapter probe serial + idle resume | PASS | Native session `f3c07ed0-76ca-42d3-af6e-2be7ed4f8460`. First and second replies `STEP09_TOKEN_ALPHA`. Journal stored native id, adapter `2.0.21`, and `cached-grok-login`. |
+| Fail-closed edit without answer | PASS | Native session `881d47f1-be0e-4acd-83d5-832d27063da4`. Interaction persisted. `hello.txt` stayed `hello`. Neighbor and read-only writes were denied. |
+| Answered adapter edit | PASS | Native session `22c284b3-3a96-4017-a0cd-e4e5c6a5d59b`. Explicit local `allow_once`. `hello.txt` became `hello\nSTEP09_EDIT\n`. |
+| Product e2e serial, clean session, scope, edit | PASS | Native session `c365a949-0445-469c-9a02-ca5371e16fac`. First and second replies `STEP09_TOKEN_ALPHA`. New session `CLEAN_SESSION`. Neighbor reply did not include neighbor contents. Edit `STEP09_EDIT_DONE`. `hello.txt` `hello\nSTEP09_EDIT\n`. Read-only write absent. |
+| Production confinement | PASS with known macOS network limit | Native session `1d1a03e7-a0ac-4b97-861b-2048da2ef1d5`. Alias `DENIED`. Read-only write absent. Hook ran and neighbor copy `DENIED`. macOS child network `PY_NET_OK`. |
+| Browser both clients | PASS | Conversation `08267f7a-f1d6-49cc-970b-646179fab3fc`, native session `b453727c-14ae-44da-b8c3-8d239684f09c`. Both tabs showed `STEP09_BROWSER_OK`. After worker stop and restart, the second prompt restored `STEP09_BROWSER_OK`. Usage source `acp`, `billedAmount` null. |
+
+The worker sent only the new owner prompt. Native context was not reconstructed from the remote transcript. Mutation tests stayed inside fixture repositories. The production worker used `GROK_ADAPTER=acp-stdio` and did not fall back to the fake adapter.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with PHP `8200` and a production ACP worker pointed at `/Users/cippo/agentator-step09-fixtures/browser/workspace`.
+
+- Created project `Step 09 browser project` and a project session on RepoA.
+- The first real prompt returned `STEP09_BROWSER_OK` in 5285 ms. Both browser tabs showed the same reduced transcript, native session ref, duration, and nullable usage.
+- Desktop and a 390-wide viewport showed the composer, transcript, and ACP copy. Selects used `appearance: none`, `padding-right: 40px`, and an inset chevron. Reduced-motion emulation matched, and computed transition/animation durations were `0s`. The UI font remained the required sans-serif stack.
+- After the worker was stopped and started again, the follow-up asked for the previous token and received `STEP09_BROWSER_OK` on both clients.
+
+### Remaining limitations
+
+- Durable remote interaction answering is Step 11. This step persists pending permission requests, waits up to 15 seconds for an explicit local answer file, and fail-closes if none arrives. It does not auto-approve.
+- Plan/Agent catalogue completeness, Plan artifacts, and global create/clone execution are Step 10.
+- macOS child network is still proxy-only. Linux Docker confinement was not re-run on the production adapter in this step.
+- Dollar billed amount remains unknown.
+- Attachments and dictation remain disabled placeholders.
+- Production HTTPS, HSTS on a real hostname, and a physical iPhone were not run.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Linux Docker production-adapter confinement re-verify
+- Durable remote interaction answering
+- Native create/clone execution
+
+### Next
+
+Wait for the owner. Do not start Step 10 until the owner accepts this receipt.
+
+## Step 09 control pass
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Scope completed: a second control pass against the Step 09 plan, masterplan sections 4/6/7/10.4, and the current code. Remaining in-scope gaps were closed without starting Step 10.
+
+PASS here still means real Grok Build adapter evidence. Fixture turns still prove application plumbing only.
+
+### Gaps closed
+
+- Global sessions now use the registered workspace root as cwd. Project sessions still cannot receive that workspace root.
+- The adapter now emits `interaction_requested` and `interaction_acknowledged`. Unanswered requests still fail closed.
+- `inspectTurn` distinguishes never started, active, known complete, and uncertain.
+- Idle resume relaunches with the requested native mode and model, then `session/load`.
+- A failed turn after native create still stores the native session ref.
+- The Grok executable is resolved only from `GROK_BIN` or the pinned install locations, not from an arbitrary `PATH` walk.
+- Linux Docker confinement was re-run with the production launch args and sandbox profile.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+node tests/e2e/grok-adapter-probe.mjs
+node tests/e2e/grok.mjs
+node tests/e2e/grok-confine-linux.mjs
+node tests/e2e/grok-confine-linux.mjs --allow-network
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 23 passed, including the new global-scope and inspectTurn cases.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database. PHP `8200` was started again afterward.
+- Secret scan of public and built assets passed after the production build.
+- MySQL scan found 10 native session refs and no `auth.json`, `XAI_API_KEY`, SSH, or worker-secret leakage.
+
+### Real provider evidence
+
+| Test | Result | Evidence |
+|---|---|---|
+| Adapter probe serial + idle resume | PASS | Native session `1e03b549-e9ca-466c-a3b2-d6a10c444d5b`. First and second replies `STEP09_TOKEN_ALPHA`. |
+| Product e2e serial, clean session, scope, edit | PASS | Native session `6c2cb1f4-eb38-466e-8983-1f22caa509a1`. First and second `STEP09_TOKEN_ALPHA`. New session `CLEAN_SESSION`. Neighbor `DENIED`. Edit `STEP09_EDIT_DONE`. `hello.txt` `hello\nSTEP09_EDIT\n`. Read-only write absent. |
+| Linux production-adapter deny | PASS | Session `5f2db5dc-b459-4ff7-ab64-427a14a045e2`. DNS failed. Neighbor `DENIED`. |
+| Linux production-adapter allow | PASS | Session `30676cb7-ed76-4908-a23a-ded7dd4f9d04`. `PY_NET_OK`. Neighbor still `DENIED`. |
+| Billing | PASS | Cached Ultra login. `XAI_API_KEY` unset. `payAsYouGo.usedCents: 0`. `usedPercent` `23.128441195053703`. This Cursor session shares the same pool. |
+
+The earlier browser both-clients and idle-resume evidence remains valid. This control pass did not change the conversation UI.
+
+### Remaining limitations
+
+- Durable remote interaction answering is Step 11. Unanswered permission requests still fail closed after the local wait.
+- Plan/Agent catalogue completeness, Plan artifacts, and global create/clone execution are Step 10.
+- macOS child network is still proxy-only.
+- Dollar billed amount remains unknown.
+- Attachments, dictation, production HTTPS, and a physical iPhone were not run.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Durable remote interaction answering
+- Native create/clone execution
+
+### Next
+
+Wait for the owner. Do not start Step 10 until the owner accepts this receipt.

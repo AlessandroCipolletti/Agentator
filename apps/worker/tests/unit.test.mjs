@@ -233,6 +233,7 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.equal(/createServer|\.listen\(/.test(client), false);
   assert.match(runtime, /client\.control\(controlCursor\)/);
   assert.match(runtime, /adapter_unavailable/);
+  assert.match(runtime, /runProductionTurn/);
   assert.match(runtime, /FIXTURE_ADAPTER|fixtureAdapter/);
 });
 

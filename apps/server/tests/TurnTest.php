@@ -451,4 +451,55 @@ foreach ($uncertainMessages['items'] as $item) {
 }
 expect(($uncertainAssistant['finalStatus'] ?? '') === 'uncertain', 'uncertain terminal status is preserved');
 expect(str_contains((string) ($uncertainAssistant['content'] ?? ''), 'uncertain'), 'uncertain turn shows the truthful terminal outcome');
-unset($failedSend, $uncertainQueue);
+
+$nativeSession = $sessions->create($workspaceId, $workerId, ['title' => 'Native ref session']);
+$nativeSend = $turns->send($nativeSession, [
+    'text' => 'store native ref',
+    'clientMessageId' => 'native-' . $suffix,
+    'expectedSessionRevision' => $nativeSession['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$nativeClaim = null;
+for ($i = 0; $i < 5 && $nativeClaim === null; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $nativeSession['id']) {
+            $nativeClaim = $command;
+        }
+    }
+}
+expect(is_array($nativeClaim), 'native ref turn is claimable');
+$nativeEvent = [
+    'eventId' => 'evt-native-' . $suffix,
+    'commandId' => $nativeClaim['id'],
+    'fencingGeneration' => $nativeClaim['fencingGeneration'],
+    'attempt' => $nativeClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => [
+        'text' => 'STEP09_NATIVE',
+        'usage' => ['inputTokens' => 4, 'outputTokens' => 2, 'billedAmount' => null],
+        'durationMs' => 12,
+        'terminal' => 'succeeded',
+        'adapter' => 'acp-stdio',
+        'nativeSessionRef' => 'native-session-1',
+        'nativeId' => 'native-session-1',
+        'stopReason' => 'end_turn',
+        'thinking' => 'hidden',
+    ],
+    'receipt' => ['executed' => true, 'adapter' => 'acp-stdio'],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $nativeEvent);
+$turns->applyAcceptedEvent((string) $nativeClaim['id'], $nativeEvent);
+$nativeFresh = $sessions->get($nativeSession['id']);
+$nativeMessages = $turns->messages($nativeSession['id'], ['limit' => 10]);
+$nativeAssistant = null;
+foreach ($nativeMessages['items'] as $item) {
+    if (($item['role'] ?? '') === 'assistant') {
+        $nativeAssistant = $item;
+    }
+}
+expect(($nativeFresh['nativeSessionRef'] ?? null) === 'native-session-1', 'native session ref is stored without secrets');
+expect(($nativeAssistant['origin'] ?? '') === 'grok', 'production assistant origin is grok');
+expect(!str_contains(json_encode($nativeMessages) ?: '', 'hidden'), 'native result still redacts thinking');
+unset($failedSend, $uncertainQueue, $nativeSend);

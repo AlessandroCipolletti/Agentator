@@ -2,7 +2,7 @@
 
 Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
 
-This repository is at Step 08: persistent turns and a minimal chat with a test-only fixture runtime. Production Grok turns, workflows, push, uploads, and dictation are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and is not production Grok proof.
+This repository is at Step 09: the production worker runs real local Grok Build turns over ACP stdio and keeps native session context. Workflows, push, uploads, dictation, and durable remote interaction answering are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and is not production Grok proof. Production worker config uses `GROK_ADAPTER=acp-stdio` and cannot select the fake adapter.
 
 ## Requirements
 

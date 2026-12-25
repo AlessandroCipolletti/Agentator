@@ -41,7 +41,7 @@ export function SessionPage() {
   const [queue, setQueue] = useState<SessionQueue | null>(null);
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
-  const [modelId, setModelId] = useState("fixture");
+  const [modelId, setModelId] = useState("grok-4.7");
   const [mode, setMode] = useState("agent");
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
@@ -64,7 +64,7 @@ export function SessionPage() {
     if (composerSessionRef.current !== loaded.id) {
       composerSessionRef.current = loaded.id;
       setMode(loaded.mode === "plan" ? "plan" : "agent");
-      setModelId(loaded.model && loaded.model !== "" ? loaded.model : "fixture");
+      setModelId(loaded.model && loaded.model !== "" ? loaded.model : "grok-4.7");
     }
     if (loaded.projectId) {
       setProject(await fetchProject(loaded.projectId));
@@ -347,7 +347,8 @@ export function SessionPage() {
             <p>Current phase: {session.currentPhase ?? session.state}</p>
             <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
             <p>Blocked reason: {session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</p>
-            {showRunning ? <p>Fixture turn in progress.</p> : null}
+            {showRunning ? <p>Turn in progress.</p> : null}
+            {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
             {showQueued ? <p>Work is queued. It has not started.</p> : null}
             {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
           </div>
@@ -479,6 +480,7 @@ export function SessionPage() {
             <label>
               Model
               <select value={modelId} onChange={(event) => setModelId(event.target.value)}>
+                <option value="grok-4.7">grok-4.7</option>
                 <option value="fixture">fixture</option>
               </select>
             </label>
@@ -510,7 +512,7 @@ export function SessionPage() {
               </button>
             </div>
             <p>Pause waits for a safe turn boundary. Stop / cancel is a separate action and does not roll back completed work.</p>
-            <p>Fixture runtime is test-only and is not production Grok proof.</p>
+            <p>Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
           </form>
         </>
       ) : null}

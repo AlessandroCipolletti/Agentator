@@ -6,6 +6,7 @@ export function describeSecurity(): string {
 }
 
 export { assertOwnedDirectory, assertPrivateDataDir, resolveInsideRoot, isInsideRoot } from "./paths.js";
+export { authorizedCredentialRef, resolveGrokExecutable, sanitizeAgentEnv } from "./env.js";
 
 export function redactSecrets(text: string, secrets: string[]): string {
   return secrets.reduce((current, secret) => {

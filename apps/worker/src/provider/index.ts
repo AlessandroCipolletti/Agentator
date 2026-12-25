@@ -1,8 +1,10 @@
-/** Step 04 adapter boundary. ACP stdio was signed off in Step 03. No Grok calls here. */
-export const SIGNED_OFF_ADAPTER = "acp-stdio";
+/** Production adapter is ACP stdio. The fixture adapter remains test-only. */
+export { SIGNED_OFF_ADAPTER } from "./types.js";
 
 export function describeAdapterBoundary(): string {
-  return "Grok-only adapter boundary; later providers may be added behind this module. The fixture adapter is test-only.";
+  return "Grok-only ACP stdio adapter. The fixture adapter is test-only and cannot be selected by production worker config.";
 }
 
 export { fixtureAdapterEnabled, runFixtureTurn } from "./fixture.js";
+export { GrokAcpAdapter } from "./grok-adapter.js";
+export { runProductionTurn } from "../execution/turn.js";
