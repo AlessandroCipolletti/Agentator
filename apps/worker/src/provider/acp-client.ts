@@ -107,11 +107,12 @@ export class AcpClient {
     return this.request("session/set_mode", { sessionId, modeId });
   }
 
-  async prompt(sessionId: string, text: string, timeoutMs = 180000): Promise<Record<string, unknown>> {
-    return (await this.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, timeoutMs)) as Record<
-      string,
-      unknown
-    >;
+  async prompt(sessionId: string, text: string, timeoutMs = 180000, nativeFileRef?: string | null): Promise<Record<string, unknown>> {
+    const prompt: Array<Record<string, string>> = [{ type: "text", text }];
+    if (nativeFileRef) {
+      prompt.push({ type: "resource_link", uri: nativeFileRef, name: "plan-artifact" });
+    }
+    return (await this.request("session/prompt", { sessionId, prompt }, timeoutMs)) as Record<string, unknown>;
   }
 
   async cancel(sessionId: string): Promise<unknown> {

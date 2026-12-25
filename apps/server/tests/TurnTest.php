@@ -51,6 +51,16 @@ $worker = $workers->authenticate([
     'X-Worker-Version' => '0.0.0',
 ]);
 $workerId = (string) $worker['id'];
+$workers->heartbeat($worker, [
+    'start' => true,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$worker = $workers->authenticate([
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+]) ?? $worker;
 $changes = new ChangeLog($pdo);
 $queue = new CommandQueue($pdo, $changes);
 $inventory = new InventoryService($pdo, $changes);

@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { displayRelative } from "../security/paths.js";
 
 export type FixtureTurnResult = {
   status: "succeeded" | "failed" | "cancelled" | "uncertain";
@@ -10,6 +12,9 @@ export type FixtureTurnResult = {
     durationMs: number;
     terminal: string;
     retryable: boolean;
+    model?: string;
+    mode?: string;
+    artifact?: { rootId: string; relativePath: string; contentHash: string; size: number } | null;
   };
   receipt: Record<string, unknown>;
 };
@@ -25,6 +30,9 @@ export async function runFixtureTurn(options: {
   agentDataDir: string;
   delayMs?: number;
   cancelled: () => boolean;
+  workspaceRoot?: string;
+  mode?: string;
+  model?: string;
 }): Promise<FixtureTurnResult> {
   const started = Date.now();
   const delayMs = Math.max(20, Math.min(15000, options.delayMs ?? 250));
@@ -49,7 +57,14 @@ export async function runFixtureTurn(options: {
 }
 
 function finish(
-  options: { commandId: string; turnId: string; agentDataDir: string },
+  options: {
+    commandId: string;
+    turnId: string;
+    agentDataDir: string;
+    workspaceRoot?: string;
+    mode?: string;
+    model?: string;
+  },
   started: number,
   status: FixtureTurnResult["status"],
   text: string | null,
@@ -64,6 +79,20 @@ function finish(
     JSON.stringify({ commandId: options.commandId, turnId: options.turnId, adapter: "fixture", status, executed: true }) + "\n",
     { mode: 0o600 },
   );
+  let artifact: FixtureTurnResult["result"]["artifact"] = null;
+  if (status === "succeeded" && options.mode === "plan" && options.workspaceRoot) {
+    const plansDir = join(options.workspaceRoot, "plans");
+    mkdirSync(plansDir, { recursive: true, mode: 0o700 });
+    const relativePath = `plans/fixture-${options.turnId}.plan.md`;
+    const body = `# Fixture plan\n\nThis fixture artifact is application plumbing only.\n`;
+    writeFileSync(join(options.workspaceRoot, relativePath), body, { mode: 0o600 });
+    artifact = {
+      rootId: "workspace",
+      relativePath: displayRelative(options.workspaceRoot, join(options.workspaceRoot, relativePath)),
+      contentHash: createHash("sha256").update(body).digest("hex"),
+      size: Buffer.byteLength(body),
+    };
+  }
   return {
     status,
     result: {
@@ -73,6 +102,9 @@ function finish(
       durationMs,
       terminal: status,
       retryable,
+      model: options.model ?? "fixture",
+      mode: options.mode ?? "agent",
+      artifact,
     },
     receipt: { commandId: options.commandId, turnId: options.turnId, adapter: "fixture", executed: true, status },
   };

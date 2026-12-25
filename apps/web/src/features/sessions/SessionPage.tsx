@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
+import type { CapabilityCatalogue, ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
 import {
   cancelSession,
   createSession,
   fetchAllMessages,
+  fetchCapabilities,
   fetchChanges,
   fetchConversation,
   fetchProject,
@@ -43,6 +44,7 @@ export function SessionPage() {
   const [draft, setDraft] = useState("");
   const [modelId, setModelId] = useState("grok-4.7");
   const [mode, setMode] = useState("agent");
+  const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -84,10 +86,16 @@ export function SessionPage() {
   }
 
   useEffect(() => {
-    const loadWorkspace = () =>
-      fetchWorkspace()
+    const loadWorkspace = () => {
+      void fetchWorkspace()
         .then(setWorkspace)
         .catch(() => undefined);
+      void fetchCapabilities()
+        .then((next) => {
+          setCatalogue(next);
+        })
+        .catch(() => undefined);
+    };
     void loadWorkspace();
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadWorkspace();
@@ -186,8 +194,12 @@ export function SessionPage() {
     }
   }
 
-  async function send() {
+  async function send(nextModel = modelId, nextMode = mode) {
     if (!session || sending || draft.trim() === "") return;
+    if (catalogue && (!catalogue.models.some((item) => item.id === nextModel) || !catalogue.modes.some((item) => item.id === nextMode))) {
+      setError("The selected model or mode is not available (unsupported_capability).");
+      return;
+    }
     const key = pendingKey ?? crypto.randomUUID();
     const clientMessageId = pendingClientId ?? crypto.randomUUID();
     setPendingKey(key);
@@ -195,8 +207,9 @@ export function SessionPage() {
     setSending(true);
     const payload = {
       text: draft,
-      selection: { kind: "native", mode },
-      model: { id: modelId, speed: "standard" },
+      selection: { kind: "native", mode: nextMode },
+      model: { id: nextModel, speed: "standard" },
+      catalogueRevision: catalogue?.revision,
       attachmentIds: [],
       clientMessageId,
     };
@@ -227,7 +240,12 @@ export function SessionPage() {
       } catch {
         // keep the original failure and the same idempotency key
       }
-      setError(requestError(caught, "Send failed. Retry uses the same idempotency key"));
+      const reason = (caught as Error & { reason?: string }).reason;
+      setError(
+        reason === "unsupported_capability" || reason === "stale_catalogue"
+          ? `The selected model or mode is not available (${reason}).`
+          : requestError(caught, "Send failed. Retry uses the same idempotency key"),
+      );
     } finally {
       setSending(false);
     }
@@ -337,8 +355,8 @@ export function SessionPage() {
             </p>
             <p>Created: {session.createdAt}</p>
             <p>Last activity: {session.lastActivityAt}</p>
-            <p>Active model: {session.currentModel ?? session.model ?? "default"}</p>
-            <p>Current mode: {session.mode ?? "agent"}</p>
+            <p>Active model: {session.currentModel ?? session.model ?? "grok-4.7"}</p>
+            <p>Current mode: {session.mode === "plan" ? "plan" : "agent"}</p>
             <p>
               Completed / queued: {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
             </p>
@@ -402,6 +420,17 @@ export function SessionPage() {
                   {message.durationMs != null ? ` · ${message.durationMs} ms` : ""}
                 </p>
                 <p>{message.content}</p>
+                {message.modelId || message.mode ? (
+                  <p>
+                    Model: {message.modelId ?? "unknown"} · Mode: {message.mode ?? "unknown"}
+                    {message.modelSpeed ? ` · Speed: ${message.modelSpeed}` : ""}
+                  </p>
+                ) : null}
+                {message.artifact?.relativePath ? (
+                  <p>
+                    Plan artifact: {message.artifact.relativePath} · {message.artifact.size} bytes · {message.artifact.contentHash.slice(0, 12)}
+                  </p>
+                ) : null}
                 {message.errorSummary ? <p>Error: {message.errorSummary}</p> : null}
                 {message.role === "assistant" ? (
                   message.usage ? <p>Usage: {JSON.stringify(message.usage)}</p> : <p>Usage: not reported</p>
@@ -458,7 +487,13 @@ export function SessionPage() {
             className="composer stack"
             onSubmit={(event) => {
               event.preventDefault();
-              void send();
+              const form = event.currentTarget;
+              const modelField = form.elements.namedItem("model");
+              const modeField = form.elements.namedItem("mode");
+              void send(
+                modelField instanceof HTMLSelectElement ? modelField.value : modelId,
+                modeField instanceof HTMLSelectElement ? modeField.value : mode,
+              );
             }}
           >
             <label>
@@ -472,25 +507,53 @@ export function SessionPage() {
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.preventDefault();
-                    void send();
+                    const form = event.currentTarget.form;
+                    const modelField = form?.elements.namedItem("model");
+                    const modeField = form?.elements.namedItem("mode");
+                    void send(
+                      modelField instanceof HTMLSelectElement ? modelField.value : modelId,
+                      modeField instanceof HTMLSelectElement ? modeField.value : mode,
+                    );
                   }
                 }}
               />
             </label>
             <label>
               Model
-              <select value={modelId} onChange={(event) => setModelId(event.target.value)}>
-                <option value="grok-4.7">grok-4.7</option>
-                <option value="fixture">fixture</option>
+              <select name="model" value={modelId} onChange={(event) => setModelId(event.target.value)}>
+                {(catalogue?.models ?? [{ id: "grok-4.7" }]).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.id}
+                  </option>
+                ))}
+                {catalogue && !catalogue.models.some((item) => item.id === modelId) ? (
+                  <option value={modelId}>{modelId}</option>
+                ) : null}
               </select>
             </label>
             <label>
               Native mode
-              <select value={mode} onChange={(event) => setMode(event.target.value)}>
-                <option value="agent">agent</option>
-                <option value="plan">plan</option>
+              <select name="mode" value={mode} onChange={(event) => setMode(event.target.value)}>
+                {(catalogue?.modes ?? [{ id: "agent" }, { id: "plan" }]).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.id}
+                  </option>
+                ))}
+                {catalogue && !catalogue.modes.some((item) => item.id === mode) ? (
+                  <option value={mode}>{mode}</option>
+                ) : null}
               </select>
             </label>
+            <label>
+              Speed
+              <select value="standard" disabled>
+                <option value="standard">standard</option>
+              </select>
+            </label>
+            {catalogue && (!catalogue.models.some((item) => item.id === modelId) || !catalogue.modes.some((item) => item.id === mode)) ? (
+              <p role="alert">The selected model or mode is not available (unsupported_capability).</p>
+            ) : null}
+            {catalogue?.limitations?.length ? <p>Capability limits: {catalogue.limitations.join("; ")}</p> : null}
             <div className="row">
               <button type="submit" disabled={sending || draft.trim() === "" || session.archivedAt !== null}>
                 {sending ? "Sending…" : "Send"}

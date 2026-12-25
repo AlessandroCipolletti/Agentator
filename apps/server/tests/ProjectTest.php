@@ -312,8 +312,14 @@ $clone = $queue->enqueue($workerId, WorkspaceCommand::CLONE, WorkspaceCommand::v
 ]), 'clone-' . $suffix);
 $claimed = $queue->claim($workerId, (int) $worker['epoch'], 5);
 $claimedIds = array_column($claimed, 'id');
-expect(!in_array($queued['id'], $claimedIds, true) && !in_array($clone['id'], $claimedIds, true), 'create and clone stay queued and are not executed');
-expect($queued['status'] === 'queued' && $clone['status'] === 'queued', 'authorized workspace mutations remain queued');
+expect(in_array($queued['id'], $claimedIds, true) && in_array($clone['id'], $claimedIds, true), 'create and clone are claimable for worker execution');
+$projectScoped = false;
+try {
+    WorkspaceCommand::validate(WorkspaceCommand::CREATE, ['destination' => 'ProjectFolder', 'scopeKind' => 'project']);
+} catch (InvalidArgumentException $error) {
+    $projectScoped = $error->getMessage() === 'project_scope_forbidden';
+}
+expect($projectScoped, 'project-scoped create is rejected');
 
 $badUrl = false;
 try {
@@ -406,16 +412,17 @@ expect($instructionHttp->status === 400, 'oversized project instructions are rej
 $folderHeaders = $httpHeaders;
 $folderHeaders['Idempotency-Key'] = 'create-folder-' . $suffix;
 $queuedHttp = $app->handle('POST', '/api/v1/workspace/create-folder', $folderHeaders, json_encode(['destination' => 'QueuedFolder' . $suffix], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($queuedHttp->status === 200 && ($queuedHttp->payload['data']['executed'] ?? true) === false, 'create-folder is queued and not executed');
-expect(($queuedHttp->payload['data']['command']['status'] ?? '') === 'queued', 'create-folder command remains queued');
+expect($queuedHttp->status === 200 && ($queuedHttp->payload['data']['executed'] ?? true) === false, 'create-folder is queued for worker execution');
+expect(($queuedHttp->payload['data']['command']['status'] ?? '') === 'queued', 'create-folder command remains queued until claimed');
+expect(($queuedHttp->payload['data']['command']['payload']['authorized'] ?? false) === true, 'create-folder records owner authorization');
 $cloneHeaders = $httpHeaders;
 $cloneHeaders['Idempotency-Key'] = 'clone-repo-' . $suffix;
 $cloneHttp = $app->handle('POST', '/api/v1/workspace/clone', $cloneHeaders, json_encode([
     'destination' => 'QueuedClone' . $suffix,
     'url' => 'https://github.com/example/repo.git',
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($cloneHttp->status === 200 && ($cloneHttp->payload['data']['executed'] ?? true) === false, 'clone is queued and not executed');
-expect(($cloneHttp->payload['data']['command']['status'] ?? '') === 'queued', 'clone command remains queued');
+expect($cloneHttp->status === 200 && ($cloneHttp->payload['data']['executed'] ?? true) === false, 'clone is queued for worker execution');
+expect(($cloneHttp->payload['data']['command']['status'] ?? '') === 'queued', 'clone command remains queued until claimed');
 $sessionHeaders = $httpHeaders;
 $sessionHeaders['Idempotency-Key'] = 'session-http-' . $suffix;
 $sessionBody = json_encode(['projectId' => $projectA['id'], 'title' => 'HTTP session ' . $suffix], JSON_UNESCAPED_SLASHES);

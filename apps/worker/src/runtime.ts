@@ -5,9 +5,11 @@ import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
 import { runProductionTurn } from "./execution/turn.js";
+import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { fixtureAdapterEnabled, runFixtureTurn } from "./provider/fixture.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
+import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
 import { assertOwnedDirectory, assertPrivateDataDir } from "./security/paths.js";
@@ -95,6 +97,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     await reconcile(client, journal, epoch);
     await flushOutbox(client, journal, epoch);
     await client.inventory(scanWorkspace(workspaceRoot, journal));
+    await client.capabilities(pinnedCatalogue() as unknown as Record<string, unknown>);
     lastInventoryAt = Date.now();
 
     while (!stopping) {
@@ -233,6 +236,40 @@ async function runCommand(options: {
       const delayMs = typeof options.command.payload.delayMs === "number"
         ? options.command.payload.delayMs
         : (Number.isFinite(envDelay) && envDelay > 0 ? envDelay : 250);
+      try {
+        validateLocalSelection({
+          model: options.command.payload.model ?? "fixture",
+          mode: options.command.payload.mode,
+          speed: options.command.payload.speed,
+          effort: options.command.payload.effort,
+          catalogueRevision: options.command.payload.catalogueRevision,
+          allowFixture: true,
+        });
+      } catch (error) {
+        executed = {
+          status: "failed",
+          result: {
+            text: null,
+            error: error instanceof Error ? error.message : "unsupported_capability",
+            terminal: "failed",
+            retryable: false,
+          },
+          receipt: { commandId: options.command.id, executed: false, reason: "unsupported_capability" },
+        };
+        const event = {
+          eventId: dispatchId,
+          commandId: options.command.id,
+          fencingGeneration: options.command.fencingGeneration,
+          attempt: options.command.attempt,
+          status: executed.status,
+          result: executed.result,
+          receipt: executed.receipt,
+        };
+        options.journal.finishDispatch(options.command.id, executed.status, JSON.stringify(event));
+        options.journal.enqueueEvent(dispatchId, event);
+        await flushOutbox(options.client, options.journal, options.epoch);
+        return;
+      }
       const turn = await runFixtureTurn({
         commandId: options.command.id,
         turnId,
@@ -240,6 +277,9 @@ async function runCommand(options: {
         agentDataDir: options.agentDataDir,
         delayMs,
         cancelled: () => options.cancelledTurns.has(turnId),
+        workspaceRoot: options.workspaceRoot,
+        mode: typeof options.command.payload.mode === "string" ? options.command.payload.mode : "agent",
+        model: typeof options.command.payload.model === "string" ? options.command.payload.model : "fixture",
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
     } else if (options.grokAdapter === SIGNED_OFF_ADAPTER) {
@@ -262,6 +302,25 @@ async function runCommand(options: {
         result: { text: null, error: "adapter_unavailable", terminal: "failed", retryable: false },
         receipt: { commandId: options.command.id, executed: false, reason: "adapter_unavailable" },
       };
+    }
+  } else if (options.command.type === "workspace.create_folder" || options.command.type === "workspace.clone_repo") {
+    executed = executeWorkspaceCommand({
+      type: options.command.type,
+      payload: options.command.payload ?? {},
+      workspaceRoot: options.workspaceRoot,
+      journal: options.journal,
+      commandId: options.command.id,
+    });
+    if (executed.folders) {
+      try {
+        await options.client.inventory(executed.folders as never);
+      } catch {
+        executed = {
+          status: "failed",
+          result: { ...(executed.result ?? {}), error: "inventory_refresh_failed", inventoryRefreshed: false },
+          receipt: { ...(executed.receipt ?? {}), inventoryRefreshed: false, reason: "inventory_refresh_failed" },
+        };
+      }
     }
   } else {
     executed = executeFixtureCommand({

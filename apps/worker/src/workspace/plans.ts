@@ -1,0 +1,163 @@
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { canonicalizeExisting, displayRelative, isInsideRoot } from "../security/paths.js";
+
+export type PlanArtifactRef = {
+  rootId: string;
+  relativePath: string;
+  contentHash: string;
+  size: number;
+};
+
+export type PlanSnapshot = Map<string, { mtimeMs: number; size: number }>;
+
+const MAX_PLAN_BYTES = 262144;
+
+export function planHomeRoot(): string {
+  const override = process.env.AGENTATOR_PLAN_HOME;
+  if (typeof override === "string" && override.trim() !== "") {
+    return override;
+  }
+  return join(homedir(), ".cursor", "plans");
+}
+
+export function planSearchRoots(workspaceRoot: string, cwd: string): string[] {
+  const roots = [cwd, workspaceRoot, planHomeRoot()];
+  return [...new Set(roots.filter((item) => existsSync(item)))];
+}
+
+function preferredRoots(workspaceRoot: string, cwd: string): string[] {
+  return [cwd, workspaceRoot].filter((item, index, all) => existsSync(item) && all.indexOf(item) === index);
+}
+
+export function snapshotPlans(workspaceRoot: string, cwd: string): PlanSnapshot {
+  const snapshot: PlanSnapshot = new Map();
+  for (const root of planSearchRoots(workspaceRoot, cwd)) {
+    collectPlanFiles(root, snapshot, 0);
+  }
+  return snapshot;
+}
+
+export function writeNativePlanContent(cwd: string, content: string, name = "native-plan.plan.md"): string {
+  const trimmed = content.trim();
+  if (trimmed === "") {
+    throw new Error("plan_artifact_unreadable");
+  }
+  const body = content.endsWith("\n") ? content : `${content}\n`;
+  if (Buffer.byteLength(body) > MAX_PLAN_BYTES) {
+    throw new Error("plan_artifact_unreadable");
+  }
+  const plansDir = join(cwd, "plans");
+  mkdirSync(plansDir, { recursive: true, mode: 0o700 });
+  const path = join(plansDir, safePlanName(name));
+  writeFileSync(path, body, { mode: 0o600 });
+  return path;
+}
+
+export function capturePlanArtifact(options: {
+  workspaceRoot: string;
+  cwd: string;
+  before: PlanSnapshot;
+  rootId: string;
+}): PlanArtifactRef {
+  const after = snapshotPlans(options.workspaceRoot, options.cwd);
+  const changedIn = (roots: string[]) => {
+    const changed: Array<{ path: string; mtimeMs: number }> = [];
+    const canonicalRoots = roots.map((root) => {
+      try {
+        return canonicalizeExisting(root);
+      } catch {
+        return root;
+      }
+    });
+    for (const [path, meta] of after) {
+      if (!canonicalRoots.some((root) => path === root || path.startsWith(`${root}/`))) continue;
+      const prior = options.before.get(path);
+      if (!prior || prior.mtimeMs !== meta.mtimeMs || prior.size !== meta.size) {
+        changed.push({ path, mtimeMs: meta.mtimeMs });
+      }
+    }
+    changed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return changed[0]?.path ?? null;
+  };
+  const source = changedIn(preferredRoots(options.workspaceRoot, options.cwd))
+    ?? changedIn([planHomeRoot()]);
+  if (!source) {
+    throw new Error("plan_artifact_missing");
+  }
+  const canonicalSource = canonicalizeExisting(source);
+  const stats = statSync(canonicalSource);
+  if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_PLAN_BYTES) {
+    throw new Error("plan_artifact_unreadable");
+  }
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
+    throw new Error("plan_artifact_unowned");
+  }
+  readFileSync(canonicalSource);
+
+  const workspace = canonicalizeExisting(options.workspaceRoot);
+  let stored = canonicalSource;
+  if (!isInsideRoot(workspace, canonicalSource)) {
+    const plansDir = join(options.cwd, "plans");
+    mkdirSync(plansDir, { recursive: true, mode: 0o700 });
+    const safeName = safePlanName(basename(canonicalSource));
+    stored = join(plansDir, safeName);
+    copyFileSync(canonicalSource, stored);
+  }
+  const canonicalStored = canonicalizeExisting(stored);
+  if (!isInsideRoot(workspace, canonicalStored)) {
+    throw new Error("plan_artifact_outside_root");
+  }
+  const storedStats = statSync(canonicalStored);
+  if (typeof process.getuid === "function" && storedStats.uid !== process.getuid()) {
+    throw new Error("plan_artifact_unowned");
+  }
+  const body = readFileSync(canonicalStored);
+  return {
+    rootId: options.rootId,
+    relativePath: displayRelative(workspace, canonicalStored),
+    contentHash: createHash("sha256").update(body).digest("hex"),
+    size: storedStats.size,
+  };
+}
+
+function collectPlanFiles(root: string, snapshot: PlanSnapshot, depth: number): void {
+  if (depth > 4) return;
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name === "node_modules" || name === ".git") continue;
+    const path = join(root, name);
+    let stats;
+    try {
+      stats = statSync(path);
+    } catch {
+      continue;
+    }
+    if (stats.isDirectory()) {
+      collectPlanFiles(path, snapshot, depth + 1);
+      continue;
+    }
+    if (stats.isFile() && name.endsWith(".plan.md")) {
+      try {
+        snapshot.set(canonicalizeExisting(path), { mtimeMs: stats.mtimeMs, size: stats.size });
+      } catch {
+        snapshot.set(path, { mtimeMs: stats.mtimeMs, size: stats.size });
+      }
+    }
+  }
+}
+
+function safePlanName(name: string): string {
+  const trimmed = name.replace(/[^A-Za-z0-9._-]/g, "-");
+  if (!trimmed.endsWith(".plan.md") || trimmed.startsWith(".")) {
+    return `native-plan.plan.md`;
+  }
+  return trimmed.slice(0, 120);
+}

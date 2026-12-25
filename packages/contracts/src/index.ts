@@ -230,6 +230,12 @@ export function isAuthDevicesData(value: unknown): value is AuthDevicesData {
   return Array.isArray(data.devices);
 }
 
+export function isCapabilityCatalogue(value: unknown): value is CapabilityCatalogue {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.revision === "number" && Array.isArray(data.models) && Array.isArray(data.modes);
+}
+
 export function isWorkspaceData(value: unknown): value is WorkspaceData {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
@@ -334,6 +340,32 @@ export type TranscriptMessage = {
   errorSummary?: string | null;
   usage?: Record<string, unknown> | null;
   turnStatus?: string | null;
+  mode?: string | null;
+  modelId?: string | null;
+  modelSpeed?: string | null;
+  modelEffort?: string | null;
+  artifact?: PlanArtifactRef | null;
+};
+
+export type PlanArtifactRef = {
+  rootId: string;
+  relativePath: string;
+  contentHash: string;
+  size: number;
+};
+
+export type CapabilityCatalogue = {
+  revision: number;
+  source: string;
+  defaultModel: string;
+  defaultMode: string;
+  defaultSpeed: string;
+  models: Array<{ id: string; included: boolean; speeds: string[]; efforts: string[] }>;
+  modes: Array<{ id: string; nativeId: string; kind: string }>;
+  speedExposed: boolean;
+  effortExposed: boolean;
+  limitations: string[];
+  schemaVersion: number;
 };
 
 export type TurnRecord = {
@@ -343,6 +375,9 @@ export type TurnRecord = {
   status: string;
   mode: string;
   modelId: string;
+  modelSpeed?: string | null;
+  modelEffort?: string | null;
+  artifact?: PlanArtifactRef | null;
   prompt: string | null;
   resultText: string | null;
   errorSummary: string | null;

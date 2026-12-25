@@ -1147,3 +1147,105 @@ The earlier browser both-clients and idle-resume evidence remains valid. This co
 ### Next
 
 Wait for the owner. Do not start Step 10 until the owner accepts this receipt.
+
+## Step 10 — Native model/mode, artifacts and global operations
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: verified model catalogue, native Agent/Plan modes, per-turn model and mode persistence, native Plan artifacts by workspace-qualified path, Plan-to-Agent switch in one session, confined global create/clone with inventory refresh, and fail-closed rejection of unsupported choices.  
+Out of scope and not started: Step 11 durable interaction bridge, Step 13 plan review UI, workflow custom modes, full attachment upload.
+
+PASS here means the Step 10 exit gate was met with real Plan/Agent evidence and fixture global operations. Fixture runtime remains application plumbing only.
+
+### Catalogue and defaults
+
+- Catalogue source: pinned allowlist from Steps 01–03, `pinned-allowlist-steps-01-03`.
+- Offered models: `grok-4.7`, `grok-4.6`. Default model `grok-4.7`.
+- Advertised native modes: `agent` (`default`) and `plan`. Default mode `agent`.
+- Speed and effort were not exposed. Speed stayed `standard`. Fast routing stayed disabled.
+- Unknown model, unsupported speed/effort, unsupported mode, and stale catalogue return `unsupported_capability` or `stale_catalogue` and do not dispatch.
+- Worker re-validates the local catalogue before native send.
+- Production sends cannot select `fixture` unless the session worker advertises `fixture`.
+- New sessions default to `grok-4.7` and `agent`. Legacy stored `default` values project as those same defaults.
+- The composer keeps an unsupported selection visible and shows a capability error. It does not silently replace that choice with `grok-4.7`.
+
+### Migration
+
+Schema version 8: `20261225_0008_capabilities_artifacts`. Adds `turns.model_effort`, `turns.catalogue_revision`, `turns.artifact_json`, and `capability_snapshots`. Rollback file: `20261225_0008_capabilities_artifacts.down.sql`.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+node tests/e2e/grok-step10.mjs
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 29 passed, including catalogue rejection, confined create/clone, bounded native plan writes, isolated home-plan copy, and project sessions without the global root.
+- PHP tests passed, including catalogue allowlist, rejected model dispatch, fixture gating, legacy default projection, plan artifact refs, native file refs on later turns, and project-scoped create rejection.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database. PHP `8200` was started again afterward and `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Real provider e2e `node tests/e2e/grok-step10.mjs` passed again after the control-pass changes.
+
+### Real provider evidence
+
+| Test | Result | Evidence |
+|---|---|---|
+| Native Plan then Agent | PASS | Session `cc27a672-6333-43f1-aeb0-88148f15636a`, native ref `dd3cbbe4-878c-42b3-b75d-7692576ac0fe`. Plan turn `grok-4.7` / `plan`. Agent turn `grok-4.6` / `agent`, reply `STEP10_AGENT_OK`. |
+| Plan artifact | PASS | `plans/native-cc27a672.plan.md`, hash `dcaa7ace4b449da3b0d6e8bd0dee5d9d8b7a0c130a350a79b396578024a56c8a`, size `685`. `RepoA/hello.txt` stayed `hello`. Later turn attached native file ref `plans/native-cc27a672.plan.md`. |
+| Rejected model | PASS | `claude-opus-5` returned HTTP 400 `unsupported_capability`. Browser composer kept `claude-opus-5` selected and showed `The selected model or mode is not available (unsupported_capability).` Queue length stayed 0. |
+| Fixture create/clone | PASS | `CreatedByStep10` and `ClonedByStep10` appeared after inventory refresh. Clone fixture remote was a local Git repo mapped from `https://example.invalid/step10.git`. Destination `../escape` returned 400. |
+| Project scope | PASS | Project session `394d9bcc-eb89-4fba-aa1c-23e5ea28a6e3` used only `RepoA`. Project page has no create/clone controls. |
+| Browser | PASS | New session `19ceab2a-e350-4bfb-829f-91b281b255d8` showed Active model `grok-4.7` and Current mode `agent`. Desktop and 390px mobile composers offered only `grok-4.7`/`grok-4.6` and `agent`/`plan`. Selects used `appearance: none`, `padding-right: 40px`, and an inset chevron. Reduced motion disabled animation. Plan artifact and per-turn model/mode were visible. Workspace create/clone required destination confirmation. |
+| Billing | PASS | Cached Ultra login. `payAsYouGo.usedCents: 0`. `usedPercent` `24.94448957487138`. This Cursor session shares the same pool. Dollar billed amount remains unknown. |
+
+A04 clone/create and A08 native model picker / true Plan Mode are recorded here. Plan-review UI is not complete.
+
+### Remaining limitations
+
+- Durable remote interaction answering is Step 11. Unanswered permission requests still fail closed after the local wait.
+- Native plan review UI is Step 13. This step abandons `_x.ai/exit_plan_mode` so plan generation is not implementation approval.
+- Speed and effort are not exposed by the installed runtime.
+- Dollar billed amount remains unknown.
+- Attachments, dictation, production HTTPS, a physical iPhone, and a live GitHub clone of an owner repository were not run. Tests used generated fixtures only.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Durable remote interaction answering
+- Native plan review approve/request-changes/cancel UI
+- Live clone of a real GitHub repository
+
+### Next
+
+Wait for the owner. Do not start Step 11 until the owner accepts this receipt.
+
+## Step 10 control pass
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Scope completed: a second control pass against the Step 10 plan, masterplan sections 5.1/6.2/7/13.1, and the current code. Remaining in-scope gaps were closed without starting Step 11.
+
+The first Step 10 receipt was not complete. This pass closed these gaps:
+
+- PHP accepted test-only `fixture` from any browser send. Fixture is now allowed only when the session worker advertises `fixture`.
+- New sessions displayed Active model `default`. Create and projection now keep `grok-4.7` and `agent`.
+- Plan capture always scanned the real `~/.cursor/plans`. Tests can override that root with `AGENTATOR_PLAN_HOME`, and stale home plans are ignored.
+- Native plan writes are bounded and reject empty content.
+- Catalogue refresh silently replaced an unsupported composer choice with `grok-4.7`. The composer now keeps the unsupported choice and shows `unsupported_capability`.
+- HTTP capability checks could flake when two enrolled workers shared the same `updated_at` second. Primary-worker selection now has a deterministic tie-breaker, and the capability test re-heartbeats if needed.
+
+Re-verified after those changes: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, secret scan, real `node tests/e2e/grok-step10.mjs`, and desktop/mobile browser checks.
+
+Wait for the owner. Do not start Step 11 until the owner accepts this receipt.

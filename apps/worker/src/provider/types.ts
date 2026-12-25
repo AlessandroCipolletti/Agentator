@@ -64,6 +64,7 @@ export type TurnInput = {
   scope: ResolvedScope;
   credentialRef: string;
   permissionPolicy: "deny-by-default";
+  nativeFileRef?: string | null;
 };
 
 export type UsageReport = {

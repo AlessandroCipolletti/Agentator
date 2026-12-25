@@ -54,23 +54,16 @@ final class TurnService
         if (!isset($input['expectedSessionRevision'])) {
             throw new \InvalidArgumentException('expected_revision');
         }
-        $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
-        $kind = isset($selection['kind']) && is_string($selection['kind']) ? $selection['kind'] : 'native';
-        if ($kind === 'workflow') {
-            throw new \InvalidArgumentException('workflow_unsupported');
-        }
-        if ($kind !== 'native') {
-            throw new \InvalidArgumentException('invalid_selection');
-        }
-        $mode = isset($selection['mode']) && is_string($selection['mode']) ? $selection['mode'] : 'agent';
-        if (!in_array($mode, self::NATIVE_MODES, true)) {
-            throw new \InvalidArgumentException('invalid_mode');
-        }
-        $model = isset($input['model']) && is_array($input['model']) ? $input['model'] : [];
-        $modelId = isset($model['id']) && is_string($model['id']) && trim($model['id']) !== ''
-            ? substr(trim($model['id']), 0, 64)
-            : 'fixture';
-        $speed = isset($model['speed']) && is_string($model['speed']) ? substr($model['speed'], 0, 32) : 'standard';
+        $workerLookup = $this->pdo->prepare('SELECT worker_id FROM sessions WHERE id = :id');
+        $workerLookup->execute(['id' => $session['id']]);
+        $workerId = $workerLookup->fetchColumn();
+        $catalogue = (new CapabilityCatalogue($this->pdo))->current(is_string($workerId) ? $workerId : null);
+        $choice = CapabilityCatalogue::validateSelection($input, $catalogue, $this->workerAllowsFixture(is_string($workerId) ? $workerId : null));
+        $mode = $choice['mode'];
+        $modelId = $choice['modelId'];
+        $speed = $choice['speed'];
+        $effort = $choice['effort'];
+        $catalogueRevision = $choice['catalogueRevision'];
         $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
         if ($attachments !== []) {
             throw new \InvalidArgumentException('attachments_unsupported');
@@ -81,6 +74,7 @@ final class TurnService
             'mode' => $mode,
             'model' => $modelId,
             'speed' => $speed,
+            'effort' => $effort,
         ], JSON_UNESCAPED_SLASHES) ?: '');
 
         $existing = $this->pdo->prepare(
@@ -135,11 +129,11 @@ final class TurnService
             ]);
             $insertTurn = $this->pdo->prepare(
                 'INSERT INTO turns
-                 (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, status, profile_alias,
-                  dispatch_id, native_id, result_text, error_summary, usage_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
+                 (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, model_effort, catalogue_revision, status, profile_alias,
+                  dispatch_id, native_id, result_text, error_summary, usage_json, artifact_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
                  VALUES
-                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :status, NULL,
-                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, NULL,
+                  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insertTurn->execute([
                 'id' => $turnId,
@@ -148,6 +142,8 @@ final class TurnService
                 'mode' => $mode,
                 'model_id' => $modelId,
                 'model_speed' => $speed,
+                'model_effort' => $effort,
+                'catalogue_revision' => $catalogueRevision,
                 'status' => 'queued',
             ]);
             $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
@@ -172,6 +168,10 @@ final class TurnService
                     'text' => $text,
                     'mode' => $mode,
                     'model' => $modelId,
+                    'speed' => $speed,
+                    'effort' => $effort,
+                    'catalogueRevision' => $catalogueRevision,
+                    'nativeFileRef' => $this->latestArtifactPath((string) $session['id']),
                     'scope' => $session['scopeSnapshot'] ?? null,
                 ], JSON_UNESCAPED_SLASHES),
                 'turn_id' => $turnId,
@@ -221,7 +221,8 @@ final class TurnService
         $limit = isset($query['limit']) ? max(1, min(100, (int) $query['limit'])) : 50;
         $after = isset($query['after']) ? (int) $query['after'] : 0;
         $statement = $this->pdo->prepare(
-            'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text
+            'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text,
+                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json
              FROM messages m
              LEFT JOIN turns t ON t.id = m.turn_id
              WHERE m.session_id = :session_id AND m.sequence > :after
@@ -377,6 +378,7 @@ final class TurnService
         $text = isset($result['text']) && is_string($result['text']) ? $result['text'] : null;
         $error = isset($result['error']) && is_string($result['error']) ? substr($result['error'], 0, 500) : null;
         $usage = isset($result['usage']) && is_array($result['usage']) ? $result['usage'] : null;
+        $artifact = $this->boundedArtifact($result['artifact'] ?? null);
         $duration = isset($result['durationMs']) ? max(0, (int) $result['durationMs']) : null;
         $this->pdo->beginTransaction();
         try {
@@ -388,6 +390,7 @@ final class TurnService
                  SET status = :status, result_text = :result_text, error_summary = :error_summary, usage_json = :usage_json,
                      finished_at = UTC_TIMESTAMP(), duration_ms = :duration_ms, dispatch_id = COALESCE(dispatch_id, :dispatch_id),
                      native_id = COALESCE(:native_id, native_id),
+                     artifact_json = COALESCE(:artifact_json, artifact_json),
                      revision = revision + 1, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id'
             );
@@ -399,6 +402,7 @@ final class TurnService
                 'duration_ms' => $duration,
                 'dispatch_id' => isset($event['eventId']) && is_string($event['eventId']) ? $event['eventId'] : null,
                 'native_id' => $nativeId,
+                'artifact_json' => $artifact === null ? null : json_encode($artifact, JSON_UNESCAPED_SLASHES),
                 'id' => $turn['id'],
             ]);
             if (is_string($nativeId) && $nativeId !== '') {
@@ -553,7 +557,11 @@ final class TurnService
         $session['currentPhase'] = is_array($current) ? (string) $current['status'] : (string) ($session['state'] ?? 'idle');
         $session['elapsedMs'] = $elapsed;
         $session['blockedReason'] = $blocked;
-        $session['currentModel'] = $session['model'] ?? null;
+        $session['model'] = is_string($session['model'] ?? null) && in_array($session['model'], CapabilityCatalogue::MODELS, true)
+            ? $session['model']
+            : CapabilityCatalogue::DEFAULT_MODEL;
+        $session['mode'] = ($session['mode'] ?? null) === 'plan' ? 'plan' : CapabilityCatalogue::DEFAULT_MODE;
+        $session['currentModel'] = $session['model'];
         return $session;
     }
 
@@ -561,7 +569,7 @@ final class TurnService
     public function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
@@ -746,7 +754,13 @@ final class TurnService
     /** @return array<string, mixed>|null */
     private function messageRow(string $id): ?array
     {
-        $statement = $this->pdo->prepare('SELECT * FROM messages WHERE id = :id');
+        $statement = $this->pdo->prepare(
+            'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text,
+                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json
+             FROM messages m
+             LEFT JOIN turns t ON t.id = m.turn_id
+             WHERE m.id = :id'
+        );
         $statement->execute(['id' => $id]);
         $row = $statement->fetch();
         return is_array($row) ? $row : null;
@@ -779,6 +793,11 @@ final class TurnService
             'errorSummary' => $assistant ? ($row['error_summary'] ?? null) : null,
             'usage' => $assistant && isset($row['usage_json']) ? (json_decode((string) $row['usage_json'], true) ?: null) : null,
             'turnStatus' => $row['turn_status'] ?? $row['final_status'],
+            'mode' => $row['turn_mode'] ?? null,
+            'modelId' => $row['model_id'] ?? null,
+            'modelSpeed' => $row['model_speed'] ?? null,
+            'modelEffort' => $row['model_effort'] ?? null,
+            'artifact' => isset($row['artifact_json']) ? (json_decode((string) $row['artifact_json'], true) ?: null) : null,
         ];
     }
 
@@ -793,6 +812,9 @@ final class TurnService
             'status' => $row['status'],
             'mode' => $row['mode'],
             'modelId' => $row['model_id'],
+            'modelSpeed' => $row['model_speed'] ?? null,
+            'modelEffort' => $row['model_effort'] ?? null,
+            'artifact' => isset($row['artifact_json']) ? (json_decode((string) $row['artifact_json'], true) ?: null) : null,
             'prompt' => $row['content'] ?? null,
             'resultText' => $row['result_text'] ?? null,
             'errorSummary' => $row['error_summary'] ?? null,
@@ -802,6 +824,59 @@ final class TurnService
             'finishedAt' => !empty($row['finished_at']) ? gmdate('c', strtotime((string) $row['finished_at'] . ' UTC') ?: time()) : null,
             'commandId' => $row['command_id'] ?? null,
             'commandStatus' => $row['command_status'] ?? null,
+        ];
+    }
+
+    private function workerAllowsFixture(?string $workerId): bool
+    {
+        if ($workerId === null || $workerId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare('SELECT capabilities FROM workers WHERE id = :id LIMIT 1');
+        $statement->execute(['id' => $workerId]);
+        $raw = $statement->fetchColumn();
+        $capabilities = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($capabilities) && in_array('fixture', $capabilities, true);
+    }
+
+    private function latestArtifactPath(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT artifact_json FROM turns WHERE session_id = :session_id AND artifact_json IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $raw = $statement->fetchColumn();
+        $artifact = is_string($raw) ? json_decode($raw, true) : null;
+        $path = is_array($artifact) && isset($artifact['relativePath']) && is_string($artifact['relativePath'])
+            ? $artifact['relativePath']
+            : null;
+        if ($path === null || $path === '' || str_contains($path, '..') || str_starts_with($path, '/')) {
+            return null;
+        }
+        return substr($path, 0, 191);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function boundedArtifact(mixed $value): ?array
+    {
+        if (!is_array($value)) {
+            return null;
+        }
+        $relativePath = isset($value['relativePath']) && is_string($value['relativePath']) ? $value['relativePath'] : '';
+        $contentHash = isset($value['contentHash']) && is_string($value['contentHash']) ? $value['contentHash'] : '';
+        $rootId = isset($value['rootId']) && is_string($value['rootId']) ? substr($value['rootId'], 0, 64) : 'workspace';
+        $size = isset($value['size']) ? (int) $value['size'] : 0;
+        if ($relativePath === '' || strlen($relativePath) > 191 || str_contains($relativePath, '..') || str_starts_with($relativePath, '/')) {
+            return null;
+        }
+        if (preg_match('/^[a-f0-9]{64}$/', $contentHash) !== 1 || $size < 1 || $size > 262144) {
+            return null;
+        }
+        return [
+            'rootId' => $rootId,
+            'relativePath' => $relativePath,
+            'contentHash' => $contentHash,
+            'size' => $size,
         ];
     }
 }

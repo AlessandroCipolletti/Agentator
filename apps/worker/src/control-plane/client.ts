@@ -18,6 +18,10 @@ export class ControlPlaneClient {
     return this.post("/api/v1/worker/inventory", { folders });
   }
 
+  async capabilities(snapshot: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/capabilities", snapshot);
+  }
+
   async claim(epoch: number, limit: number): Promise<Record<string, unknown>> {
     return this.post("/api/v1/worker/claim", { epoch, limit });
   }

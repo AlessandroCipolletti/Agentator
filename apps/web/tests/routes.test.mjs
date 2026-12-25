@@ -52,7 +52,8 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(workspace, /Rename/);
   assert.match(workspace, /Move up/);
   assert.match(workspace, /Project archive filter/);
-  assert.match(workspace, /Queue folder/);
+  assert.match(workspace, /Create folder/);
+  assert.match(workspace, /Confirm destination stays under the workspace/);
   const project = await readFile(resolve(root, "src/features/projects/ProjectPage.tsx"), "utf8");
   const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
   assert.match(project, /Archive filter/);
@@ -67,6 +68,13 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /agentator\.draft\./);
   assert.match(session, /visibilitychange/);
   assert.match(session, /Fixture runtime is test-only/);
+  assert.match(session, /Plan artifact/);
+  assert.match(session, /fetchCapabilities/);
+  assert.match(session, /grok-4.7/);
+  assert.equal(session.includes('?? "default"'), false);
+  assert.equal(session.includes("next.defaultModel"), false);
+  assert.match(session, /unsupported_capability/);
+  assert.equal(session.includes('value="fixture"'), false);
   assert.match(session, /Work is queued/);
   assert.match(session, /cancelledUnsent/);
   assert.match(session, /resyncRequired/);

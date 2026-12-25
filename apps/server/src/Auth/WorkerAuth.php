@@ -172,7 +172,7 @@ final class WorkerAuth
     public function primaryWorker(): ?array
     {
         $statement = $this->pdo->query(
-            "SELECT * FROM workers WHERE status = 'enrolled' ORDER BY updated_at DESC LIMIT 1"
+            "SELECT * FROM workers WHERE status = 'enrolled' ORDER BY updated_at DESC, id DESC LIMIT 1"
         );
         $row = $statement !== false ? $statement->fetch() : false;
         return is_array($row) ? $row : null;

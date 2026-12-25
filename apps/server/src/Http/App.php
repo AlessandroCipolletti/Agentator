@@ -18,6 +18,7 @@ use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\CommandQueue;
+use Agentator\Server\Session\CapabilityCatalogue;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
 use Agentator\Server\Storage\PrivateStorage;
@@ -105,6 +106,7 @@ final class App
         $projects = new ProjectService($pdo, $changes, $inventory);
         $conversations = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
         $turns = new TurnService($pdo, $changes);
+        $capabilities = new CapabilityCatalogue($pdo, $changes);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -126,7 +128,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -166,7 +168,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -259,6 +261,7 @@ final class App
         ChangeLog $changes,
         AuditLog $audit,
         TurnService $turns,
+        CapabilityCatalogue $capabilities,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -276,6 +279,16 @@ final class App
             $public = $workers->publicWorker($fresh);
             $public['nextPollIntervalMs'] = 2500;
             return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/capabilities') {
+            try {
+                $published = $capabilities->publish($workerId, $parsed);
+            } catch (\InvalidArgumentException $error) {
+                $audit->record('capabilities', 'worker', 'denied', 'worker', $workerId, ['reason' => $error->getMessage()]);
+                return Envelope::failure('invalid', 'Capability snapshot is invalid', false, $requestId);
+            }
+            return new ApiResult(Envelope::success($published, $requestId), 200, $requestId);
         }
 
         if ($method === 'POST' && $path === '/api/v1/worker/inventory') {
@@ -414,6 +427,7 @@ final class App
         ChangeLog $changes,
         AuditLog $audit,
         TurnService $turns,
+        CapabilityCatalogue $capabilities,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -481,6 +495,12 @@ final class App
                 $requestId,
                 $cookies,
             );
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/capabilities') {
+            $worker = $workers->primaryWorker();
+            $catalogue = $capabilities->current($worker === null ? null : (string) $worker['id']);
+            return new ApiResult(Envelope::success($catalogue, $requestId), 200, $requestId);
         }
 
         if ($method === 'GET' && $path === '/api/v1/workspace') {
@@ -690,6 +710,11 @@ final class App
                         if ($error->getMessage() === 'workflow_unsupported') {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
                         }
+                        if (in_array($error->getMessage(), ['unsupported_capability', 'stale_catalogue', 'invalid_mode'], true)) {
+                            return Envelope::failure('invalid', 'The selected model or mode is not available', false, $requestId, [
+                                'reason' => $error->getMessage() === 'invalid_mode' ? 'unsupported_capability' : $error->getMessage(),
+                            ]);
+                        }
                         throw $error;
                     }
                     $fresh = $conversations->get($matches[1]);
@@ -724,6 +749,8 @@ final class App
             if ($method === 'POST' && ($path === '/api/v1/workspace/create-folder' || $path === '/api/v1/workspace/clone')) {
                 $type = $path === '/api/v1/workspace/clone' ? WorkspaceCommand::CLONE : WorkspaceCommand::CREATE;
                 $payload = WorkspaceCommand::validate($type, $parsed);
+                $payload['authorized'] = true;
+                $payload['scopeKind'] = 'global';
                 $command = $queue->enqueue(
                     $workspace['workerId'],
                     $type,
@@ -745,6 +772,11 @@ final class App
             }
             if ($reason === 'workflow_unsupported') {
                 return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
+            }
+            if (in_array($reason, ['unsupported_capability', 'stale_catalogue', 'invalid_mode'], true)) {
+                return Envelope::failure('invalid', 'The selected model or mode is not available', false, $requestId, [
+                    'reason' => $reason === 'invalid_mode' ? 'unsupported_capability' : $reason,
+                ]);
             }
             return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $reason]);
         }

@@ -65,8 +65,10 @@ final class ConversationService
                 'scope_snapshot' => json_encode($snapshot, JSON_UNESCAPED_SLASHES),
                 'scope_revision' => (int) $snapshot['scopeRevision'],
                 'title' => $title,
-                'mode_default' => isset($defaults['mode']) && is_string($defaults['mode']) ? $defaults['mode'] : null,
-                'model_default' => isset($defaults['model']) && is_string($defaults['model']) ? $defaults['model'] : null,
+                'mode_default' => isset($defaults['mode']) && $defaults['mode'] === 'plan' ? 'plan' : 'agent',
+                'model_default' => isset($defaults['model']) && in_array($defaults['model'], ['grok-4.7', 'grok-4.6'], true)
+                    ? $defaults['model']
+                    : 'grok-4.7',
                 'state' => 'idle',
             ]);
             $this->changes->append('session', $id, 1, 'created');
@@ -362,8 +364,10 @@ final class ConversationService
             'projectId' => $row['project_id'],
             'workspaceId' => $row['workspace_id'],
             'title' => $row['title'],
-            'mode' => $row['mode_default'],
-            'model' => $row['model_default'],
+            'mode' => ($row['mode_default'] ?? null) === 'plan' ? 'plan' : 'agent',
+            'model' => is_string($row['model_default'] ?? null) && in_array($row['model_default'], ['grok-4.7', 'grok-4.6'], true)
+                ? $row['model_default']
+                : 'grok-4.7',
             'state' => $row['state'],
             'revision' => (int) $row['revision'],
             'scopeRevision' => (int) $row['scope_revision'],

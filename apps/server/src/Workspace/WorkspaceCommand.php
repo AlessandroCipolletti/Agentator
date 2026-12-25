@@ -13,6 +13,9 @@ final class WorkspaceCommand
     /** @param array<string, mixed> $payload */
     public static function validate(string $type, array $payload): array
     {
+        if (($payload['scopeKind'] ?? 'global') === 'project' || isset($payload['projectId'])) {
+            throw new \InvalidArgumentException('project_scope_forbidden');
+        }
         if ($type === self::CREATE) {
             $destination = self::safeDestination($payload['destination'] ?? null);
             return ['destination' => $destination];

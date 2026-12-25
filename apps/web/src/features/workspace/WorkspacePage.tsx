@@ -46,6 +46,7 @@ export function WorkspacePage() {
   const [globalSessions, setGlobalSessions] = useState<SessionRecord[]>([]);
   const [destination, setDestination] = useState("");
   const [cloneUrl, setCloneUrl] = useState("");
+  const [confirmDestination, setConfirmDestination] = useState(false);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [archiveFilter, setArchiveFilter] = useState(() => localStorage.getItem("agentator.sessions.archive") ?? "active");
@@ -322,8 +323,8 @@ export function WorkspacePage() {
           Load more sessions
         </button>
       ) : null}
-      <h2>Queued workspace changes</h2>
-      <p>Create and clone stay queued. Native execution waits for a later step.</p>
+      <h2>Workspace create and clone</h2>
+      <p>Global sessions can create a folder or clone an approved repository into a confined workspace destination. Project agents cannot use this.</p>
       <label>
         Destination
         <input value={destination} onChange={(event) => setDestination(event.target.value)} />
@@ -332,19 +333,24 @@ export function WorkspacePage() {
         Clone URL
         <input value={cloneUrl} onChange={(event) => setCloneUrl(event.target.value)} />
       </label>
+      <label>
+        <input type="checkbox" checked={confirmDestination} onChange={(event) => setConfirmDestination(event.target.checked)} /> Confirm destination stays under the workspace
+      </label>
       <div className="row">
         <button
           type="button"
+          disabled={!confirmDestination || destination.trim() === ""}
           onClick={() => {
             void queueWorkspaceMutation("create-folder", { destination })
               .then(() => reload())
               .catch(() => setError("Folder create could not be queued. The destination must stay under the workspace."));
           }}
         >
-          Queue folder
+          Create folder
         </button>
         <button
           type="button"
+          disabled={!confirmDestination || destination.trim() === ""}
           onClick={() => {
             const safeUrl = sanitizeCloneUrl(cloneUrl);
             if (!safeUrl) {
@@ -356,7 +362,7 @@ export function WorkspacePage() {
               .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
           }}
         >
-          Queue clone
+          Clone repository
         </button>
       </div>
     </section>

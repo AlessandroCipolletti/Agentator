@@ -143,6 +143,20 @@ try {
   const owner = await login("Turns e2e");
   const other = await login("Turns e2e tab");
 
+  workerProc = startWorker();
+  const online = await waitFor(async () => {
+    const page = await api("/api/v1/workspace", { cookie: owner.cookie });
+    return page.payload.data.worker?.reachability === "online" ? page : null;
+  });
+  assert.ok(online, "fixture worker advertised itself before offline queueing");
+  workerProc.kill("SIGINT");
+  workerProc = null;
+  const offlineReady = await waitFor(async () => {
+    const page = await api("/api/v1/workspace", { cookie: owner.cookie });
+    return page.payload.data.worker?.reachability !== "online" ? page : null;
+  }, 80, 250);
+  assert.ok(offlineReady, "fixture worker went offline before the queued send");
+
   const createdA = await api("/api/v1/sessions", {
     method: "POST",
     body: { title: "Serial session" },
@@ -177,7 +191,7 @@ try {
   const offlineQueue = await api(`/api/v1/sessions/${sessionA.id}/queue`, { cookie: owner.cookie });
   assert.equal(offlineQueue.payload.data.pending.length, 1);
   const offlineWorkspace = await api("/api/v1/workspace", { cookie: owner.cookie });
-  assert.equal(offlineWorkspace.payload.data.worker.reachability, "offline");
+  assert.notEqual(offlineWorkspace.payload.data.worker.reachability, "online");
 
   workerProc = startWorker();
   const firstDone = await waitFor(async () => {

@@ -12,7 +12,11 @@ import { acquireProcessLock } from "../dist/journal/lock.js";
 import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
+import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
+import { capturePlanArtifact, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
+import { pinnedCatalogue, validateLocalSelection } from "../dist/provider/catalogue.js";
 import { resolveScopedPath } from "../dist/workspace/scope.js";
+import { parseScopeSnapshot, resolveSessionScope } from "../dist/provider/scope-guard.js";
 
 test("poll backoff grows while idle or failing", () => {
   assert.equal(nextPollDelayMs({ baseMs: 2500, idle: false, failing: false, failures: 0, random: () => 0 }), 2500);
@@ -282,4 +286,165 @@ test("fixture adapter is deterministic and test-only", async () => {
   });
   assert.equal(cancelled.status, "cancelled");
   rmSync(data, { recursive: true, force: true });
+});
+
+test("verified catalogue rejects unknown models, fast speed, and stale revisions", () => {
+  const catalogue = pinnedCatalogue();
+  assert.deepEqual(catalogue.models.map((item) => item.id), ["grok-4.7", "grok-4.6"]);
+  assert.equal(catalogue.defaultModel, "grok-4.7");
+  assert.equal(catalogue.speedExposed, false);
+  assert.equal(validateLocalSelection({ model: "grok-4.6", mode: "plan" }).mode, "plan");
+  assert.throws(() => validateLocalSelection({ model: "claude-opus-5", mode: "agent" }), /unsupported_capability/);
+  assert.throws(() => validateLocalSelection({ model: "grok-4.7", mode: "agent", speed: "fast" }), /unsupported_capability/);
+  assert.throws(() => validateLocalSelection({ model: "grok-4.7", mode: "ask" }), /unsupported_capability/);
+  assert.throws(() => validateLocalSelection({ model: "grok-4.7", catalogueRevision: 99 }), /stale_catalogue/);
+  assert.throws(() => validateLocalSelection({ model: "fixture", mode: "agent" }), /unsupported_capability/);
+});
+
+test("global create and fixture clone stay confined and refresh inventory", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-mut-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  const remote = mkdtempSync(join(tmpdir(), "agentator-remote-"));
+  mkdirSync(join(root, "RepoA"));
+  spawnSync("git", ["init"], { cwd: remote, stdio: "ignore" });
+  writeFileSync(join(remote, "README.md"), "fixture remote\n");
+  spawnSync("git", ["add", "README.md"], { cwd: remote, stdio: "ignore" });
+  spawnSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-m", "init"], { cwd: remote, stdio: "ignore" });
+  const journal = new WorkerJournal(data);
+  const created = executeWorkspaceCommand({
+    type: "workspace.create_folder",
+    payload: { destination: "CreatedFolder", authorized: true, scopeKind: "global" },
+    workspaceRoot: root,
+    journal,
+    commandId: "create-1",
+  });
+  assert.equal(created.status, "succeeded");
+  assert.equal(existsSync(join(root, "CreatedFolder")), true);
+  assert.equal(created.folders?.some((folder) => folder.relativePath === "CreatedFolder"), true);
+  const cloned = executeWorkspaceCommand({
+    type: "workspace.clone_repo",
+    payload: {
+      destination: "ClonedRepo",
+      url: "https://example.invalid/fixture.git",
+      authorized: true,
+      scopeKind: "global",
+    },
+    workspaceRoot: root,
+    journal,
+    commandId: "clone-1",
+    env: { ...process.env, FIXTURE_CLONE_REMOTE: remote },
+  });
+  assert.equal(cloned.status, "succeeded");
+  assert.equal(existsSync(join(root, "ClonedRepo", "README.md")), true);
+  const escaped = executeWorkspaceCommand({
+    type: "workspace.create_folder",
+    payload: { destination: "../outside", authorized: true },
+    workspaceRoot: root,
+    journal,
+    commandId: "create-bad",
+  });
+  assert.equal(escaped.status, "rejected");
+  const unauthorized = executeWorkspaceCommand({
+    type: "workspace.create_folder",
+    payload: { destination: "NoAuth" },
+    workspaceRoot: root,
+    journal,
+    commandId: "create-unauth",
+  });
+  assert.equal(unauthorized.status, "rejected");
+  const projectScoped = executeWorkspaceCommand({
+    type: "workspace.clone_repo",
+    payload: {
+      destination: "ProjectClone",
+      url: "https://github.com/example/repo.git",
+      authorized: true,
+      scopeKind: "project",
+    },
+    workspaceRoot: root,
+    journal,
+    commandId: "clone-project",
+  });
+  assert.equal(projectScoped.status, "rejected");
+  journal.close();
+});
+
+test("plan artifacts are copied into a workspace-qualified path", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-"));
+  const cwd = join(root, "RepoA");
+  const homePlans = mkdtempSync(join(tmpdir(), "agentator-plan-home-isolated-"));
+  mkdirSync(cwd);
+  const previous = process.env.AGENTATOR_PLAN_HOME;
+  process.env.AGENTATOR_PLAN_HOME = homePlans;
+  try {
+    const before = snapshotPlans(root, cwd);
+    writeFileSync(join(cwd, "native.plan.md"), "# Native plan\n");
+    const artifact = capturePlanArtifact({
+      workspaceRoot: root,
+      cwd,
+      before,
+      rootId: "workspace",
+    });
+    assert.equal(artifact.relativePath, "RepoA/native.plan.md");
+    assert.equal(artifact.contentHash.length, 64);
+    assert.equal(artifact.size > 0, true);
+  } finally {
+    if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
+    else process.env.AGENTATOR_PLAN_HOME = previous;
+  }
+});
+
+test("native plan content is written to a bounded workspace file", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-write-"));
+  const cwd = join(root, "RepoA");
+  mkdirSync(cwd);
+  const path = writeNativePlanContent(cwd, "# Native plan body", "native-abcd1234.plan.md");
+  assert.equal(path.endsWith("plans/native-abcd1234.plan.md"), true);
+  assert.equal(readFileSync(path, "utf8"), "# Native plan body\n");
+  assert.throws(() => writeNativePlanContent(cwd, "   "), /plan_artifact_unreadable/);
+});
+
+test("plan artifacts copy a changed home plan into the workspace", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-home-"));
+  const cwd = join(root, "RepoA");
+  const homePlans = mkdtempSync(join(tmpdir(), "agentator-home-plans-"));
+  mkdirSync(cwd);
+  const previous = process.env.AGENTATOR_PLAN_HOME;
+  process.env.AGENTATOR_PLAN_HOME = homePlans;
+  try {
+    writeFileSync(join(homePlans, "stale.plan.md"), "# Stale\n");
+    const before = snapshotPlans(root, cwd);
+    writeFileSync(join(homePlans, "fresh.plan.md"), "# Fresh native plan\n");
+    const artifact = capturePlanArtifact({
+      workspaceRoot: root,
+      cwd,
+      before,
+      rootId: "workspace",
+    });
+    assert.equal(artifact.relativePath, "RepoA/plans/fresh.plan.md");
+    assert.equal(existsSync(join(cwd, "plans", "fresh.plan.md")), true);
+    assert.equal(existsSync(join(cwd, "plans", "stale.plan.md")), false);
+  } finally {
+    if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
+    else process.env.AGENTATOR_PLAN_HOME = previous;
+  }
+});
+
+test("project sessions do not receive the global workspace root", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-scope-root-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "RepoA"));
+  mkdirSync(join(root, "GlobalOnly"));
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal);
+  const repo = folders.find((folder) => folder.relativePath === "RepoA");
+  const snapshot = parseScopeSnapshot({
+    kind: "project",
+    workspaceId: "ws",
+    primaryRootId: repo.stableRootId,
+    roots: [{ folderId: repo.stableRootId, relativePath: "RepoA", access: "read_write" }],
+  });
+  const scope = resolveSessionScope(root, journal, snapshot, data);
+  assert.equal(scope.cwd.endsWith("RepoA"), true);
+  assert.equal(scope.cwd === root, false);
+  journal.close();
 });

@@ -34,6 +34,7 @@ type LiveSession = {
   interaction: boolean;
   waitForAnswers: boolean;
   pendingEvents: NormalizedAgentEvent[];
+  planContent: string | null;
 };
 
 type ClientFlags = {
@@ -69,7 +70,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         available: true,
         authenticated: true,
         blockedReason: null,
-        models: [DEFAULT_MODEL],
+        models: ["grok-4.7", "grok-4.6"],
         modes: ["agent", "plan"],
       };
     } catch (error) {
@@ -97,6 +98,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         interaction: false,
         waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
+        planContent: null,
       });
       return ref;
     } catch (error) {
@@ -136,6 +138,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         interaction: false,
         waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
+        planContent: null,
       });
       this.journal.rememberNativeSession(ref);
       return ref;
@@ -163,7 +166,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       await this.applyMode(live.client, ref.nativeSessionId, input.mode);
       promptSent = true;
       let promptDone = false;
-      const promptPromise = live.client.prompt(ref.nativeSessionId, input.prompt).finally(() => {
+      const promptPromise = live.client.prompt(ref.nativeSessionId, input.prompt, 180000, input.nativeFileRef).finally(() => {
         promptDone = true;
       });
       while (!promptDone) {
@@ -272,6 +275,10 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     return live.interaction || this.flags.get(live.client)?.interaction === true;
   }
 
+  planContentFor(appSessionId: string): string | null {
+    return this.live.get(appSessionId)?.planContent ?? null;
+  }
+
   private readLocalAnswer(requestId: string): unknown {
     if (!this.answerDir) return undefined;
     const path = `${this.answerDir}/${requestId}.json`;
@@ -322,6 +329,10 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
           kind,
           nativeRequestId: String(message.id),
         });
+        if (kind === "plan_review" && live) {
+          const content = typeof message.params?.planContent === "string" ? message.params.planContent : "";
+          live.planContent = content.slice(0, 262144);
+        }
         if (this.answerDir) {
           mkdirSync(this.answerDir, { recursive: true, mode: 0o700 });
           writeFileSync(join(this.answerDir, "pending.json"), JSON.stringify({ nativeRequestId: String(message.id), kind }) + "\n", {

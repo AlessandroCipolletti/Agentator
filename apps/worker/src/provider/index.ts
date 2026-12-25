@@ -7,4 +7,5 @@ export function describeAdapterBoundary(): string {
 
 export { fixtureAdapterEnabled, runFixtureTurn } from "./fixture.js";
 export { GrokAcpAdapter } from "./grok-adapter.js";
+export { pinnedCatalogue, validateLocalSelection, CATALOGUE_REVISION } from "./catalogue.js";
 export { runProductionTurn } from "../execution/turn.js";

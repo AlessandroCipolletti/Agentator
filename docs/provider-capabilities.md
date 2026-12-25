@@ -1,6 +1,6 @@
-# Provider capabilities — Steps 01–03 and 09
+# Provider capabilities — Steps 01–03, 09, and 10
 
-Captured: 2026-12-25. Matrix version: Step 03 sign-off, with Step 09 product-adapter evidence appended below. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP and again on the production worker adapter.
+Captured: 2026-12-25. Matrix version: Step 03 sign-off, with Step 09 product-adapter evidence and Step 10 catalogue/Plan evidence appended below. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP and again on the production worker adapter.
 
 Pinned runtime:
 
@@ -199,7 +199,33 @@ Limitations that remain after Step 09:
 - Durable remote interaction answering is Step 11. This step persists pending permission requests and fail-closes unless an explicit local answer file is supplied.
 - macOS child network still escaped the sandbox (`PY_NET_OK`). Linux Docker production-adapter deny/allow was re-run and matched the Step 03 network result.
 - Dollar billed amount is still unknown.
-- Plan/Agent catalogue completeness and Plan artifacts are Step 10.
+- Plan/Agent catalogue completeness and Plan artifacts are recorded in Step 10.
+
+## Step 10 catalogue, Plan artifacts, and global operations
+
+The composer now offers only the verified catalogue. Native Plan Mode is the provider mode, not a system-prompt approximation. Plan review UI remains Step 13. This step abandons native plan review so plan generation is not treated as implementation approval, then copies `planContent` to a workspace-qualified `.plan.md`.
+
+| Item | Evidence |
+|---|---|
+| Catalogue source | Pinned allowlist from Steps 01–03: `pinned-allowlist-steps-01-03`. Worker probe publishes the same snapshot. PHP stores a non-secret capability snapshot with revision `1`. |
+| Offered models | `grok-4.7` (default) and `grok-4.6`. Third-party models and `fixture` are not offered in production. |
+| Native modes | `agent` (native id `default`) and `plan`. Default mode is ordinary Agent. `ask` is not offered. |
+| Speed / effort | Not exposed by the installed runtime. Speed stays `standard` and is disabled in the composer. Fast routing is disabled. Effort is rejected if sent. |
+| Defaults applied | Plan turn: `grok-4.7` / `plan` / `standard`. Agent turn: `grok-4.6` / `agent` / `standard`. |
+| Real Plan then Agent | Session `cc27a672-6333-43f1-aeb0-88148f15636a`, native ref `dd3cbbe4-878c-42b3-b75d-7692576ac0fe`. Agent reply `STEP10_AGENT_OK`. `RepoA/hello.txt` stayed `hello`. |
+| Plan artifact | Workspace-qualified path `plans/native-cc27a672.plan.md`, hash `dcaa7ace4b449da3b0d6e8bd0dee5d9d8b7a0c130a350a79b396578024a56c8a`, size `685`. Later Agent turn attached native file ref `plans/native-cc27a672.plan.md`. |
+| Rejection | Unknown model `claude-opus-5` returned HTTP 400 `unsupported_capability` and did not dispatch. The composer kept the unsupported choice and showed the same capability error. No silent fallback to a costlier model. |
+| Global create/clone | Fixture workspace create `CreatedByStep10` and clone `ClonedByStep10` succeeded. Inventory refreshed. Forbidden destination `../escape` returned 400. Clone fixture remote was a local Git repo mapped from `https://example.invalid/step10.git`. |
+| Project scope | Project session `394d9bcc-eb89-4fba-aa1c-23e5ea28a6e3` stayed on `RepoA` only. Project pages have no create/clone controls. Project-scoped create/clone is rejected. |
+| Fixture gating | Production ACP workers reject `fixture`. PHP accepts `fixture` only when the session worker advertises `fixture`. |
+
+Limitations that remain after Step 10:
+
+- Durable remote interaction answering is Step 11.
+- Native plan review approve/request-changes/cancel UI is Step 13.
+- Speed and effort are not exposed, so they cannot be selected.
+- Dollar billed amount is still unknown.
+- Full attachment upload and private plan preview remain Step 30.
 
 ## Appendix A outstanding gates
 

@@ -4,6 +4,7 @@ import {
   isApiEnvelope,
   isAuthDevicesData,
   isAuthSessionData,
+  isCapabilityCatalogue,
   isChangesData,
   isFolderPage,
   isHealthData,
@@ -17,6 +18,7 @@ import {
   isWorkspaceData,
   type AuthDevicesData,
   type AuthSessionData,
+  type CapabilityCatalogue,
   type ChangesData,
   type FolderInventoryItem,
   type HealthData,
@@ -109,6 +111,11 @@ export async function revokeDevice(sessionId: string): Promise<void> {
 export async function revokeAllDevices(): Promise<void> {
   await mutate("/api/v1/auth/revoke", { all: true });
   clearApiState();
+}
+
+export async function fetchCapabilities(): Promise<CapabilityCatalogue> {
+  const response = await fetch("/api/v1/capabilities", { credentials: "include" });
+  return parseEnvelope(response, isCapabilityCatalogue);
 }
 
 export async function fetchWorkspace(): Promise<WorkspaceData> {

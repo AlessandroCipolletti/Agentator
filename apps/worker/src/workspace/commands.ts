@@ -9,6 +9,9 @@ export type WorkspaceCommandPayload = {
 };
 
 export function validateWorkspaceCommand(type: string, payload: Record<string, unknown>): WorkspaceCommandPayload {
+  if (payload.scopeKind === "project" || typeof payload.projectId === "string") {
+    throw new Error("project_scope_forbidden");
+  }
   if (type === "workspace.create_folder") {
     return { destination: safeDestination(payload.destination) };
   }
