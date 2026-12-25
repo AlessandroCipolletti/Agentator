@@ -28,6 +28,18 @@ export function classifyProviderError(payload) {
     };
   }
   if (
+    code.includes("user_budget_stop") ||
+    haystack.includes("user budget stop") ||
+    haystack.includes("user_budget_stop")
+  ) {
+    return {
+      class: "user_budget_stop",
+      health: "unavailable",
+      retryAfter: null,
+      note: "Local owner budget stop is distinct from provider quota exhaustion. Do not rotate credentials.",
+    };
+  }
+  if (
     code.includes("usage_limit_exceeded") ||
     haystack.includes("usage_limit_exceeded") ||
     haystack.includes("quota") ||

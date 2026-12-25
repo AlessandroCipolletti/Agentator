@@ -1,15 +1,15 @@
-# Provider capabilities — Steps 01–02
+# Provider capabilities — Steps 01–03
 
-Captured: 2026-12-24. Transport is **not** finalized. SDK, CLI headless, and ACP remain candidates until Step 03. Step 02 proved CLI/ACP session behavior and a candidate isolation method. See `docs/adr/isolation-candidate.md`.
+Captured: 2026-12-25. Matrix version: Step 03 sign-off. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP.
 
-Pinned candidates:
+Pinned runtime:
 
 | Runtime | Pinned version | Notes |
 |---|---|---|
 | Grok Build CLI | `2.0.21` (`87734434fd21`, public `1.0.112`) | Installed at `/Users/cippo/.local/bin/grok`. `grok about` reported `2.0.25` available. This step did not auto-update. |
 | TypeScript SDK | `@cursor/sdk@1.7.0` | Published npm name retained after the Grok Build rebrand. Engines: Node `>=22.13`. Types: `dist/esm/index.d.ts`. |
 | Node | `v26.13.1` | Local Mac. |
-| ACP | protocolVersion `1` on CLI `2.0.21` | Initialize, `session/new`, `session/prompt`, `session/load`, and `session/set_mode` probed. |
+| ACP | protocolVersion `1` on CLI `2.0.21` | Selected transport. Initialize, prompt, load, set_mode, questions, permissions, and plan review probed. |
 
 Official auth observed or documented:
 
@@ -63,15 +63,15 @@ SDK caveats recorded now, even though confinement proof is Step 02:
 | Capability | Documented | Proven on installed version | Unsupported / unknown | Evidence |
 |---|---|---|---|---|
 | Local session create | Yes. Headless runs are saved as sessions; `-s` sets a UUID | Yes. Independent sessions created | — | Step 02 sessions `8a3f655e-2c85-47b0-bfdc-b78e3cc1be20`, `2e632dc9-9007-4e62-99f7-1f7e857e8ed7` |
-| Local session resume | Yes. `-r` / `-c` | Yes. Serial resume kept native context; idle resume restored `STEP02_TOKEN_ALPHA` | Interrupted in-flight turn is uncertain | Continuity session `8a3f655e-2c85-47b0-bfdc-b78e3cc1be20` |
+| Local session resume | Yes. `-r` / `-c` | Yes. Serial resume kept native context; idle resume restored `STEP02_TOKEN_ALPHA`. ACP two-turn continuity later restored `STEP03_SERIAL_TOKEN` | Interrupted in-flight turn is uncertain | Continuity session `8a3f655e-2c85-47b0-bfdc-b78e3cc1be20`; ACP session `77108c2d-9807-42eb-ae49-64cf2b9a829f` |
 | Native Agent mode | Yes. Default conversation mode | Yes. Default headless turns succeeded | Headless CLI resume did not leave Plan | Smoke reply `STEP01_OK`; Step 02 Agent turns |
 | Native Plan mode | Yes. TUI `/plan`, `--permission-mode plan`, `--no-plan` | Yes. `--permission-mode plan` produced a native CreatePlan artifact; `hello.txt` stayed unchanged | Headless `exit_plan_mode` is not approved | Session `c506f8a1-008a-4316-8fca-99bf4c2cb3b8`; `tests/fixtures/native-session-spike/evidence/plan-artifact.md` |
 | Model options / override | Yes. `-m` / `--model` | Yes. Same session switched `grok-4.7` → `grok-4.6` and kept the remembered token | Fast vs standard not exercised | Session `bf65e6c2-57fd-49b3-b518-670ca2527fd3` usage `modelUsage` |
 | Multi-root / extra dirs | Yes. `--add-dir` | Partial. Custom sandbox `read_write` granted RepoB | `--add-dir` refused sibling folders that share one parent, and refused a read-only extra dir | Step 02 confinement probes |
 | Attachments / file refs | `--prompt-json` content blocks documented | Yes. `resource_link` returned the file token and stored a URI, not inflated padding. Unknown `file` / `file_ref` variants failed closed | Missing `resource_link` did not yield a dedicated CLI attach error; `--prompt-file` inflates file text into the prompt | Sessions `024e0fdc-dc54-4e2a-ae5e-86b997e96768`, `ee57ba6e-30a5-4c46-9ea5-45fb21c61cef` |
-| Interaction / question events | TUI Plan questions documented | No | Headless/ACP question round-trip still Step 03 | Plan-mode docs |
-| Permission requests | Yes. `--permission-mode`, `--allow`, `--deny` | Partial. Sandboxed Write tool was blocked by permissions configuration; shell writes in allowed roots succeeded with `--always-approve` | Interactive permission round-trip unproven | Step 02 daemon logs |
-| Plan review | TUI approval screen documented | Partial. Native plan artifact existed; ACP load reported `currentModeId: plan` | TUI review UI not used | Session `c506f8a1-008a-4316-8fca-99bf4c2cb3b8` |
+| Interaction / question events | TUI Plan questions documented | No on headless CLI | Headless cannot round-trip structured questions | Plan-mode docs; Step 03 ACP proofs |
+| Permission requests | Yes. `--permission-mode`, `--allow`, `--deny` | Partial. Headless without `--always-approve` refuses a needed approval | Interactive permission round-trip is ACP, not headless | Permissions docs; Step 03 |
+| Plan review | TUI approval screen documented | Partial. Native plan artifact existed | Headless `exit_plan_mode` is not approved | Session `c506f8a1-008a-4316-8fca-99bf4c2cb3b8`; Step 03 ACP |
 | Usage metadata | Yes. `grok usage --json` and `grok usage SESSION_ID` | Yes. Plan weekly pool and per-session tokens. Daemon-route sessions also persist `usage.json` | Dollar cost absent from session usage. `grok usage` missed daemon session `ffad004b-9528-4ea4-95d3-989d136b1644` | Smoke evidence; Step 02 `grok usage` / `usage.json` |
 | Credential / entitlement refs | Yes. `grok whoami`, `grok about` | Yes. Logged-in Ultra account | Email redacted in receipts. Cross-account session access not assumed. Sandboxed macOS tools could still read `~/.grok/auth.json` | Probe; Step 02 confinement |
 | Recovery / inspect turn | Partial. sessions list/search; usage by session | Partial. Idle resume proven. Interrupted turn left `grok-unfinished-prompts` and omitted turn-1 usage. Ambiguous commit reconciled from native ids plus Git receipt | Exactly-once side effects not claimed | Sessions `860afa99-552b-4de6-b253-d8f2d2d87bfb`, `ffad004b-9528-4ea4-95d3-989d136b1644` |
@@ -80,25 +80,25 @@ SDK caveats recorded now, even though confinement proof is Step 02:
 
 ## ACP (`grok agent stdio`, version 2.0.21)
 
-Initialize, `session/new`, `session/prompt`, `session/load`, and `session/set_mode` were run. Permission cards and elicitation were not exercised. A protocol specification does not guarantee Grok exposes optional capabilities.
+Initialize, `session/new`, `session/prompt`, `session/load`, `session/set_mode`, native questions, permission allow/deny, and plan approve/request-changes/cancel were run on CLI `2.0.21`. A protocol specification does not guarantee Grok exposes optional capabilities. These rows are live ACP evidence.
 
 | Capability | Documented | Proven on installed version | Unsupported / unknown | Evidence |
 |---|---|---|---|---|
 | Local session create | Yes. `session/new` | Yes. Session `c2688b11-8a9f-499a-875e-a7e724bfa251` | — | ACP `session/new` |
-| Local session resume | Yes if `loadSession` / resume capability | Yes. `session/load` restored the Plan session | `session/resume` without history replay not separately proven | Load of `c506f8a1-008a-4316-8fca-99bf4c2cb3b8` |
+| Local session resume | Yes if `loadSession` / resume capability | Yes. `session/load` restored the Plan session. Two serial ACP turns kept `STEP03_SERIAL_TOKEN` | `session/resume` without history replay not separately proven | Load of `c506f8a1-008a-4316-8fca-99bf4c2cb3b8`; serial session `77108c2d-9807-42eb-ae49-64cf2b9a829f` |
 | Native Agent mode | Product TUI has Agent mode | Yes. `session/set_mode` left Plan; `hello.txt` then received `STEP02_PLAN_OK` | Advertised Agent id is `default`; `agent` was also accepted | ACP load modes `default`/`plan`/`ask` |
 | Native Plan mode | TUI Plan mode documented | Yes. Loaded session reported `currentModeId: plan` and a `plan` session update | Initialize `availableCommands` still did not advertise `plan` | ACP load of the Plan session |
 | Model options / override | Happier comparison says models come from the ACP session | Partial. CLI `grok models` listed first-party and third-party IDs | ACP live model inventory not captured in the compact initialize summary | `grok models` |
-| Multi-root / extra dirs | CLI `--add-dir`; ACP cwd on `session/new` | No | Unproven | CLI help |
-| Attachments / file refs | ACP `promptCapabilities.image` | Partial. Initialize advertised `image: true`, `audio: false`, `embeddedContext: true` | Image prompt not sent | ACP initialize |
-| Interaction / question events | ACP optional `elicitation/create` | No | Not advertised in the compact initialize summary; unproven | ACP overview |
-| Permission requests | ACP baseline `session/request_permission` | No | Not exercised | ACP overview |
-| Plan review | TUI documented | No | Unproven on ACP | Plan-mode docs |
-| Usage metadata | ACP `session/update` can include usage | No | Unproven on a live ACP turn | ACP overview |
-| Credential / entitlement refs | ACP `authenticate` | Partial. Advertised `cached_token` and `grok.com` | Authenticate call not sent after initialize | ACP initialize |
-| Recovery / inspect turn | `session/load`, `sessionCapabilities.close` | Partial. `session/load` exercised | Close/reconcile after crash unproven | ACP load |
-| Headless permission flow | ACP client must answer permission requests | Partial. Spike answered nothing extra because `--always-approve` / `yoloMode` was used | Restrictive ACP permission mediation unproven | ACP overview |
-| Sandbox read confinement | Separate from ACP | Partial. CLI sandbox proven. ACP client advertised fs/terminal mediation; Grok did not invoke those client methods | ACP is not itself the filesystem or network boundary | Session `c2688b11-8a9f-499a-875e-a7e724bfa251`; isolation ADR |
+| Multi-root / extra dirs | CLI `--add-dir`; ACP cwd on `session/new`; sandbox `read_write` | Yes on ACP + custom sandbox. RepoB read and write succeeded from RepoA cwd | `--add-dir` sibling refusal from Step 02 still stands | Session `92c8c576-9bbe-41bc-abc2-2f0891773bd7` |
+| Attachments / file refs | ACP `promptCapabilities.image` and `embeddedContext` | Yes. `resource_link` returned `STEP03_ATTACH_TOKEN`. A 32×32 PNG image block was accepted and answered `RED`. An 8×8 PNG was dropped as under 512 total pixels | Audio advertised false | Sessions `b801bd63-a2e6-4edb-92d0-3d1319b48f15`, `518893fe-84e2-449d-a6a8-2e0b1cf1c317` |
+| Interaction / question events | ACP optional elicitation; Grok emitted `_x.ai/ask_user_question` | Yes. Structured single-select, multi-select batch, and custom text round-tripped with native request ids. Live payloads included question text, option ids/labels, empty descriptions, and `multiSelect` | Public docs do not fully publish the `x.ai/` schema. Title, default, and required/optional fields were not present. Other was not advertised on the custom-text probe | Sessions `66f991d7-3b87-4928-b177-738bb8569aed`, `e66abf6f-f9f2-4c1e-83e4-70e1a3c9759b`, `09917431-3d9e-4ce9-8ff2-95c693ed27d6` |
+| Permission requests | ACP baseline `session/request_permission` | Yes. Allow and deny used real `approvalId`s. Denial left the file absent. Delete, `git push --force`, and `chmod` were denied and left the target unchanged | Extra granularity beyond advertised options was not granted. Read-only shell commands can run without a card | Sessions `819859a2-6f7b-4a57-b440-4432e055dbfa`, `bfd241f3-b4f5-4154-9650-0259559e945d`, `09c55dc5-05c7-4599-8f4c-c00934694d3b`, `a173269a-7b7d-4b0d-a155-68570ec3c9e1`, `e06cfce9-a652-42ad-ae0c-0fc226b19dfa` |
+| Plan review | TUI documented; ACP emitted `_x.ai/exit_plan_mode` | Yes. Approve, request-changes with notes, and cancel. Plan approve did not itself grant a later write. A second prompt while review was pending did not implement | Official public schema for the response is incomplete. After cancel, `session/load` reported `currentModeId: default` | Sessions `b3cedaa9-3818-4f3b-a2a8-903464a380ca`, `0ffaf6fa-0f84-4806-ae32-f22e055159e0`, `2eb3624a-9718-4097-a1d8-5cc365285107`, `14d23ebb-1f5e-45ab-9ef2-ca60a238c747` |
+| Usage metadata | ACP `session/update` can include usage | Partial. Prompt results included `_meta` token counts | Dollar cost still absent | Wait session `81ea1e5a-5b15-4869-9d2e-ad5e1458959f` |
+| Credential / entitlement refs | ACP `authenticate` | Partial. Advertised `cached_token` and `grok.com`. Live turns used the cached Ultra login | Alternate identity failover unproven | ACP initialize; Step 01/03 login checks |
+| Recovery / inspect turn | `session/load`, `sessionCapabilities.close` | Partial. Live question, permission, and plan-review waits survived proof-client disconnect. Restart restored Plan mode and lost the live RPC | Transparent recovery of a waiting interaction is unsupported | Sessions `81ea1e5a-5b15-4869-9d2e-ad5e1458959f`, `e5450bca-e516-4d13-ac0d-b31bc6475ea2`, `7a236024-6191-4da2-8379-2930fd5df285`, `5590bc22-ef49-4919-9e8f-0f61ad2c5821` |
+| Headless permission flow | ACP client must answer permission requests | Yes. Restrictive ACP client answered allow or deny without always-approve | Do not auto-approve sensitive tools | Step 03 permission proofs |
+| Sandbox read confinement | Separate from ACP | Yes on ACP + custom sandbox. macOS Seatbelt denied neighbor, alias, read-only write, and hook neighbor read. Linux ACP denied child network and neighbor read | macOS child sockets still escape. ACP client fs/terminal mediation still unused | Sessions `92c8c576-9bbe-41bc-abc2-2f0891773bd7`, `a00fa729-53d8-4726-bf9a-98910fd69d77` |
 
 ACP initialize also advertised `sessionCapabilities.list` and `sessionCapabilities.close`. Happier currently describes Grok resume as experimental and session listing as unsupported in that product; that comparison does not override this initialize advertisement, and it does not prove resume.
 
@@ -156,6 +156,7 @@ Documented codes rechecked:
 | Hard quota exhaustion | Documented allowance exhausted | `{ "code": "USAGE_LIMIT_EXCEEDED" }` | Later: pause, preserve queue, no extra-cost fallback by default. |
 | Auth failure | Invalid/revoked key, forbidden, billing disabled | Live SDK: `{ "status": 401, "message": "Invalid User API Key" }` | Do not retry a revoked or forbidden credential indefinitely. Do not log the secret. |
 | Account restriction | Provider restriction distinct from throttle | `{ "status": 403, "code": "PLAN_REQUIRED" }` | Record. Do not scrape private dashboards. |
+| User budget stop | Local owner budget stop, distinct from provider quota | `{ "code": "USER_BUDGET_STOP", "message": "user budget stop" }` | Do not rotate credentials. This is an application policy stop. |
 | Unknown | Unclassified error, including gated features | `{ "status": 403, "code": "feature_unavailable" }` | Unknown is not presumed quota exhaustion. |
 
 Billed-amount classes: `zero`, `pending`, `unknown`, `reported`. The smoke run is `unknown` because session usage omitted cost. `payAsYouGo.usedCents: 0` is a separate prepaid-spend observation, not a substitute for per-turn billed cost.
@@ -179,17 +180,25 @@ The product must not replace Grok Build's agent intelligence, tool execution, pl
 
 ## Appendix A outstanding gates
 
-Still unproven after this step:
+Closed in Step 03:
 
-- Native Plan questions and permission round-trip on official machine interfaces
-- Quota measurements and authorized failover
+- Native Plan questions, permission allow/deny, and plan review on ACP with real request ids
+- Wait/disconnect/reconnect of a live native question, permission, and plan review
+- Stale vs live classification after ACP restart
+- ACP serial continuity and ACP `resource_link` / image attachments
+
+Still unproven or blocked after Step 03:
+
+- Quota measurements and authorized failover with a second approved identity
 - Production PHP host constraints
 - iPhone Web Push
 - Product worker mapping of live Mac checkouts into the Linux sandbox path
 - SDK live session, Plan, and confinement behavior
 - Dedicated CLI error for a missing `resource_link`
+- Provider-side ask-question timeout expiry on the ACP path
+- Transparent recovery of a live interaction after worker restart
 
-Do not claim those gates from Steps 01–02.
+Do not claim those remaining gates from Steps 01–03.
 
 ## Rechecked references
 

@@ -1,19 +1,19 @@
 # Deployment and host checklist
 
-Step 01 starts the host checklist. Remaining production items finish in Step 03. Product implementation has not started.
+Step 01 started the host checklist. Step 03 finishes it with the access that exists. Product implementation has not started. Unverified production deployment remains blocked for later deployment.
 
 ## Access
 
 | Target | Access | Status |
 |---|---|---|
-| Local Mac development environment | Yes | Checked 2026-12-24 |
-| Production PHP host | No URL, SSH, or panel access was available | **Not run**. Facts below are not invented. |
+| Local Mac development environment | Yes | Rechecked 2026-12-25 |
+| Production PHP host | No URL, SSH, or panel access was available | **Not run**. Facts below are not invented. Later deployment remains blocked. |
 | Production MySQL / MariaDB | No | **Not run** |
 | iPhone Web Push | No device test | **Not run**. Outstanding Appendix A gate. |
 
 ## Local Mac PHP (development only)
 
-These facts describe the Mac used for Step 01. They are not production-host proof.
+These facts describe the Mac used for Steps 01 and 03. They are not production-host proof. Rechecked 2026-12-25: PHP 8.5.9, PDO, pdo_mysql, openssl, JSON, mbstring, curl, Composer 2.11.3, no local `mysql`/`mariadb` client, no user crontab, about 1.2 TiB free on `/`.
 
 | Check | Result |
 |---|---|
@@ -58,6 +58,19 @@ When production access exists, record:
 - Confirmation that `.env`, source, attachments, logs, and DB backups are inaccessible by direct URL
 
 If the host cannot support required PHP, security, or push, report the exact limitation. Do not start product implementation to work around an unverified host.
+
+## Step 03 remaining deployment blockers
+
+- Production PHP version, extensions, Composer/`vendor`, document root, rewrite routing, and HTTPS: **not run**
+- Production MySQL/MariaDB transactions: **not run**
+- Private storage, upload limits, max execution time, and production disk: **not run**
+- Direct-URL protection for `.env`, source, attachments, logs, and DB backups: **not run**
+- Production outbound HTTPS to push endpoints and cron: **not run**
+- Production Node absence / separate Vite build: **not run**
+- Shared-hosting HTTP polling measurement: **not run**
+- iPhone/Web Push device proof: **not run**
+
+Local Mac checks do not clear those items.
 
 ## Push references rechecked
 

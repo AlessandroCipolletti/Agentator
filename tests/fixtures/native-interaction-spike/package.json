@@ -1,0 +1,20 @@
+{
+  "name": "agentator-native-interaction-spike",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Step 03 native question, permission, and plan-review spike. Not the product worker.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "prove:unit": "node --test test/interactions.test.mjs",
+    "probe:acp": "node src/probe-acp.mjs",
+    "prove:confine": "node src/prove-confinement.mjs",
+    "prove:timeout": "node src/prove-timeout.mjs",
+    "prove:remaining": "node src/prove-remaining.mjs",
+    "prove:attach": "node src/prove-attach-sensitive.mjs",
+    "prove:chmod": "node src/prove-chmod-deny.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

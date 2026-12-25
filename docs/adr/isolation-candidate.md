@@ -1,6 +1,6 @@
 # ADR: candidate isolation method (Step 02)
 
-Status: candidate, not the Step 03 transport ADR.  
+Status: retained as the isolation method after Step 03 ACP re-verify. Transport selection is in `docs/adr/transport-feasibility.md`.  
 Date: 2026-12-24  
 CLI: Grok Build `2.0.21` (`87734434fd21`) on macOS arm64, plus the same unified Linux build in Docker.
 

@@ -17,6 +17,7 @@ test("classifies throttle, quota, auth, restriction, and unknown", () => {
   assert.equal(classifyProviderError({ message: "account restriction" }).class, "account_restriction");
   assert.equal(classifyProviderError({ status: 403, code: "feature_unavailable" }).class, "unknown");
   assert.equal(classifyProviderError({ message: "socket hang up" }).class, "unknown");
+  assert.equal(classifyProviderError({ code: "USER_BUDGET_STOP", message: "user budget stop" }).class, "user_budget_stop");
 });
 
 test("maps fixture payloads to the required error classes", () => {
@@ -30,6 +31,7 @@ test("maps fixture payloads to the required error classes", () => {
       "account_restriction",
       "unknown",
       "unknown",
+      "user_budget_stop",
     ],
   );
 });

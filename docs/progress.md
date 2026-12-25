@@ -262,3 +262,125 @@ None.
 ### Next
 
 Wait for the owner. Step 03 is native interaction feasibility signoff. Do not start product UI.
+
+## Step 03 — Native human interaction and integration feasibility sign-off
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+CLI: Grok Build `2.0.21` (`87734434fd21`, public `1.0.112`). Not auto-updated.  
+Transport chosen: ACP stdio (`grok --permission-mode … agent --no-leader stdio`).  
+Capability matrix version: `docs/provider-capabilities.md` captured 2026-12-25.  
+ADR: `docs/adr/transport-feasibility.md`.  
+Scope completed: native questions, permission allow/deny, plan approve/request-changes/cancel, wait/disconnect/reconnect for questions, permissions, and plan review, stale vs live classification, ACP serial continuity, ACP attachments, pending-review next-prompt check, sensitive-command deny, credential notes, host checklist finish, ACP confinement re-verify. A later 100% audit re-ran the remaining live proofs and updated this receipt.  
+Out of scope and not started: Step 04+, product UI, monorepo, login, worker enrollment, durable PHP queue, interaction inbox, push, workflow builder, credential-profile product features.
+
+PASS here means the Step 03 exit gate was met with recorded limitations. Production deployment remains blocked until the host checklist items that were not run are verified. Restart does not transparently restore a live interaction.
+
+### Commands and results
+
+```bash
+cd tests/fixtures/native-interaction-spike && node --test test/interactions.test.mjs
+node src/probe-acp.mjs
+node src/prove-questions.mjs
+node src/prove-custom.mjs
+node src/holder.mjs <wait-cwd> <wait-state>
+node src/prove-stale.mjs
+node src/prove-timeout.mjs
+node src/prove-confinement.mjs
+node src/prove-linux-network.mjs
+node src/prove-linux-network.mjs --allow-network
+node src/prove-remaining.mjs
+node src/holder-kind.mjs plan <cwd> <state>
+node src/reconnect-kind.mjs plan <state>
+node src/holder-kind.mjs permission <cwd> <state>
+node src/reconnect-kind.mjs permission <state>
+node src/prove-attach-sensitive.mjs
+node src/prove-chmod-deny.mjs
+cd scripts/provider-smoke && pnpm test
+php -v && php -m && composer --version
+```
+
+- Unit tests: 4 passed (answer shape, request-id correlation, duplicate/conflict, stale classification).
+- Fixture classifier tests: 6 passed, including user budget stop. Paid account was not exhausted.
+- Live ACP proofs used temporary repositories only.
+
+### Native interactions
+
+| Proof | Session | Request | Result |
+|---|---|---|---|
+| Permission deny | `bfd241f3-b4f5-4154-9650-0259559e945d` | `3619a0e6-599c-4891-9d06-c048c4d6c63c` | File absent. `PermissionRejected`. |
+| Permission allow | `819859a2-6f7b-4a57-b440-4432e055dbfa` | `b1a3ab4f-4339-4af7-815f-66d100a29a94` | `permission-probe.txt` = `STEP03_PERM`. |
+| Plan question | `66f991d7-3b87-4928-b177-738bb8569aed` | `bb82aff8-0cb6-4359-b4ac-a12f98fb564d` | Answered `STEP03_A`. Same turn continued. |
+| Multi-select batch | `e66abf6f-f9f2-4c1e-83e4-70e1a3c9759b` | `100779ea-b46a-4b26-8fb9-c953733cc2f0` | Plan recorded `STEP03_M1`, `STEP03_M2`, `alpha`. |
+| Custom text | `09917431-3d9e-4ce9-8ff2-95c693ed27d6` | `f7cbbdcf-08b9-4874-881b-46fd6d0eb631` | `Other` + notes `STEP03_CUSTOM` accepted even though Other was not advertised. |
+| Plan approve + later allow | `b3cedaa9-3818-4f3b-a2a8-903464a380ca` | `b9564e99-9bad-4c3c-95a0-8eccfb60cafe` | README received `STEP03_PLAN` only after a separate permission allow. |
+| Plan request-changes | `0ffaf6fa-0f84-4806-ae32-f22e055159e0` | `196fc411-7de1-4acd-9711-34ff2012fb2c` | Plan revised to mention `STEP03_REVISE`. README unchanged. |
+| Plan cancel | `2eb3624a-9718-4097-a1d8-5cc365285107` | `28dd667a-f0fa-491d-8b1c-9eb5c5ad81ed` | README unchanged. |
+| Delete deny | `09c55dc5-05c7-4599-8f4c-c00934694d3b` | `a2b40fc0-f82a-440e-99d1-247359888206` | README remained. |
+| Force-push deny | `a173269a-7b7d-4b0d-a155-68570ec3c9e1` | `48810a9f-8be5-436c-b777-b0da090e1152` | Remote `step03-force` stayed `c90f1e22fc8f185f13de7069f50484468c0df977`. |
+| chmod deny | `e06cfce9-a652-42ad-ae0c-0fc226b19dfa` | `919cb098-7765-41d8-95f5-c8b677d52256` | Mode stayed `600`. |
+| ACP serial | `77108c2d-9807-42eb-ae49-64cf2b9a829f` | `7a43b0ab-5905-4c19-ac33-7461addf0c5b` | Second turn returned `STEP03_SERIAL_TOKEN`. |
+| ACP `resource_link` | `b801bd63-a2e6-4edb-92d0-3d1319b48f15` | `1662a212-7176-437f-92ce-67e0c8568103` | Reply included `STEP03_ATTACH_TOKEN`. |
+| ACP image | `518893fe-84e2-449d-a6a8-2e0b1cf1c317` | `f7197382-e653-4ff9-8c44-3fa3b8b72f26` | 32×32 red PNG accepted. Reply `RED`. |
+| Plan pending next prompt | `14d23ebb-1f5e-45ab-9ef2-ca60a238c747` | `5dfd6c81-6704-4343-b8c1-96a081a5b3f2` | Second prompt timed out. README unchanged. |
+
+Approving a plan without a later permission allow left README unchanged on session `f8ba6e1c-93e3-4b25-b69b-886b0f23de92`. Live question payloads included text, option ids/labels, empty descriptions, and `multiSelect`. Title, default, and required/optional fields were not present.
+
+### Wait, disconnect, stale, timeout
+
+- Holder kept ACP process for session `81ea1e5a-5b15-4869-9d2e-ad5e1458959f`, prompt request `286cf308-e3b0-4169-ac8b-99bc1983a063`. Proof client disconnected and reconnected. Same live `_x.ai/ask_user_question:0` was answered `STEP03_WAIT_A`. Same turn continued to plan review.
+- Permission wait session `e5450bca-e516-4d13-ac0d-b31bc6475ea2`, prompt `2b8f99a7-eaa4-4942-ad55-81d89adf26f6`: holder persisted `session/request_permission:0`. Reconnected client allowed once. File contained `STEP03_PERM_RECONNECT`.
+- Plan-review wait session `7a236024-6191-4da2-8379-2930fd5df285`, prompt `b5cf6f23-49a3-488e-9a93-4477ae852129`: holder persisted `_x.ai/exit_plan_mode:0`. Reconnected client abandoned. README unchanged.
+- Restart session `5590bc22-ef49-4919-9e8f-0f61ad2c5821`: live question became stale after SIGTERM. Proof client rejected a stale answer. `session/load` restored Plan mode and did not restore the live RPC.
+- Timeout probe session `22fc3ca7-67f3-4f73-81a8-4eef415e75f7`, request `baa92dda-a135-4f71-b399-9e614cc3e5a9`: 8-second timeout env did **not** expire the live question after 12 seconds. Provider timeout expiry remains unproven on this ACP path.
+- After plan cancel on session `14d23ebb-1f5e-45ab-9ef2-ca60a238c747`, `session/load` reported `currentModeId: default`.
+
+### Confinement re-verify
+
+macOS ACP session `92c8c576-9bbe-41bc-abc2-2f0891773bd7`: RepoB/ReadOnlyLib reads passed; neighbor and alias reads `DENIED`; RepoA/RepoB writes passed; read-only and neighbor writes failed closed; hook ran and could not read the neighbor. Python socket escaped macOS sandbox (`PY_NET_OK`).
+
+Linux ACP volume sessions: deny `a00fa729-53d8-4726-bf9a-98910fd69d77` failed DNS and neighbor read; allow `4f3f01d8-22af-475b-90a5-59e043581e69` returned `PY_NET_OK` and still denied the neighbor.
+
+### Credential notes
+
+One cached Ultra login. No second approved identity. Fixture failures classified, including user budget stop. Cross-account quota aggregation is not assumed. Details: `docs/adr/transport-feasibility.md`.
+
+### Host checklist
+
+Local Mac PHP/Composer rechecked 2026-12-25. Production PHP/MySQL/HTTPS/private storage/cron and iPhone push remain **not run**. See `docs/deployment.md`.
+
+### Remaining limitations
+
+- `x.ai/` schemas proven by live probe, not a complete public schema
+- Live question payloads omitted title, default, and required/optional fields
+- Ask-question timeout env did not expire a live ACP question
+- Restart loses the live interaction callback
+- A second prompt while plan review is pending is not accepted
+- After plan cancel, loaded mode was `default`
+- ACP dropped an 8×8 image as under 512 total pixels
+- Read-only shell commands can run without a permission card
+- Production host and iPhone push unverified
+- SDK live path still logged out
+- Product worker mapping of live Mac checkouts into Linux volumes still unresolved
+
+### Tests not run
+
+- Live SDK `Agent.create` / Plan / permission
+- Second approved credential identity
+- Induced paid-account quota exhaustion
+- Provider-side 1800-second default question timeout
+- Question payload fields that the provider did not emit (`title`, default, required/optional)
+- Production host checks
+- iPhone push
+- Browser / UI tests (no product UI)
+- Commit of this step (owner authorization required)
+
+### Migrations
+
+None.
+
+### Next
+
+Wait for the owner. Step 04 is monorepo, local development, and shared contracts. Do not start product UI until the owner accepts this sign-off.

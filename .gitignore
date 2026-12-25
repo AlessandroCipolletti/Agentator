@@ -5,6 +5,10 @@ node_modules/
 scripts/provider-smoke/evidence/*.json
 !scripts/provider-smoke/evidence/.gitkeep
 .step02-fixtures/
+.step03-fixtures/
 tests/fixtures/native-session-spike/evidence/*.json
 !tests/fixtures/native-session-spike/evidence/.gitkeep
 !tests/fixtures/native-session-spike/evidence/plan-artifact.md
+tests/fixtures/native-interaction-spike/evidence/*.json
+!tests/fixtures/native-interaction-spike/evidence/.gitkeep
+!tests/fixtures/native-interaction-spike/evidence/plan-artifact.md

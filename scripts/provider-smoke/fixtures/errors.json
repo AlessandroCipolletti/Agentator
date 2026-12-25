@@ -5,5 +5,6 @@
   {"message":"billing disabled"},
   {"status":403,"code":"PLAN_REQUIRED","message":"account restriction"},
   {"status":403,"code":"feature_unavailable","message":"Usage for local agents is not enabled"},
-  {"message":"socket hang up"}
+  {"message":"socket hang up"},
+  {"code":"USER_BUDGET_STOP","message":"user budget stop"}
 ]
