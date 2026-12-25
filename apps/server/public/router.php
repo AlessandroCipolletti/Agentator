@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+use Agentator\Server\Http\SecurityHeaders;
+
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 if (str_contains($path, '..') || preg_match('#/(?:\.env|vendor|src|migrations|storage|logs|backup|backups)(?:/|$)#', $path) === 1) {
     http_response_code(404);
@@ -18,7 +22,22 @@ if ($path !== '/' && is_file($file)) {
         http_response_code(404);
         return true;
     }
-    return false;
+    $extension = strtolower(pathinfo($realFile, PATHINFO_EXTENSION));
+    $types = [
+        'css' => 'text/css; charset=utf-8',
+        'js' => 'text/javascript; charset=utf-8',
+        'html' => 'text/html; charset=utf-8',
+        'svg' => 'image/svg+xml',
+        'json' => 'application/json; charset=utf-8',
+        'ico' => 'image/x-icon',
+        'png' => 'image/png',
+        'woff2' => 'font/woff2',
+    ];
+    foreach (SecurityHeaders::forStatic($_SERVER, $types[$extension] ?? 'application/octet-stream') as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    readfile($realFile);
+    return true;
 }
 
 require __DIR__ . '/index.php';

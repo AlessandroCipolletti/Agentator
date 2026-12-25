@@ -78,6 +78,7 @@ $accepted = $queue->acceptEvent($workerId, (int) $workerRow['epoch'], $event);
 $duplicate = $queue->acceptEvent($workerId, (int) $workerRow['epoch'], $event);
 expect(($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? true) === false, 'first event is accepted');
 expect(($duplicate['accepted'] ?? false) === true && ($duplicate['duplicate'] ?? false) === true, 'replayed event is idempotent');
+expect(($accepted['eventId'] ?? '') === $event['eventId'] && ($duplicate['eventId'] ?? '') === $event['eventId'], 'event results echo the event id for lost-ack replay');
 
 $stale = $queue->enqueue($workerId, 'fixture.echo', ['message' => 'stale'], 'queue-stale-' . $enrolled['id']);
 $claimedStale = $queue->claim($workerId, (int) $workerRow['epoch'], 1);
@@ -133,6 +134,14 @@ $againBeat = $app->handle('POST', '/api/v1/worker/heartbeat', $workerHeaders, '{
 $changesAfter = (int) $pdo->query("SELECT COUNT(*) FROM changes WHERE entity_type = 'worker'")->fetchColumn();
 expect($startBeat->status === 200 && $againBeat->status === 200, 'worker heartbeats succeed');
 expect($changesAfter === $changesBefore, 'routine heartbeats do not flood the change log');
+$pdo->prepare("UPDATE workers SET heartbeat_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 SECOND) WHERE id = :id")->execute(['id' => $workerId]);
+$staleClaimHeaders = $workerHeaders;
+$staleClaimHeaders['Idempotency-Key'] = 'queue-claim-stale';
+$staleClaim = $app->handle('POST', '/api/v1/worker/claim', $staleClaimHeaders, '{"limit":1}');
+expect($staleClaim->status === 409, 'claim is refused while the worker is stale');
+$workerHeaders['Idempotency-Key'] = 'queue-heartbeat-online';
+$onlineBeat = $app->handle('POST', '/api/v1/worker/heartbeat', $workerHeaders, '{"start":false,"version":"0.0.0"}');
+expect($onlineBeat->status === 200, 'heartbeat restores online reachability');
 
 $cursor = $changes->since(0);
 expect(($cursor['resyncRequired'] ?? true) === false && count($cursor['items']) > 0, 'change cursor returns compact updates');

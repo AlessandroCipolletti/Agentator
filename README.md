@@ -20,6 +20,7 @@ composer install --working-dir=apps/server
 cp .env.example .env
 # Replace every <placeholder> with local private values. Keep .env out of any public document root.
 # Generate APP_PASSWORD_HASH with: php apps/server/bin/hash-password.php
+# Optional Docker MariaDB: set DB_PASSWORD to MARIADB_PASSWORD from compose.yaml.
 docker compose up -d
 pnpm db:migrate
 pnpm dev:server

@@ -7,6 +7,7 @@ import {
   setUnauthorizedHandler,
 } from "../../api/client";
 import type { AuthSession } from "@agentator/contracts";
+import { clearPrivateCache } from "./privateCache";
 
 type AuthState = {
   loading: boolean;
@@ -34,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearPrivateState = useCallback(() => {
     clearApiState();
+    clearPrivateCache();
     setAuthenticated(false);
     setSession(null);
     setError(null);

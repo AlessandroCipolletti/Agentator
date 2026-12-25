@@ -78,6 +78,15 @@ if ($config->isValid()) {
     }
     expect($throttle->blocked($source) === true, 'source throttle blocks after the limit');
     $throttle->clear($source);
+    $throttle->clear('global');
+    for ($i = 0; $i < Throttle::GLOBAL_LIMIT; $i++) {
+        $throttle->hit('global-test:' . $i);
+    }
+    expect($throttle->blocked('fresh-global-source') === true, 'global throttle blocks after the limit');
+    $throttle->clear('global');
+    for ($i = 0; $i < Throttle::GLOBAL_LIMIT; $i++) {
+        $throttle->clear('global-test:' . $i);
+    }
 
     $app = new App($config, $root . '/migrations');
     $throttle->clear('ip:127.0.0.1');

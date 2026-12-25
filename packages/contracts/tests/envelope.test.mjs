@@ -55,7 +55,7 @@ test("accepts the mutation guard example", async () => {
     assert.equal(key in payload, true);
   }
   assert.equal(typeof payload.expectedRevision, "number");
-  assert.equal(typeof payload.idempotencyKey, "string");
+  assert.equal("idempotencyKey" in payload, false);
 });
 
 test("maps standing HTTP error codes", () => {
@@ -91,6 +91,19 @@ test("accepts project and session examples with Project A/B fixtures", async () 
   assert.equal(fixtures.projectB.roots.length, 3);
   assert.equal(session.data.scopeSnapshot.kind, "project");
   assert.equal(session.data.scopeSnapshot.roots.some((root) => root.relativePath === "."), false);
+});
+
+test("rejects an envelope with an unknown error code", () => {
+  assert.equal(
+    isApiEnvelope({
+      ok: false,
+      data: null,
+      error: { code: "not-a-code", message: "nope", retryable: false, requestId: "req_test" },
+      requestId: "req_test",
+      schemaVersion: 1,
+    }),
+    false,
+  );
 });
 
 test("rejects an envelope without a request id", () => {

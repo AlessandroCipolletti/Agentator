@@ -129,7 +129,13 @@ expect(
 expect(count($projectC['roots']) === 4, 'four-root project is stored');
 expect(count($projectA['roots']) === 3 && count($projectB['roots']) === 3, 'overlapping projects keep independent roots');
 
+$sessionCursorBefore = (int) $pdo->query('SELECT COALESCE(MAX(cursor_id), 0) FROM changes')->fetchColumn();
 $sessionB = $sessions->create($workspaceId, $workerId, ['projectId' => $projectB['id'], 'title' => 'B one']);
+$sessionCursorAfter = $changes->since($sessionCursorBefore);
+expect(
+    count(array_filter($sessionCursorAfter['items'], static fn (array $item): bool => ($item['entityId'] ?? '') === $sessionB['id'])) === 1,
+    'session create commits a change cursor in the same write',
+);
 $sessionB2 = $sessions->create($workspaceId, $workerId, ['projectId' => $projectB['id'], 'title' => 'B two']);
 $pathsB = array_column($sessionB['scopeSnapshot']['roots'], 'relativePath');
 $pathsB2 = array_column($sessionB2['scopeSnapshot']['roots'], 'relativePath');
@@ -197,6 +203,10 @@ try {
 }
 expect($offlineRebind, 'idle rebind fails closed while the worker is offline');
 $workers->heartbeat($worker, ['start' => false, 'version' => '0.0.0'], $changes);
+$freshSessionB = $sessions->get($sessionB['id']);
+$rebound = $sessions->patch($sessionB['id'], ['expectedRevision' => $freshSessionB['revision'], 'rebind' => true]);
+expect((int) $rebound['revision'] > (int) $freshSessionB['revision'], 'idle rebind succeeds while the worker is online');
+expect(count($rebound['scopeSnapshot']['roots']) === 4, 'successful rebind captures the current project roots');
 
 $inventory->publish($workerId, array_values(array_filter($folders, static fn (array $folder): bool => $folder['relativePath'] !== 'SharedUI')));
 $broken = false;
@@ -271,6 +281,26 @@ for ($i = 0; $i < 17; $i++) {
     ];
 }
 $inventory->publish($workerId, $manyFolders);
+$wideStored = $inventory->folders($workerId, null, 50);
+$tooManyRoots = [];
+foreach (array_slice($wideStored, 0, 17) as $index => $folder) {
+    $tooManyRoots[] = [
+        'folderId' => $folder['id'],
+        'access' => $index === 0 ? 'read_write' : 'read_only',
+        'primary' => $index === 0,
+    ];
+}
+$tooMany = false;
+try {
+    $projects->create($workspaceId, [
+        'name' => 'Too many roots ' . $suffix,
+        'primaryFolderId' => $tooManyRoots[0]['folderId'],
+        'roots' => $tooManyRoots,
+    ]);
+} catch (InvalidArgumentException $error) {
+    $tooMany = $error->getMessage() === 'too_many_roots';
+}
+expect($tooMany, 'projects reject more than sixteen roots');
 $wideGlobal = $sessions->create($workspaceId, $workerId, ['title' => 'Wide global ' . $suffix]);
 expect(count($wideGlobal['scopeSnapshot']['roots']) >= 17, 'global snapshot can include more than sixteen folders');
 $inventory->publish($workerId, $folders);
@@ -386,5 +416,16 @@ $cloneHttp = $app->handle('POST', '/api/v1/workspace/clone', $cloneHeaders, json
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($cloneHttp->status === 200 && ($cloneHttp->payload['data']['executed'] ?? true) === false, 'clone is queued and not executed');
 expect(($cloneHttp->payload['data']['command']['status'] ?? '') === 'queued', 'clone command remains queued');
+$sessionHeaders = $httpHeaders;
+$sessionHeaders['Idempotency-Key'] = 'session-http-' . $suffix;
+$sessionBody = json_encode(['projectId' => $projectA['id'], 'title' => 'HTTP session ' . $suffix], JSON_UNESCAPED_SLASHES);
+$createdSession = $app->handle('POST', '/api/v1/sessions', $sessionHeaders, $sessionBody ?: '{}');
+$replaySession = $app->handle('POST', '/api/v1/sessions', $sessionHeaders, $sessionBody ?: '{}');
+expect($createdSession->status === 200 && ($createdSession->payload['ok'] ?? false) === true, 'HTTP session create succeeds');
+expect(($createdSession->payload['data']['id'] ?? '') === ($replaySession->payload['data']['id'] ?? ''), 'idempotent session create returns the same id');
+$sessionConflictHeaders = $sessionHeaders;
+$sessionConflictBody = json_encode(['projectId' => $projectA['id'], 'title' => 'HTTP session conflict ' . $suffix], JSON_UNESCAPED_SLASHES);
+$sessionConflict = $app->handle('POST', '/api/v1/sessions', $sessionConflictHeaders, $sessionConflictBody ?: '{}');
+expect($sessionConflict->status === 409, 'session idempotency key reuse with a different body is rejected');
 
 $workers->revoke($enrolled['installationId']);

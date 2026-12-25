@@ -487,6 +487,7 @@ Select chevron CSS is present for later screens: `appearance: none`, right paddi
 - Idempotency storage, cursor pagination endpoints, and product tables are later steps. The contracts and mutation header check exist now.
 - Production PHP/MySQL/HTTPS/private storage/cron and iPhone push remain unverified from Steps 01–03.
 - Automated Tab traversal in the Cursor browser tab previously did not move focus because `document.hasFocus()` was false. Native links remain tabbable, skip-to-content is present, route changes focus `#main`, and focus outlines are styled.
+- Current local reserved ports are Vite `5190`, PHP `8200`, smoke PHP `18200`, and MariaDB `13370`. The original Step 04 commands above used the earlier `5173`/`8080`/`3307` ports.
 
 ### Tests not run
 
@@ -753,6 +754,86 @@ Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`. Tempora
 - Persistent turns, transcripts, and Grok dispatch are later steps.
 - Production HTTPS and a physical iPhone were not run. Mobile checks used a 390-wide viewport.
 - Rebind validates inventory availability on the server and requires an online worker. Local canonical revalidation, read-only writes, and path membership are covered by worker unit tests and will run again before later execution.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+- No commit was created. Owner authorization is required.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Real-provider / Grok calls
+- Native create/clone execution
+- Live Step 02 Seatbelt/Docker agent confinement, because no agent turn was dispatched
+
+### Next
+
+Wait for the owner. Do not start Step 08 until the owner accepts this receipt.
+
+## Steps 04–07 control pass
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Steps 04, 05, 06, and 07 PASS receipts.  
+Scope completed: a second control pass against the Step 04–07 plans. Remaining in-scope gaps were closed without starting Step 08.
+
+PASS here means the Step 04–07 exit gates still hold after the gap-fill, and the remaining MUST holes found in this pass were implemented and verified. It does not prove production HTTPS, a physical iPhone, native create/clone execution, or Grok turns.
+
+### Gaps closed
+
+- Logout and 401 now clear the private workspace inventory cache as well as in-memory CSRF state.
+- Mutation contracts use `expectedRevision` in the JSON body. `Idempotency-Key` stays a header.
+- Envelope error codes are constrained to the standing set.
+- Static public files send security headers with a SPA-safe CSP. JSON API responses keep the strict CSP.
+- Local Docker MariaDB password guidance is documented in README and `.env.example` without committing production secrets.
+- Unused `WORKER_PINNED_VERSION` sample comment was removed. Enrollment still pins `workers.version`.
+- Global login throttle is covered by an automated test.
+- Worker heartbeats resync epoch. Outbox acks match `eventId`. Command execution no longer discards the control cursor. The independent control poll no longer duplicates heartbeats.
+- Claim is refused unless the worker is `online`.
+- Idle rebind now also requires a recent inventory.
+- Clone URLs are sanitized in the browser against the approved HTTPS hosts before queueing.
+- Added tests for lost-ack outbox retention, no inbound listen socket, session HTTP idempotency, `too_many_roots`, successful online rebind, and session change cursor.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database and rotates the password fingerprint. PHP `8200` was started again afterward.
+- Contracts: 8 tests passed, including rejection of an unknown error code and the header-only mutation example.
+- Web: 5 tests passed, including logout cache clearing.
+- Worker: 14 tests passed, including lost-ack outbox retention and the no-listen source assertion.
+- PHP tests passed, including global throttle, stale claim refusal, event id echo, session change cursor, successful online rebind, `too_many_roots`, and HTTP session idempotency.
+- Smoke test passed, including static-file CSP and frame denial.
+- Auth e2e and worker e2e passed. Worker e2e confirmed the worker process opened no inbound listen socket.
+- Secret scan of public and built assets passed after the production build.
+
+### Browser verification
+
+Checked on `http://localhost:5190` with the PHP API on `127.0.0.1:8200`.
+
+- Login succeeded and Workspace showed cached inventory, folder `RepoA`, and stale/offline worker status without claiming work started.
+- Desktop used a sidebar. Selects used `appearance: none`, `padding-right: 40px`, and an inset chevron.
+- Logout returned to Login and removed `agentator.workspace.cache`. A signed-out `/workspace` visit redirected to Login and did not show cached folders.
+- A 390×844 viewport showed the Menu drawer, 20px checkboxes, and the same select chevron spacing.
+- Reduced-motion emulation matched, and computed transition/animation durations were `0s`.
+- An unapproved clone host was rejected in the browser before queueing.
+- The create-project screen loaded cached folders while the worker was offline.
+
+### Remaining limitations
+
+- Native folder create/clone execution is Step 10 and was not claimed.
+- Persistent turns, transcripts, and Grok dispatch are later steps.
+- Production HTTPS, HSTS on a real hostname, and a physical iPhone were not run.
+- Rebind still validates inventory on the server. Local canonical revalidation remains a worker-side check before later execution because the Mac is outbound-only.
+- Markdown escaping is deferred until transcript rendering exists.
 - Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
 - No commit was created. Owner authorization is required.
 

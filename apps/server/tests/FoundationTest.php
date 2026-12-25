@@ -8,6 +8,7 @@ use Agentator\Server\Http\App;
 use Agentator\Server\Http\Config;
 use Agentator\Server\Http\Envelope;
 use Agentator\Server\Http\HttpStatus;
+use Agentator\Server\Http\SecurityHeaders;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Persistence\Migrator;
@@ -34,6 +35,11 @@ expect($success['ok'] === true && $success['error'] === null && $success['schema
 $error = Envelope::error('missing', 'Route not found', false, 'req_test');
 expect($error['ok'] === false && $error['data'] === null && $error['error']['code'] === 'missing', 'error envelope');
 expect(HttpStatus::forError('auth') === 401 && HttpStatus::forError('conflict') === 409, 'typed HTTP error map');
+$apiHeaders = SecurityHeaders::forRequest([]);
+$staticHeaders = SecurityHeaders::forStatic([], 'text/html; charset=utf-8');
+expect(str_contains($apiHeaders['Content-Security-Policy'], "default-src 'none'"), 'API responses keep a strict CSP');
+expect(str_contains($staticHeaders['Content-Security-Policy'], "default-src 'self'"), 'static assets use a SPA-safe CSP');
+expect(($staticHeaders['X-Frame-Options'] ?? '') === 'DENY', 'static assets send frame denial');
 
 $invalid = new Config(['APP_ENV' => 'local']);
 expect($invalid->isValid() === false, 'config fails closed when required keys are missing');

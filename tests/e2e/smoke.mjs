@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { isApiEnvelope } from "../../packages/contracts/dist/index.js";
 
 const server = spawn("php", ["-S", "127.0.0.1:18200", "-t", "apps/server/public", "apps/server/public/router.php"], {
@@ -48,6 +50,18 @@ try {
     body: JSON.stringify({ pad: "a".repeat(70000) }),
   });
   assert.equal(oversized.status, 400);
+
+  const staticFile = fileURLToPath(new URL("../../apps/server/public/smoke-static.txt", import.meta.url));
+  writeFileSync(staticFile, "static-ok\n");
+  try {
+    const staticResponse = await fetch("http://127.0.0.1:18200/smoke-static.txt");
+    assert.equal(staticResponse.status, 200);
+    assert.equal(await staticResponse.text(), "static-ok\n");
+    assert.match(staticResponse.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+    assert.equal(staticResponse.headers.get("x-frame-options"), "DENY");
+  } finally {
+    unlinkSync(staticFile);
+  }
 
   console.log("PASS php-to-typescript health smoke");
 } finally {

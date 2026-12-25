@@ -24,8 +24,11 @@ test("login and device management screens exist", async () => {
   assert.match(client, /credentials: "include"/);
   assert.equal(client.includes("localStorage"), false);
   const auth = await readFile(resolve(root, "src/features/auth/AuthProvider.tsx"), "utf8");
+  const cache = await readFile(resolve(root, "src/features/auth/privateCache.ts"), "utf8");
   assert.match(auth, /pageshow/);
   assert.match(auth, /visibilitychange/);
+  assert.match(auth, /clearPrivateCache/);
+  assert.match(cache, /agentator\.workspace\.cache/);
 });
 
 test("select styling keeps the chevron inset", async () => {

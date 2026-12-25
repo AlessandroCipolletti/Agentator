@@ -9,7 +9,7 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
-Step 07 stores projects, project roots, and session scope snapshots. A project session freezes the selected roots at creation. A global session uses the registered workspace and does not grant that workspace root to project sessions. Existing snapshots stay unchanged until an explicit idle rebind. Rebind requires an idle session and an online worker. Archive is reversible and does not delete sources or session history. Schema version 6 adds a unique primary-root slot and a session worker foreign key. Folder create and clone commands can be queued, but native execution waits for a later step. Browser authentication expiry never drives execution state.
+Step 07 stores projects, project roots, and session scope snapshots. A project session freezes the selected roots at creation. A global session uses the registered workspace and does not grant that workspace root to project sessions. Existing snapshots stay unchanged until an explicit idle rebind. Rebind requires an idle session, an online worker, and a recent inventory. Archive is reversible and does not delete sources or session history. Schema version 6 adds a unique primary-root slot and a session worker foreign key. Folder create and clone commands can be queued, but native execution waits for a later step. Browser authentication expiry never drives execution state.
 
 ## Standing API and data rules
 
@@ -17,7 +17,7 @@ Step 07 stores projects, project roots, and session scope snapshots. A project s
 - JSON envelope `{ok, data, error, requestId, schemaVersion}`.
 - Typed errors `{code, message, retryable, requestId, details?}`.
 - HTTP map: 400 invalid, 401 auth, 403 forbidden, 404 missing, 409 conflict, 422 invalid workflow, 429 throttle, 503 temporary.
-- Mutations require `Idempotency-Key`. Conflicting writes later require `expectedRevision`.
+- Mutations require the `Idempotency-Key` header. Conflicting writes require `expectedRevision` in the JSON body.
 - Lists use cursor pagination `{items, nextCursor, schemaVersion}`.
 - Browser and worker auth middleware are separate. Health and login are the public endpoints. Other browser routes need a valid session cookie. Worker routes need an enrolled worker secret.
 - Single-owner checks remain even though there is one owner.

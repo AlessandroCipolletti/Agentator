@@ -23,7 +23,10 @@
       "required": ["code", "message", "retryable", "requestId"],
       "additionalProperties": false,
       "properties": {
-        "code": { "type": "string", "minLength": 1 },
+        "code": {
+          "type": "string",
+          "enum": ["invalid", "auth", "forbidden", "missing", "conflict", "invalid_workflow", "throttle", "temporary"]
+        },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
         "requestId": { "type": "string", "minLength": 1 },

@@ -25,4 +25,21 @@ final class SecurityHeaders
         }
         return $headers;
     }
+
+    /** @return array<string, string> */
+    public static function forStatic(array $server, string $contentType): array
+    {
+        $headers = [
+            'Content-Type' => $contentType,
+            'X-Content-Type-Options' => 'nosniff',
+            'X-Frame-Options' => 'DENY',
+            'Referrer-Policy' => 'no-referrer',
+            'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+        ];
+        if (Cookies::requestIsHttps($server)) {
+            $headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+        }
+        return $headers;
+    }
 }

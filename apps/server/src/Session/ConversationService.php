@@ -178,6 +178,10 @@ final class ConversationService
             if ($worker === null || $this->workers->reachability($worker) !== 'online') {
                 throw new \InvalidArgumentException('rebind_requires_worker');
             }
+            $lastInventory = $this->inventory->lastInventoryUnix((string) $row['workspace_id']);
+            if ($lastInventory === null || (time() - $lastInventory) > 45) {
+                throw new \InvalidArgumentException('rebind_requires_inventory');
+            }
             $projectId = $row['project_id'] !== null ? (string) $row['project_id'] : null;
             $snapshot = $projectId === null
                 ? $this->globalSnapshot((string) $row['workspace_id'])

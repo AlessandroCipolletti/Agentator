@@ -51,17 +51,25 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
 
+  const applyHeartbeat = (heartbeat: Record<string, unknown>) => {
+    if (typeof heartbeat.epoch === "number" && heartbeat.epoch !== epoch) {
+      epoch = heartbeat.epoch;
+      journal.setInstallation(config.workerId, epoch, "epoch");
+    }
+    if (typeof heartbeat.nextPollIntervalMs === "number") {
+      suggestedPollMs = heartbeat.nextPollIntervalMs;
+    }
+  };
+
   const controlTimer = setInterval(() => {
     if (stopping) return;
     void (async () => {
       try {
-        await client.heartbeat({
-          start: false,
-          version: "0.0.0",
-          capabilities: ["heartbeat", "inventory", "fixture"],
-        });
         const control = await client.control(controlCursor);
         controlCursor = Number(control.nextCursor ?? controlCursor);
+        if (typeof control.nextPollIntervalMs === "number") {
+          suggestedPollMs = control.nextPollIntervalMs;
+        }
       } catch {
         // the main loop records poll failures
       }
@@ -76,6 +84,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     });
     epoch = Number(started.epoch ?? 1);
     journal.setInstallation(config.workerId, epoch, "started");
+    applyHeartbeat(started);
     console.log(`worker start: epoch ${epoch}`);
 
     await reconcile(client, journal, epoch);
@@ -91,9 +100,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           version: "0.0.0",
           capabilities: ["heartbeat", "inventory", "fixture"],
         });
-        if (typeof heartbeat.nextPollIntervalMs === "number") {
-          suggestedPollMs = heartbeat.nextPollIntervalMs;
-        }
+        applyHeartbeat(heartbeat);
         const control = await client.control(controlCursor);
         controlCursor = Number(control.nextCursor ?? controlCursor);
         if (typeof control.nextPollIntervalMs === "number") {
@@ -175,7 +182,6 @@ async function runCommand(options: {
     receipt: null,
   });
   await options.client.renew(options.command.id, options.command.fencingGeneration);
-  await options.client.control(0);
 
   const executed = executeFixtureCommand({
     type: options.command.type,
@@ -210,8 +216,14 @@ async function flushOutbox(client: ControlPlaneClient, journal: WorkerJournal, e
     pending.map((item) => item.payload),
   );
   const results = Array.isArray(response.results) ? response.results : [];
+  const byId = new Map<string, { accepted?: boolean; duplicate?: boolean }>();
+  for (const result of results) {
+    if (result && typeof result === "object" && typeof (result as { eventId?: unknown }).eventId === "string") {
+      byId.set((result as { eventId: string }).eventId, result as { accepted?: boolean; duplicate?: boolean });
+    }
+  }
   pending.forEach((item, index) => {
-    const result = results[index] as { accepted?: boolean; duplicate?: boolean } | undefined;
+    const result = byId.get(item.eventId) ?? (results[index] as { accepted?: boolean; duplicate?: boolean } | undefined);
     if (result?.accepted || result?.duplicate) {
       journal.ackEvent(item.eventId);
     }

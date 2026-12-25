@@ -232,6 +232,18 @@ final class InventoryService
         return $items;
     }
 
+    public function lastInventoryUnix(string $workspaceId): ?int
+    {
+        $statement = $this->pdo->prepare('SELECT last_inventory_at FROM workspaces WHERE id = :id');
+        $statement->execute(['id' => $workspaceId]);
+        $value = $statement->fetchColumn();
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        $unix = strtotime($value . ' UTC');
+        return $unix === false ? null : $unix;
+    }
+
     public function workspaceId(string $workerRowId): string
     {
         $statement = $this->pdo->prepare('SELECT id FROM workspaces WHERE worker_id = :worker_id');

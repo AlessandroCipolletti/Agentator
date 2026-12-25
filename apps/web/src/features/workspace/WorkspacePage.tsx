@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
 import { fetchChanges, fetchFolders, fetchProjectPage, fetchSessionPage, fetchWorkspace, patchProject, queueWorkspaceMutation, refreshWorkspace } from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
+import { sanitizeCloneUrl } from "../../security/urls";
 
 const CACHE_KEY = "agentator.workspace.cache";
 
@@ -345,7 +346,12 @@ export function WorkspacePage() {
         <button
           type="button"
           onClick={() => {
-            void queueWorkspaceMutation("clone", { destination, url: cloneUrl })
+            const safeUrl = sanitizeCloneUrl(cloneUrl);
+            if (!safeUrl) {
+              setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination.");
+              return;
+            }
+            void queueWorkspaceMutation("clone", { destination, url: safeUrl })
               .then(() => reload())
               .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
           }}

@@ -30,7 +30,7 @@ These facts describe the Mac used for Steps 01 and 03. They are not production-h
 | `memory_limit` | 128M |
 | `max_execution_time` | 0 (CLI unlimited) |
 | `max_file_uploads` | 20 |
-| Local MySQL / MariaDB server | Host CLI not installed. A throwaway Docker `mariadb:11` container was started on port 3307 for this check, then stopped. |
+| Local MySQL / MariaDB server | Host CLI not installed. Current local development uses Docker MariaDB on port 13370. An earlier Step 01 check used a throwaway container on port 3307. |
 | InnoDB / transactions | Local only: MariaDB `11.8.10`, InnoDB default, PHP PDO rollback left 0 rows, commit left 1 row. Production MySQL remains **not run**. |
 | Document root / rewrite routing | **Not run**. No product vhost exists. |
 | HTTPS on a product hostname | **Not run** |

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { nextPollDelayMs, fenceIsCurrent, payloadHash } from "../dist/control-plane/poll.js";
 import { executeFixtureCommand } from "../dist/execution/fixture.js";
@@ -211,4 +212,25 @@ test("process interlock rejects a second worker lock", () => {
   const release = acquireProcessLock(data);
   assert.throws(() => acquireProcessLock(data), /already holds the dispatch lock/);
   release();
+});
+
+test("lost ack leaves the outbox pending until an explicit ack", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-outbox-"));
+  const journal = new WorkerJournal(data);
+  journal.enqueueEvent("evt-lost", { eventId: "evt-lost", status: "succeeded" });
+  assert.equal(journal.pendingEvents().length, 1);
+  assert.equal(journal.pendingEvents()[0]?.eventId, "evt-lost");
+  journal.ackEvent("evt-lost");
+  assert.equal(journal.pendingEvents().length, 0);
+  journal.close();
+});
+
+test("worker runtime stays outbound and does not listen", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const runtime = readFileSync(join(root, "src/runtime.ts"), "utf8");
+  const client = readFileSync(join(root, "src/control-plane/client.ts"), "utf8");
+  assert.equal(/createServer|\.listen\(/.test(runtime), false);
+  assert.equal(/createServer|\.listen\(/.test(client), false);
+  assert.match(runtime, /client\.control\(controlCursor\)/);
+  assert.equal(runtime.includes("client.control(0)"), false);
 });

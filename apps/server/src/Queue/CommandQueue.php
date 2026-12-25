@@ -177,7 +177,7 @@ final class CommandQueue
 
     /**
      * @param array<string, mixed> $event
-     * @return array{accepted: bool, duplicate: bool, reason?: string}
+     * @return array{eventId: string, accepted: bool, duplicate: bool, reason?: string}
      */
     public function acceptEvent(string $workerRowId, int $epoch, array $event, bool $recovery = false): array
     {
@@ -187,39 +187,39 @@ final class CommandQueue
         $attempt = isset($event['attempt']) ? (int) $event['attempt'] : 0;
         $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : '';
         if ($eventId === '' || $commandId === '' || !in_array($status, ['succeeded', 'failed', 'rejected'], true)) {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
         }
 
         $dup = $this->pdo->prepare('SELECT 1 FROM worker_events WHERE worker_id = :worker_id AND event_id = :event_id');
         $dup->execute(['worker_id' => $workerRowId, 'event_id' => $eventId]);
         if ($dup->fetchColumn()) {
-            return ['accepted' => true, 'duplicate' => true];
+            return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => true];
         }
 
         $command = $this->find($commandId);
         if ($command === null || (string) $command['worker_id'] !== $workerRowId) {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'missing'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'missing'];
         }
         if (!$recovery && ((int) $command['fencing_generation'] !== $fence || (int) $command['attempts'] !== $attempt)) {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
         }
         if ($recovery && ((int) $command['fencing_generation'] < $fence || (int) $command['attempts'] < $attempt)) {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
         }
         if (!in_array((string) $command['status'], ['claimed', 'running', 'queued'], true)) {
             if (in_array((string) $command['status'], ['succeeded', 'failed', 'rejected'], true)) {
-                return ['accepted' => true, 'duplicate' => true];
+                return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => true];
             }
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
         }
         if (!$recovery && (string) $command['status'] === 'queued') {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
         }
 
         $worker = $this->pdo->prepare('SELECT epoch FROM workers WHERE id = :id');
         $worker->execute(['id' => $workerRowId]);
         if (!$recovery && (int) $worker->fetchColumn() !== $epoch) {
-            return ['accepted' => false, 'duplicate' => false, 'reason' => 'stale_epoch'];
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_epoch'];
         }
 
         $this->pdo->beginTransaction();
@@ -269,7 +269,7 @@ final class CommandQueue
             }
             throw $error;
         }
-        return ['accepted' => true, 'duplicate' => false];
+        return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => false];
     }
 
     /** @param list<array<string, mixed>> $receipts */

@@ -298,8 +298,8 @@ final class App
             if (isset($parsed['epoch']) && (int) $parsed['epoch'] !== (int) $worker['epoch']) {
                 return Envelope::failure('conflict', 'Worker epoch is stale', false, $requestId);
             }
-            if ($workers->reachability($worker) === 'offline') {
-                return Envelope::failure('conflict', 'Worker is offline', true, $requestId);
+            if ($workers->reachability($worker) !== 'online') {
+                return Envelope::failure('conflict', 'Worker is not online', true, $requestId);
             }
             $claimed = $queue->claim($workerId, (int) $worker['epoch'], $limit);
             return new ApiResult(

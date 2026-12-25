@@ -24,7 +24,7 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export type ApiError = {
-  code: ErrorCode | string;
+  code: ErrorCode;
   message: string;
   retryable: boolean;
   requestId: string;
@@ -150,7 +150,6 @@ export type ChangesData = {
 
 export type MutationGuard = {
   expectedRevision: number;
-  idempotencyKey: string;
 };
 
 export type ChangeCursor = {
@@ -191,6 +190,7 @@ export function isApiEnvelope(value: unknown): value is ApiEnvelope<unknown> {
     envelope.data === null &&
     !!error &&
     typeof error.code === "string" &&
+    (ERROR_CODES as readonly string[]).includes(error.code) &&
     typeof error.message === "string" &&
     typeof error.retryable === "boolean" &&
     typeof error.requestId === "string"

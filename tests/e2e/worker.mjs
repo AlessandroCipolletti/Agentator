@@ -130,6 +130,8 @@ try {
     if (succeeded) break;
   }
   assert.ok(succeeded, "offline fixture command executed after worker restart");
+  const listen = spawnSync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", String(workerProc.pid)], { encoding: "utf8" });
+  assert.equal((listen.stdout ?? "").trim(), "", "worker process opens no inbound listen socket");
   const receipt = JSON.parse(readFileSync(join(dataDir, "receipts", `${command.id}.json`), "utf8"));
   assert.equal(receipt.executed, true);
   assert.equal(receipt.message, "offline-once");
