@@ -1,0 +1,16 @@
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: agentator-mariadb
+    ports:
+      - "3307:3306"
+    environment:
+      MARIADB_DATABASE: agentator
+      MARIADB_USER: agentator
+      MARIADB_PASSWORD: local-dev-only
+      MARIADB_ROOT_PASSWORD: local-dev-root-only
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20

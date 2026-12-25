@@ -1,6 +1,6 @@
 # Deployment and host checklist
 
-Step 01 started the host checklist. Step 03 finishes it with the access that exists. Product implementation has not started. Unverified production deployment remains blocked for later deployment.
+Step 01 started the host checklist. Step 03 finishes it with the access that exists. Step 04 adds local development commands. Unverified production deployment remains blocked for later deployment.
 
 ## Access
 
@@ -71,6 +71,22 @@ If the host cannot support required PHP, security, or push, report the exact lim
 - iPhone/Web Push device proof: **not run**
 
 Local Mac checks do not clear those items.
+
+## Step 04 local development
+
+- `pnpm install`
+- `composer install --working-dir=apps/server`
+- Copy `.env.example` to a private `.env` and replace placeholders. Worker secrets may also live in `.env.local`.
+- `docker compose up -d` for local MariaDB on port 3307
+- Back up the database before applying migrations
+- `pnpm db:migrate`
+- `pnpm db:rollback` reverses the latest migration when a down file exists
+- `pnpm dev:server` for the PHP API on `127.0.0.1:8080`
+- `pnpm dev:web` for the Vite shell
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
+- Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
+
+Backup guidance: dump MySQL/MariaDB and copy private attachments before schema changes. Keep dumps outside the public document root. Do not store provider keys in backups.
 
 ## Push references rechecked
 

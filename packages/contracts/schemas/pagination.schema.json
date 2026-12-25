@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentator.local/schemas/pagination.schema.json",
+  "title": "CursorPage",
+  "type": "object",
+  "required": ["items", "nextCursor", "schemaVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "items": { "type": "array" },
+    "nextCursor": { "type": ["string", "null"] },
+    "schemaVersion": { "type": "integer", "const": 1 }
+  }
+}

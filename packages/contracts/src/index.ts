@@ -1,0 +1,129 @@
+export const API_PREFIX = "/api/v1";
+export const SCHEMA_VERSION = 1;
+export const JSON_BODY_MAX_BYTES = 65536;
+export const IDEMPOTENCY_HEADER = "Idempotency-Key";
+export const REQUEST_ID_HEADER = "X-Request-Id";
+export const DEFAULT_PAGE_SIZE = 50;
+export const MAX_PAGE_SIZE = 100;
+
+export const ERROR_CODES = [
+  "invalid",
+  "auth",
+  "forbidden",
+  "missing",
+  "conflict",
+  "invalid_workflow",
+  "throttle",
+  "temporary",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export type ApiError = {
+  code: ErrorCode | string;
+  message: string;
+  retryable: boolean;
+  requestId: string;
+  details?: Record<string, unknown>;
+};
+
+export type ApiSuccess<T> = {
+  ok: true;
+  data: T;
+  error: null;
+  requestId: string;
+  schemaVersion: number;
+};
+
+export type ApiFailure = {
+  ok: false;
+  data: null;
+  error: ApiError;
+  requestId: string;
+  schemaVersion: number;
+};
+
+export type ApiEnvelope<T> = ApiSuccess<T> | ApiFailure;
+
+export type HealthData = {
+  status: "ok" | "degraded";
+  schemaVersion: number;
+  database: "reachable" | "unreachable";
+  config: "ok" | "invalid";
+};
+
+export type CursorPage<T> = {
+  items: T[];
+  nextCursor: string | null;
+  schemaVersion: number;
+};
+
+export type MutationGuard = {
+  expectedRevision: number;
+  idempotencyKey: string;
+};
+
+export type ChangeCursor = {
+  after: string | null;
+  schemaVersion: number;
+};
+
+export const HTTP_ERROR_STATUS = {
+  invalid: 400,
+  auth: 401,
+  forbidden: 403,
+  missing: 404,
+  conflict: 409,
+  invalid_workflow: 422,
+  throttle: 429,
+  temporary: 503,
+} as const;
+
+export const MUTATION_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
+
+export function httpStatusFor(code: string): number {
+  return HTTP_ERROR_STATUS[code as ErrorCode] ?? 400;
+}
+
+export function isMutationMethod(method: string): boolean {
+  return (MUTATION_METHODS as readonly string[]).includes(method.toUpperCase());
+}
+
+export function isApiEnvelope(value: unknown): value is ApiEnvelope<unknown> {
+  if (!value || typeof value !== "object") return false;
+  const envelope = value as Record<string, unknown>;
+  if (typeof envelope.ok !== "boolean") return false;
+  if (typeof envelope.requestId !== "string" || envelope.requestId.length === 0) return false;
+  if (envelope.schemaVersion !== SCHEMA_VERSION) return false;
+  if (envelope.ok) return envelope.error === null && "data" in envelope;
+  const error = envelope.error as Record<string, unknown> | null;
+  return (
+    envelope.data === null &&
+    !!error &&
+    typeof error.code === "string" &&
+    typeof error.message === "string" &&
+    typeof error.retryable === "boolean" &&
+    typeof error.requestId === "string"
+  );
+}
+
+export function isCursorPage(value: unknown): value is CursorPage<unknown> {
+  if (!value || typeof value !== "object") return false;
+  const page = value as Record<string, unknown>;
+  return (
+    Array.isArray(page.items) &&
+    (page.nextCursor === null || typeof page.nextCursor === "string") &&
+    page.schemaVersion === SCHEMA_VERSION
+  );
+}
+
+export function isHealthData(value: unknown): value is HealthData {
+  if (!value || typeof value !== "object") return false;
+  const health = value as Record<string, unknown>;
+  return (
+    (health.status === "ok" || health.status === "degraded") &&
+    health.schemaVersion === SCHEMA_VERSION &&
+    (health.database === "reachable" || health.database === "unreachable") &&
+    (health.config === "ok" || health.config === "invalid")
+  );
+}

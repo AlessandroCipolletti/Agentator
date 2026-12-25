@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+use Agentator\Server\Auth\AuthMiddleware;
+use Agentator\Server\Auth\Ownership;
+use Agentator\Server\Http\App;
+use Agentator\Server\Http\Config;
+use Agentator\Server\Http\Envelope;
+use Agentator\Server\Http\HttpStatus;
+use Agentator\Server\Persistence\Database;
+use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Persistence\Migrator;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+$failures = 0;
+
+function expect(bool $condition, string $message): void
+{
+    global $failures;
+    if ($condition) {
+        echo "PASS {$message}\n";
+        return;
+    }
+    $failures++;
+    echo "FAIL {$message}\n";
+}
+
+$success = Envelope::success(['status' => 'ok'], 'req_test');
+expect($success['ok'] === true && $success['error'] === null && $success['schemaVersion'] === 1, 'success envelope');
+
+$error = Envelope::error('missing', 'Route not found', false, 'req_test');
+expect($error['ok'] === false && $error['data'] === null && $error['error']['code'] === 'missing', 'error envelope');
+expect(HttpStatus::forError('auth') === 401 && HttpStatus::forError('conflict') === 409, 'typed HTTP error map');
+
+$invalid = new Config(['APP_ENV' => 'local']);
+expect($invalid->isValid() === false, 'config fails closed when required keys are missing');
+
+$placeholder = new Config([
+    'APP_ENV' => 'local',
+    'APP_URL' => 'http://127.0.0.1:8080',
+    'APP_PASSWORD_HASH' => '<provision-securely>',
+    'DB_HOST' => '127.0.0.1',
+    'DB_PORT' => '3307',
+    'DB_NAME' => 'agentator',
+    'DB_USER' => 'agentator',
+    'DB_PASSWORD' => '<secret>',
+    'PRIVATE_STORAGE_PATH' => '<non-public-path>',
+    'AUTH_TTL_DAYS' => '14',
+    'VAPID_PUBLIC_KEY' => '<public>',
+    'VAPID_PRIVATE_KEY' => '<secret>',
+    'JSON_BODY_MAX_BYTES' => '65536',
+]);
+expect($placeholder->isValid() === false, 'config fails closed on example placeholders');
+
+expect(AuthMiddleware::browserAuthenticated() === false, 'browser auth stub rejects');
+expect(AuthMiddleware::workerAuthenticated() === false, 'worker auth stub rejects');
+expect(Ownership::isOwner('owner') === true && Ownership::isOwner('other') === false, 'single-owner check');
+expect((bool) preg_match('/^[0-9a-f-]{36}$/', Ids::uuid()), 'opaque uuid helper');
+
+$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+expect($config->isValid() === true, 'local .env is valid');
+
+if ($config->isValid()) {
+    expect(Database::ping($config) === true, 'database is reachable');
+    $migrator = new Migrator(Database::connect($config), $root . '/migrations');
+    $migrator->migrate();
+    expect($migrator->currentVersion() === '20261225_0001_schema_foundation', 'schema foundation migration applied');
+
+    $app = new App($config, $root . '/migrations');
+    $health = $app->handle('GET', '/api/v1/health');
+    expect($health->status === 200 && ($health->payload['ok'] ?? false) === true, 'health handler succeeds');
+    expect(!str_contains(json_encode($health->payload) ?: '', (string) $config->get('DB_PASSWORD')), 'health handler hides secrets');
+
+    $missing = $app->handle('GET', '/api/v1/sessions');
+    expect($missing->status === 401 && ($missing->payload['error']['code'] ?? '') === 'auth', 'browser routes fail closed without login');
+
+    $worker = $app->handle('POST', '/api/v1/worker/heartbeat', ['Idempotency-Key' => 'idemp_test']);
+    expect($worker->status === 401 && ($worker->payload['error']['code'] ?? '') === 'auth', 'worker routes fail closed without enrollment');
+
+    $noKey = $app->handle('POST', '/api/v1/sessions');
+    expect($noKey->status === 400 && ($noKey->payload['error']['code'] ?? '') === 'invalid', 'mutations require Idempotency-Key');
+
+    $badJson = $app->handle('POST', '/api/v1/sessions', [
+        'Content-Type' => 'application/json',
+        'Idempotency-Key' => 'idemp_test',
+    ], '{');
+    expect($badJson->status === 400, 'invalid JSON is rejected');
+
+    $oversized = $app->handle('POST', '/api/v1/health', [
+        'Content-Type' => 'application/json',
+        'Idempotency-Key' => 'idemp_test',
+    ], str_repeat('a', $config->jsonBodyMaxBytes() + 1));
+    expect($oversized->status === 400, 'oversized JSON is rejected');
+}
+
+exit($failures === 0 ? 0 : 1);

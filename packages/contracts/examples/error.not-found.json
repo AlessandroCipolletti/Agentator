@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "data": null,
+  "error": {
+    "code": "missing",
+    "message": "Route not found",
+    "retryable": false,
+    "requestId": "req_example_missing"
+  },
+  "requestId": "req_example_missing",
+  "schemaVersion": 1
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentator.local/schemas/health.schema.json",
+  "title": "HealthData",
+  "type": "object",
+  "required": ["status", "schemaVersion", "database", "config"],
+  "additionalProperties": false,
+  "properties": {
+    "status": { "enum": ["ok", "degraded"] },
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "database": { "enum": ["reachable", "unreachable"] },
+    "config": { "enum": ["ok", "invalid"] }
+  }
+}

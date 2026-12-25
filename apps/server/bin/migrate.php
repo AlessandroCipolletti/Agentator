@@ -1,0 +1,28 @@
+<?php
+
+declare(strict_types=1);
+
+use Agentator\Server\Http\Config;
+use Agentator\Server\Persistence\Database;
+use Agentator\Server\Persistence\Migrator;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+if (!$config->isValid()) {
+    fwrite(STDERR, "Config invalid: " . implode(', ', $config->missingRequired()) . PHP_EOL);
+    exit(1);
+}
+
+$migrator = new Migrator(Database::connect($config), $root . '/migrations');
+$rollback = in_array('--rollback', $argv, true);
+
+if ($rollback) {
+    $version = $migrator->rollbackLast();
+    echo $version === null ? "No migrations to roll back\n" : "Rolled back {$version}\n";
+    exit(0);
+}
+
+$applied = $migrator->migrate();
+echo $applied === [] ? "No pending migrations\n" : 'Applied: ' . implode(', ', $applied) . PHP_EOL;

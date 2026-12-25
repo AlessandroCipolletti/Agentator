@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "data": {
+    "status": "ok",
+    "schemaVersion": 1,
+    "database": "reachable",
+    "config": "ok"
+  },
+  "error": null,
+  "requestId": "req_example_health",
+  "schemaVersion": 1
+}

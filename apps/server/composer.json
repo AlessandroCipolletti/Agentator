@@ -1,0 +1,18 @@
+{
+  "name": "agentator/server",
+  "description": "Agentator PHP control plane",
+  "type": "project",
+  "require": {
+    "php": ">=8.2"
+  },
+  "autoload": {
+    "psr-4": {
+      "Agentator\\Server\\": "src/"
+    }
+  },
+  "scripts": {
+    "test": "php bin/test.php",
+    "serve": "php -S 127.0.0.1:8080 -t public public/router.php",
+    "migrate": "php bin/migrate.php"
+  }
+}

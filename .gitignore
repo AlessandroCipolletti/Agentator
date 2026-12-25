@@ -1,7 +1,12 @@
 node_modules/
+dist/
+coverage/
+vendor/
+.DS_Store
 .env
 .env.local
 *.log
+.phpunit.result.cache
 scripts/provider-smoke/evidence/*.json
 !scripts/provider-smoke/evidence/.gitkeep
 .step02-fixtures/
@@ -12,3 +17,7 @@ tests/fixtures/native-session-spike/evidence/*.json
 tests/fixtures/native-interaction-spike/evidence/*.json
 !tests/fixtures/native-interaction-spike/evidence/.gitkeep
 !tests/fixtures/native-interaction-spike/evidence/plan-artifact.md
+apps/web/dist/
+apps/worker/dist/
+packages/contracts/dist/
+apps/server/storage/

@@ -1,0 +1,148 @@
+:root {
+  color-scheme: light;
+  --bg: #f4f1ea;
+  --ink: #1d1a16;
+  --muted: #4a453e;
+  --line: #d7d0c4;
+  --accent: #0f5c4c;
+  --focus: #0b3d91;
+  --tap: 44px;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+body {
+  margin: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  background: var(--ink);
+  color: white;
+  padding: 8px 12px;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+}
+
+.topbar,
+.layout,
+.main,
+.nav {
+  padding: 16px;
+}
+
+.brand {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.brand-note,
+.main p {
+  color: var(--muted);
+}
+
+.layout {
+  display: grid;
+  gap: 16px;
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.nav-link {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.nav-link:focus-visible,
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+.main:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.nav-link.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.banner {
+  border: 1px solid var(--line);
+  background: white;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.banner-error {
+  border-color: #8a2b2b;
+}
+
+button {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 8px 12px;
+  font: inherit;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 10px 40px 10px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath fill='%231d1a16' d='M3 6l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+}
+
+@media (min-width: 800px) {
+  .layout {
+    grid-template-columns: 220px 1fr;
+  }
+
+  .nav {
+    flex-direction: column;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

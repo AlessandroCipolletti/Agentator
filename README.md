@@ -1,0 +1,60 @@
+# Agentator
+
+Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
+
+This repository is at Step 04: monorepo layout, local development, and shared contracts. Login, worker enrollment, inventory, chat, workflows, push, uploads, and dictation are later steps.
+
+## Requirements
+
+- Node.js 22.13+ and pnpm 10
+- PHP 8.2+ with PDO MySQL, openssl, JSON, mbstring
+- Composer
+- MySQL 8+ or MariaDB with InnoDB
+- Docker is optional and only for local MariaDB. Production does not require Docker or Node.
+
+## Local setup
+
+```bash
+pnpm install
+composer install --working-dir=apps/server
+cp .env.example .env
+# Replace every <placeholder> with local private values. Keep .env out of any public document root.
+docker compose up -d
+pnpm db:migrate
+pnpm dev:server
+pnpm dev:web
+```
+
+The Vite dev server proxies `/api` to `http://127.0.0.1:8080`. Worker secrets may also be placed in a private `.env.local`.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `pnpm install` | Install JS workspace dependencies |
+| `pnpm dev:web` | Vite development server |
+| `pnpm build:web` | Production static SPA build |
+| `pnpm dev:server` | Local PHP API on `127.0.0.1:8080` |
+| `pnpm db:migrate` | Apply versioned migrations |
+| `pnpm db:rollback` | Roll back the latest migration |
+| `pnpm worker:start` | Step 04 no-op worker CLI; exits cleanly |
+| `pnpm worker:check` | Validate worker config; fails closed on missing placeholders |
+| `pnpm lint` | Lint web, worker, and contracts |
+| `pnpm typecheck` | Typecheck web, worker, and contracts |
+| `pnpm test` | Unit, server, and PHP-to-TypeScript smoke tests |
+| `pnpm build` | Build web, worker, and contracts |
+| `pnpm lint && pnpm typecheck && pnpm test && pnpm build` | CI-friendly check |
+
+## Production upload
+
+1. Build the SPA locally with `pnpm build:web`.
+2. Upload `apps/web/dist` as static assets.
+3. Upload `apps/server` with `vendor/` built locally if the host has no Composer.
+4. Point the document root at `apps/server/public` plus the static assets, or serve the SPA from the same public root with rewrite routing.
+5. Keep `.env`, private storage, logs, source, and DB backups outside the public document root.
+6. Back up MySQL and private storage before migrations.
+7. Do not deploy automatically. Production host checks remain blocked until access exists.
+
+## Non-goals
+
+No code editor, live diff viewer, terminal emulator, debug UI, real-time tool transcript, native mobile app, multi-user accounts, payments, hosted agents, public sharing, or provider marketplace. Grok Build only. No Auto Plan seed.

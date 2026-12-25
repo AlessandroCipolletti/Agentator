@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "data": {
+    "items": [],
+    "nextCursor": null,
+    "schemaVersion": 1
+  },
+  "error": null,
+  "requestId": "req_example_page",
+  "schemaVersion": 1
+}

@@ -384,3 +384,118 @@ None.
 ### Next
 
 Wait for the owner. Step 04 is monorepo, local development, and shared contracts. Do not start product UI until the owner accepts this sign-off.
+
+## Step 04 — Monorepo, local development and shared contracts
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 03 PASS.  
+Scope completed: monorepo layout, lockfiles, Vite React shell, PHP `/api/v1` foundation, shared contracts, MariaDB migrations, health endpoint, placeholder routes, sample env, ADRs, documented commands. A later gap-fill encoded the remaining standing API rules, fail-closed config, worker check, and accessible loading/error/focus behavior.  
+Out of scope and not started: login, worker enrollment, inventory, chat, workflows, push, uploads, dictation, native adapter execution, Auto Plan seeds, production deploy.
+
+PASS here means the Step 04 exit gate was met. This step does not prove native provider behavior and did not call Grok.
+
+### Commands and results
+
+```bash
+pnpm install
+composer install --working-dir=apps/server
+docker compose up -d
+pnpm db:migrate
+pnpm db:rollback
+pnpm db:migrate
+pnpm lint
+pnpm typecheck
+pnpm build
+pnpm test
+pnpm --filter @agentator/web build
+pnpm --filter @agentator/web test
+pnpm --filter @agentator/worker build
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/contracts build
+pnpm --filter @agentator/contracts test
+php apps/server/bin/test.php
+node tests/e2e/smoke.mjs
+pnpm worker:check
+pnpm worker:start
+pnpm ci
+pnpm dev:server
+pnpm dev:web
+curl -sS -D - http://127.0.0.1:8080/api/v1/health
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/v1/sessions
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test` succeeded after the gap-fill.
+- Independent web build/test: Vite production build succeeded; 3 web tests passed.
+- Independent worker build/test: TypeScript emit succeeded; 3 worker tests passed.
+- Independent contracts build/test: 6 contract tests passed, including pagination, mutation guards, and the HTTP error map.
+- Independent PHP tests: 19 checks passed, including fail-closed placeholders, auth stubs, Idempotency-Key, invalid JSON, oversized JSON, and secret-free health.
+- `pnpm worker:check` loaded private local env, reported `config present`, and exited 0. Placeholder worker keys fail closed with exit 1.
+- `pnpm worker:start` exited 0 as a Step 04 no-op CLI.
+
+### Migrations
+
+Local MariaDB 11 in Docker on port 3307. Production does not require Docker.
+
+- `pnpm db:rollback` rolled back `20261225_0001_schema_foundation`.
+- `pnpm db:migrate` reapplied it.
+- A later `pnpm db:migrate` reported no pending migrations.
+- Runner table: `schema_migrations`. Foundation table: `schema_meta`. No auth, session, workflow, or notification tables.
+- Backup-before-migrate guidance is in `docs/deployment.md`.
+
+### Health and smoke test
+
+`GET /api/v1/health` returned HTTP 200 and `X-Request-Id`:
+
+```json
+{"ok":true,"data":{"status":"ok","schemaVersion":1,"database":"reachable","config":"ok"},"error":null,"requestId":"req_07cb9af2a4451450","schemaVersion":1}
+```
+
+The response contained no database password or other secret. `GET /api/v1/sessions` returned HTTP 401. Oversized JSON returned HTTP 400. The PHP-to-TypeScript smoke test passed, including the 401 fail-closed route and oversized body.
+
+### UI routes checked
+
+Browser verification used `http://localhost:5173/` with `pnpm dev:server` and `pnpm dev:web`.
+
+Desktop and a 390×844 viewport:
+
+- Login, Workspace, Project, Conversation, Inbox, Workflows, Settings
+- Route titles such as `Settings · Agentator`
+- Retrying health after a PHP restart showed `Loading settings …`, then recovered
+- Settings reported `API health: ok; database reachable; config ok`
+- Stopping PHP produced the accessible error banner and Retry health check
+- Unknown routes showed the accessible error page and a return link
+- Nav tap targets measured 44px high
+- No login form, transcript, inventory, or workflow data
+
+Select chevron CSS is present for later screens: `appearance: none`, right padding 40px, chevron inset `right 12px center`.
+
+### Secret scan
+
+- `.env` is gitignored and was not staged.
+- `.env.example` contains placeholders only.
+- `apps/web/dist` and `apps/server/public` contained no local DB password, password hash, or VAPID private key.
+- `compose.yaml` contains local-only MariaDB development passwords for the optional throwaway container. Those are not production secrets.
+
+### Remaining limitations
+
+- Login, CSRF, password verification, and worker enrollment are Step 05.
+- Worker CLI does not poll, enroll, or call Grok.
+- Auth middleware stubs reject browser and worker credentials. They do not fake a successful login.
+- Idempotency storage, cursor pagination endpoints, and product tables are later steps. The contracts and mutation header check exist now.
+- Production PHP/MySQL/HTTPS/private storage/cron and iPhone push remain unverified from Steps 01–03.
+- Automated Tab traversal in the Cursor browser tab previously did not move focus because `document.hasFocus()` was false. Native links remain tabbable, skip-to-content is present, route changes focus `#main`, and focus outlines are styled.
+
+### Tests not run
+
+- Real-provider / Grok calls
+- Login or enrollment flows
+- Production host checks
+- iPhone push
+- Commit of this step (owner authorization required)
+
+### Next
+
+Wait for the owner. Step 05 is auth and worker enrollment. Do not start login until the owner accepts this receipt.
