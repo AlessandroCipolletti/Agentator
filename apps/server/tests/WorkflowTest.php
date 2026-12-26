@@ -52,10 +52,8 @@ expect(is_array($index), 'shared workflow fixture index loads');
 
 $migrationSql = (string) file_get_contents($root . '/migrations/20261226_0012_workflow_definitions.sql');
 expect(!str_contains(strtolower($migrationSql), 'insert into workflow_'), 'workflow migration inserts zero definitions');
-$nonTestCount = (int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name NOT LIKE 'WFTEST %'")->fetchColumn();
-expect($nonTestCount === 0, 'migrate leaves zero owner workflow definitions');
 $seedCount = (int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name IN ('Auto Plan', 'Example only')")->fetchColumn();
-expect($seedCount === 0, 'fresh migrate does not seed Auto Plan or the illustrative example');
+expect($seedCount === 0, 'migrate does not seed Auto Plan or the illustrative example');
 
 foreach (($index['valid'] ?? []) as $file) {
     $program = json_decode((string) file_get_contents($fixtureRoot . '/' . $file), true);

@@ -3,8 +3,16 @@ export {
   WORKFLOW_MAX_JSON_BYTES,
   WORKFLOW_MAX_BLOCKS,
   WORKFLOW_MAX_NESTING,
+  WORKFLOW_MAX_EXPR_DEPTH,
+  WORKFLOW_MAX_TEMPLATE,
+  WORKFLOW_MAX_INPUTS,
+  WORKFLOW_MAX_NAME,
+  WORKFLOW_MAX_DESCRIPTION,
+  WORKFLOW_MAX_LABEL,
+  WORKFLOW_MAX_ATTACHMENTS,
   WORKFLOW_BUILTINS,
   WORKFLOW_BLOCK_TYPES,
+  WORKFLOW_LOOP_FIELDS,
   emptyWorkflowDraft,
   validateWorkflowProgram,
 } from "./workflow.js";
@@ -618,4 +626,110 @@ export function isNotificationRecord(value: unknown): value is NotificationRecor
 
 export function isNotificationPage(value: unknown): value is CursorPage<NotificationRecord> {
   return isCursorPage(value);
+}
+
+export type WorkflowInput = {
+  name: string;
+  type: "string" | "bool" | "number" | "array" | "object";
+  required: boolean;
+  default?: unknown;
+};
+
+export type WorkflowProgram = {
+  schemaVersion: number;
+  name?: string;
+  description?: string;
+  inputs: WorkflowInput[];
+  blocks: Array<Record<string, unknown>>;
+};
+
+export type WorkflowDefinition = {
+  id: string;
+  name: string;
+  description: string | null;
+  currentVersion: number;
+  enabled: boolean;
+  archived: boolean;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  draft?: WorkflowProgram;
+};
+
+export type WorkflowVersionRecord = {
+  definitionId: string;
+  version: number;
+  schemaVersion: number;
+  program: WorkflowProgram;
+  createdAt: string;
+};
+
+export type WorkflowExport = {
+  schemaVersion: number;
+  definitionId: string;
+  source: "draft" | "version";
+  version: number;
+  program: WorkflowProgram;
+};
+
+export type NativeComposerSelection = {
+  kind: "native";
+  mode: string;
+};
+
+export type WorkflowComposerSelection = {
+  kind: "workflow";
+  definitionId: string;
+  version: number;
+};
+
+export type ComposerSelection = NativeComposerSelection | WorkflowComposerSelection;
+
+export function isWorkflowDefinition(value: unknown): value is WorkflowDefinition {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return (
+    typeof data.id === "string" &&
+    typeof data.name === "string" &&
+    typeof data.currentVersion === "number" &&
+    typeof data.enabled === "boolean" &&
+    typeof data.archived === "boolean" &&
+    typeof data.revision === "number"
+  );
+}
+
+export function isWorkflowPage(value: unknown): value is CursorPage<WorkflowDefinition> {
+  return isCursorPage(value);
+}
+
+export function isWorkflowVersionRecord(value: unknown): value is WorkflowVersionRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.definitionId === "string" && typeof data.version === "number" && !!data.program && typeof data.program === "object";
+}
+
+export function isWorkflowExport(value: unknown): value is WorkflowExport {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.definitionId === "string" && (data.source === "draft" || data.source === "version") && !!data.program;
+}
+
+export function isWorkflowDeleted(value: unknown): value is { deleted: true; id: string } {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return data.deleted === true && typeof data.id === "string";
+}
+
+export function encodeComposerSelection(selection: ComposerSelection): string {
+  return selection.kind === "native" ? `native:${selection.mode}` : `workflow:${selection.definitionId}:${selection.version}`;
+}
+
+export function decodeComposerSelection(value: string): ComposerSelection | null {
+  if (value.startsWith("native:")) {
+    const mode = value.slice("native:".length);
+    return mode === "" ? null : { kind: "native", mode };
+  }
+  const match = /^workflow:([0-9a-f-]{36}):([1-9][0-9]*)$/i.exec(value);
+  if (!match) return null;
+  return { kind: "workflow", definitionId: match[1] ?? "", version: Number(match[2]) };
 }

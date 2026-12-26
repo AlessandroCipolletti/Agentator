@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { decodeComposerSelection, encodeComposerSelection, validateWorkflowProgram } from "../../../packages/contracts/dist/index.js";
+import { defaultParamValues, publishedInputs, validateWorkflowParams } from "../src/features/workflows/params.ts";
+import { asProgram } from "../src/features/workflows/program.ts";
+import { allocateBlockId, defaultBlock, deleteBlock, insertBlock, moveBlock, updateBlock, variablesAt } from "../src/features/workflows/tree.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("composer selection keeps native mode ids distinct from workflow ids", () => {
+  const native = encodeComposerSelection({ kind: "native", mode: "agent" });
+  const workflow = encodeComposerSelection({
+    kind: "workflow",
+    definitionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    version: 2,
+  });
+  assert.equal(native, "native:agent");
+  assert.equal(workflow, "workflow:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:2");
+  assert.deepEqual(decodeComposerSelection(native), { kind: "native", mode: "agent" });
+  assert.deepEqual(decodeComposerSelection(workflow), {
+    kind: "workflow",
+    definitionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    version: 2,
+  });
+  assert.equal(decodeComposerSelection("agent"), null);
+});
+
+test("block tree insert, move, and delete work without drag and drop", () => {
+  let blocks = [];
+  const first = defaultBlock("prompt", allocateBlockId(blocks, "prompt"));
+  blocks = insertBlock(blocks, [], 0, first);
+  const second = defaultBlock("prompt", allocateBlockId(blocks, "prompt"));
+  blocks = insertBlock(blocks, [], 1, second);
+  const third = defaultBlock("approval", allocateBlockId(blocks, "approval"));
+  blocks = insertBlock(blocks, [], 2, third);
+  assert.deepEqual(
+    blocks.map((block) => block.id),
+    ["p1", "p2", "a1"],
+  );
+  blocks = moveBlock(blocks, [{ key: "blocks", index: 2 }], -1);
+  assert.deepEqual(
+    blocks.map((block) => block.id),
+    ["p1", "a1", "p2"],
+  );
+  blocks = updateBlock(blocks, [{ key: "blocks", index: 0 }], { template: "Plan {{userPrompt}}" });
+  assert.equal(blocks[0]?.template, "Plan {{userPrompt}}");
+  blocks = deleteBlock(blocks, [{ key: "blocks", index: 1 }]);
+  assert.deepEqual(
+    blocks.map((block) => block.id),
+    ["p1", "p2"],
+  );
+});
+
+test("nested loop and condition editors keep child blocks", () => {
+  let blocks = [defaultBlock("for_each", "l1")];
+  blocks = insertBlock(blocks, [{ key: "blocks", index: 0 }], 0, defaultBlock("prompt", "p1"));
+  blocks = insertBlock(blocks, [], 1, defaultBlock("if", "i1"));
+  blocks = insertBlock(blocks, [{ key: "then", index: 1 }], 0, defaultBlock("approval", "a1"));
+  blocks = insertBlock(blocks, [{ key: "else", index: 1 }], 0, defaultBlock("discover_files", "d1"));
+  blocks = insertBlock(blocks, [], 2, defaultBlock("set_variable", "v1"));
+  const program = asProgram({ schemaVersion: 1, name: "Nested", inputs: [], blocks }, "Nested");
+  const result = validateWorkflowProgram(program);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+  assert.equal(blocks[0]?.blocks?.[0]?.id, "p1");
+  assert.equal(blocks[1]?.then?.[0]?.id, "a1");
+  assert.equal(blocks[1]?.else?.[0]?.id, "d1");
+  assert.ok(variablesAt(program, [{ key: "then", index: 1 }, { key: "then", index: 0 }]).includes("userPrompt"));
+});
+
+test("workflow parameter form validates required types and defaults", () => {
+  const inputs = publishedInputs({
+    inputs: [
+      { name: "topic", type: "string", required: true },
+      { name: "count", type: "number", required: false, default: 2 },
+    ],
+  });
+  const defaults = defaultParamValues(inputs);
+  assert.equal(defaults.topic, "");
+  assert.equal(defaults.count, "2");
+  assert.equal(validateWorkflowParams(inputs, defaults).some((issue) => issue.name === "topic"), true);
+  assert.equal(validateWorkflowParams(inputs, { topic: "auth", count: "2" }).length, 0);
+  assert.equal(validateWorkflowParams(inputs, { topic: "auth", count: "nope" }).some((issue) => issue.name === "count"), true);
+  const requiredDefault = publishedInputs({
+    inputs: [{ name: "topic", type: "string", required: true, default: "sample topic" }],
+  });
+  assert.equal(defaultParamValues(requiredDefault).topic, "sample topic");
+  assert.equal(validateWorkflowParams(requiredDefault, { topic: "" }).some((issue) => issue.name === "topic"), true);
+});
+
+test("insert before places a block at the chosen index", () => {
+  let blocks = [defaultBlock("prompt", "p1"), defaultBlock("prompt", "p2")];
+  blocks = insertBlock(blocks, [], 1, defaultBlock("approval", "a1"));
+  assert.deepEqual(
+    blocks.map((block) => block.id),
+    ["p1", "a1", "p2"],
+  );
+});
+
+test("workflow screens and composer expose authoring without simulated execution", async () => {
+  const list = await readFile(resolve(root, "src/features/workflows/WorkflowsPage.tsx"), "utf8");
+  const editor = await readFile(resolve(root, "src/features/workflows/WorkflowEditorPage.tsx"), "utf8");
+  const blocks = await readFile(resolve(root, "src/features/workflows/BlockEditor.tsx"), "utf8");
+  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const app = await readFile(resolve(root, "src/app/App.tsx"), "utf8");
+  const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
+  assert.match(list, /no predefined workflow/);
+  assert.match(list, /Create workflow/);
+  assert.match(list, /No workflow definitions yet/);
+  assert.match(editor, /Save draft/);
+  assert.match(editor, /Publish/);
+  assert.match(editor, /Version history/);
+  assert.match(editor, /Duplicate/);
+  assert.match(editor, /Disable/);
+  assert.match(editor, /Archive/);
+  assert.match(editor, /expectedRevision/);
+  assert.match(editor, /another client/);
+  assert.match(blocks, /Insert/);
+  assert.match(blocks, /Insert before/);
+  assert.match(blocks, /Move up/);
+  assert.match(blocks, /Delete block/);
+  assert.match(blocks, /Add attachment expression/);
+  assert.match(blocks, /Expected artifacts/);
+  assert.match(blocks, /Require contiguous numeric indexes/);
+  assert.match(blocks, /Export variables/);
+  assert.match(blocks, /Bounded expression/);
+  assert.match(blocks, /approval/);
+  assert.match(blocks, /discover_files/);
+  assert.match(blocks, /for_each/);
+  assert.match(blocks, /Application approval gate/);
+  assert.match(blocks, /Wait for the owner/);
+  assert.match(session, /native:/);
+  assert.match(session, /workflow/);
+  assert.match(session, /Start workflow/);
+  assert.match(session, /entityType === "workflow"/);
+  assert.match(session, /chooseSeqRef/);
+  assert.match(editor, /Reload workflow/);
+  assert.match(list, /No workflow definitions match this search/);
+  assert.match(session, /unavailable until the interpreter exists/);
+  assert.match(session, /No run was created/);
+  assert.equal(session.includes("workflow_unsupported"), false);
+  assert.match(app, /WorkflowsPage/);
+  assert.match(app, /WorkflowEditorPage/);
+  assert.match(client, /\/api\/v1\/workflows/);
+  assert.match(client, /IDEMPOTENCY_HEADER/);
+  assert.match(client, /createWorkflow/);
+});

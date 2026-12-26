@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { CapabilityCatalogue, InteractionRecord, ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
+import {
+  decodeComposerSelection,
+  encodeComposerSelection,
+  type CapabilityCatalogue,
+  type InteractionRecord,
+  type ProjectRecord,
+  type SessionQueue,
+  type SessionRecord,
+  type TranscriptMessage,
+  type WorkflowDefinition,
+  type WorkflowInput,
+  type WorkspaceData,
+} from "@agentator/contracts";
 import {
   cancelSession,
   createSession,
@@ -11,6 +23,8 @@ import {
   fetchConversation,
   fetchProject,
   fetchQueue,
+  fetchWorkflowVersion,
+  fetchWorkflows,
   fetchWorkspace,
   patchSession,
   approveDirtyBaseline,
@@ -19,6 +33,7 @@ import {
   sendMessage,
 } from "../../api/client";
 import { InteractionCards } from "../interactions";
+import { defaultParamValues, publishedInputs, validateWorkflowParams } from "../workflows";
 
 const DRAFT_PREFIX = "agentator.draft.";
 
@@ -48,6 +63,11 @@ export function SessionPage() {
   const [draft, setDraft] = useState("");
   const [modelId, setModelId] = useState("grok-4.7");
   const [mode, setMode] = useState("agent");
+  const [modeChoice, setModeChoice] = useState("native:agent");
+  const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
+  const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
+  const [workflowInputs, setWorkflowInputs] = useState<WorkflowInput[]>([]);
+  const [workflowParams, setWorkflowParams] = useState<Record<string, string>>({});
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
@@ -58,6 +78,7 @@ export function SessionPage() {
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
   const cursorRef = useRef(0);
   const composerSessionRef = useRef<string | null>(null);
+  const chooseSeqRef = useRef(0);
   const loadedTitleRef = useRef("");
 
   const createProjectId = search.get("projectId");
@@ -69,7 +90,11 @@ export function SessionPage() {
     loadedTitleRef.current = loaded.title;
     if (composerSessionRef.current !== loaded.id) {
       composerSessionRef.current = loaded.id;
-      setMode(loaded.mode === "plan" ? "plan" : "agent");
+      const nextMode = loaded.mode === "plan" ? "plan" : "agent";
+      setMode(nextMode);
+      setModeChoice(`native:${nextMode}`);
+      setWorkflowInputs([]);
+      setWorkflowParams({});
       setModelId(loaded.model && loaded.model !== "" ? loaded.model : "grok-4.7");
     }
     if (loaded.projectId) {
@@ -100,18 +125,35 @@ export function SessionPage() {
           setCatalogue(next);
         })
         .catch(() => undefined);
+      void fetchWorkflows("enabled=1&archive=active")
+        .then((items) => {
+          setWorkflows(items.filter((item) => item.enabled && !item.archived && item.currentVersion > 0));
+          setWorkflowsLoaded(true);
+        })
+        .catch(() => undefined);
     };
     void loadWorkspace();
+    const workflowCursor = { current: 0 };
     const timer = window.setInterval(() => {
-      if (!document.hidden) void loadWorkspace();
-    }, 4000);
+      if (document.hidden) return;
+      void loadWorkspace();
+      void fetchChanges(workflowCursor.current)
+        .then((changes) => {
+          workflowCursor.current = changes.nextCursor;
+          if (changes.items.some((item) => item.entityType === "workflow") || changes.resyncRequired) return loadWorkspace();
+          return undefined;
+        })
+        .catch(() => loadWorkspace());
+    }, 2500);
     const onVisible = () => {
       if (document.visibilityState === "visible") void loadWorkspace();
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
   }, []);
 
@@ -213,8 +255,57 @@ export function SessionPage() {
     }
   }
 
+  const selected = decodeComposerSelection(modeChoice);
+  const workflowSelected = selected?.kind === "workflow";
+  const paramIssues = workflowSelected ? validateWorkflowParams(workflowInputs, workflowParams) : [];
+
+  useEffect(() => {
+    if (selected?.kind !== "workflow" || !workflowsLoaded) return;
+    const current = workflows.find((item) => item.id === selected.definitionId);
+    if (!current) {
+      setModeChoice("native:agent");
+      setMode("agent");
+      setWorkflowInputs([]);
+      setWorkflowParams({});
+      setError("The selected workflow is no longer available in the composer.");
+      return;
+    }
+    if (current.currentVersion !== selected.version) {
+      void chooseMode(encodeComposerSelection({ kind: "workflow", definitionId: current.id, version: current.currentVersion }));
+    }
+  }, [workflows, workflowsLoaded, selected?.kind, selected?.kind === "workflow" ? selected.definitionId : "", selected?.kind === "workflow" ? selected.version : 0]);
+
+  async function chooseMode(value: string) {
+    const seq = ++chooseSeqRef.current;
+    setModeChoice(value);
+    const next = decodeComposerSelection(value);
+    if (!next || next.kind === "native") {
+      setMode(next?.kind === "native" ? next.mode : "agent");
+      setWorkflowInputs([]);
+      setWorkflowParams({});
+      return;
+    }
+    try {
+      const published = await fetchWorkflowVersion(next.definitionId, next.version);
+      if (seq !== chooseSeqRef.current) return;
+      const inputs = publishedInputs(published.program);
+      setWorkflowInputs(inputs);
+      setWorkflowParams(defaultParamValues(inputs));
+      setError(null);
+    } catch {
+      if (seq !== chooseSeqRef.current) return;
+      setWorkflowInputs([]);
+      setWorkflowParams({});
+      setError("The selected workflow version could not be loaded.");
+    }
+  }
+
   async function send(nextModel = modelId, nextMode = mode) {
     if (!session || sending || draft.trim() === "") return;
+    if (workflowSelected) {
+      setError("Workflow execution is unavailable until the interpreter exists. No run was created.");
+      return;
+    }
     if (session.state === "awaiting_plan_review" && nextMode === "agent") {
       setError("Plan Mode stays until the native plan review is answered (plan_review_pending).");
       return;
@@ -590,11 +681,7 @@ export function SessionPage() {
               event.preventDefault();
               const form = event.currentTarget;
               const modelField = form.elements.namedItem("model");
-              const modeField = form.elements.namedItem("mode");
-              void send(
-                modelField instanceof HTMLSelectElement ? modelField.value : modelId,
-                modeField instanceof HTMLSelectElement ? modeField.value : mode,
-              );
+              void send(modelField instanceof HTMLSelectElement ? modelField.value : modelId, mode);
             }}
           >
             <label>
@@ -610,11 +697,7 @@ export function SessionPage() {
                     event.preventDefault();
                     const form = event.currentTarget.form;
                     const modelField = form?.elements.namedItem("model");
-                    const modeField = form?.elements.namedItem("mode");
-                    void send(
-                      modelField instanceof HTMLSelectElement ? modelField.value : modelId,
-                      modeField instanceof HTMLSelectElement ? modeField.value : mode,
-                    );
+                    void send(modelField instanceof HTMLSelectElement ? modelField.value : modelId, mode);
                   }
                 }}
               />
@@ -633,25 +716,83 @@ export function SessionPage() {
               </select>
             </label>
             <label>
-              Native mode
-              <select name="mode" value={mode} onChange={(event) => setMode(event.target.value)}>
-                {(catalogue?.modes ?? [{ id: "agent" }, { id: "plan" }]).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.id}
-                  </option>
-                ))}
-                {catalogue && !catalogue.modes.some((item) => item.id === mode) ? (
-                  <option value={mode}>{mode}</option>
-                ) : null}
+              Mode
+              <select name="mode" value={modeChoice} onChange={(event) => void chooseMode(event.target.value)}>
+                <optgroup label="Native modes">
+                  {(catalogue?.modes ?? [{ id: "agent" }, { id: "plan" }]).map((item) => (
+                    <option key={`native:${item.id}`} value={`native:${item.id}`}>
+                      {item.id} · native
+                    </option>
+                  ))}
+                  {catalogue && !catalogue.modes.some((item) => item.id === mode) && !workflowSelected ? (
+                    <option value={`native:${mode}`}>{mode} · native</option>
+                  ) : null}
+                </optgroup>
+                <optgroup label="Custom workflows">
+                  {workflows.map((item) => (
+                    <option key={item.id} value={encodeComposerSelection({ kind: "workflow", definitionId: item.id, version: item.currentVersion })}>
+                      {item.name} · workflow
+                    </option>
+                  ))}
+                  {selected?.kind === "workflow" && !workflows.some((item) => item.id === selected.definitionId && item.currentVersion === selected.version) ? (
+                    <option value={modeChoice}>
+                      Selected workflow · workflow
+                    </option>
+                  ) : null}
+                </optgroup>
               </select>
             </label>
+            {workflowSelected && selected?.kind === "workflow" ? (
+              <section className="stack">
+                <p>
+                  Custom workflow {selected.definitionId} version {selected.version}. Native mode ids and workflow ids stay distinct even if labels
+                  collide.
+                </p>
+                <p>Input context uses the composer prompt as userPrompt. Declared inputs are validated before start.</p>
+                {workflowInputs.length === 0 ? <p>This workflow declares no extra inputs.</p> : null}
+                {workflowInputs.map((input) => (
+                  <label key={input.name}>
+                    {input.name} ({input.type}
+                    {input.required ? ", required" : ""})
+                    {input.type === "bool" ? (
+                      <select
+                        value={workflowParams[input.name] ?? "false"}
+                        onChange={(event) => setWorkflowParams((current) => ({ ...current, [input.name]: event.target.value }))}
+                      >
+                        <option value="true">true</option>
+                        <option value="false">false</option>
+                      </select>
+                    ) : (
+                      <input
+                        value={workflowParams[input.name] ?? ""}
+                        onChange={(event) => setWorkflowParams((current) => ({ ...current, [input.name]: event.target.value }))}
+                      />
+                    )}
+                  </label>
+                ))}
+                {paramIssues.length > 0 ? (
+                  <ul>
+                    {paramIssues.map((issue) => (
+                      <li key={issue.name}>{issue.message}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>Declared inputs match the required types.</p>
+                )}
+                <p>Allowed actions stay within this session and the frozen project scope. Workflow execution cannot change credential or project scope.</p>
+                <button type="button" disabled>
+                  Start workflow
+                </button>
+                <p>Workflow execution is unavailable until the interpreter exists. No run was created and no progress is simulated.</p>
+              </section>
+            ) : null}
             <label>
               Speed
               <select value="standard" disabled>
                 <option value="standard">standard</option>
               </select>
             </label>
-            {catalogue && (!catalogue.models.some((item) => item.id === modelId) || !catalogue.modes.some((item) => item.id === mode)) ? (
+            {catalogue && (!catalogue.models.some((item) => item.id === modelId) || (!workflowSelected && !catalogue.modes.some((item) => item.id === mode))) ? (
               <p role="alert">The selected model or mode is not available (unsupported_capability).</p>
             ) : null}
             {catalogue?.limitations?.length ? <p>Capability limits: {catalogue.limitations.join("; ")}</p> : null}
@@ -662,6 +803,7 @@ export function SessionPage() {
                   sending ||
                   draft.trim() === "" ||
                   session.archivedAt !== null ||
+                  workflowSelected ||
                   (session.state === "awaiting_plan_review" && mode === "agent")
                 }
               >

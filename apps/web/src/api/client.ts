@@ -21,6 +21,11 @@ import {
   isSessionRecord,
   isTranscriptPage,
   isWorkspaceData,
+  isWorkflowDefinition,
+  isWorkflowDeleted,
+  isWorkflowExport,
+  isWorkflowPage,
+  isWorkflowVersionRecord,
   type AuthDevicesData,
   type AuthSessionData,
   type CapabilityCatalogue,
@@ -37,6 +42,9 @@ import {
   type SessionRecord,
   type TranscriptMessage,
   type WorkspaceData,
+  type WorkflowDefinition,
+  type WorkflowExport,
+  type WorkflowVersionRecord,
 } from "@agentator/contracts";
 
 let csrfToken: string | null = null;
@@ -331,6 +339,63 @@ export async function fetchNotifications(unread = false): Promise<NotificationRe
 
 export async function markNotificationRead(id: string): Promise<NotificationRecord> {
   return mutateJson(`/api/v1/notifications/${id}/read`, {}, isNotificationRecord);
+}
+
+export async function fetchWorkflowPage(query: string): Promise<CursorPage<WorkflowDefinition>> {
+  const response = await fetch(`/api/v1/workflows?${query}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowPage);
+}
+
+export async function fetchWorkflows(query: string): Promise<WorkflowDefinition[]> {
+  const items: WorkflowDefinition[] = [];
+  let after: string | null = null;
+  const params = new URLSearchParams(query);
+  if (!params.has("limit")) params.set("limit", "50");
+  for (let page = 0; page < 20; page += 1) {
+    if (after) params.set("after", after);
+    const result = await fetchWorkflowPage(params.toString());
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
+}
+
+export async function fetchWorkflow(id: string): Promise<WorkflowDefinition> {
+  const response = await fetch(`/api/v1/workflows/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowDefinition);
+}
+
+export async function createWorkflow(body: Record<string, unknown>, idempotencyKey?: string): Promise<WorkflowDefinition> {
+  return mutateJson("/api/v1/workflows", body, isWorkflowDefinition, "POST", idempotencyKey);
+}
+
+export async function patchWorkflow(id: string, body: Record<string, unknown>): Promise<WorkflowDefinition> {
+  return mutateJson(`/api/v1/workflows/${id}`, body, isWorkflowDefinition, "PATCH");
+}
+
+export async function duplicateWorkflow(id: string): Promise<WorkflowDefinition> {
+  return mutateJson(`/api/v1/workflows/${id}/duplicate`, {}, isWorkflowDefinition);
+}
+
+export async function deleteWorkflow(id: string): Promise<{ deleted: true; id: string }> {
+  return mutateJson(`/api/v1/workflows/${id}`, {}, isWorkflowDeleted, "DELETE");
+}
+
+export async function fetchWorkflowVersion(id: string, version: number): Promise<WorkflowVersionRecord> {
+  const response = await fetch(`/api/v1/workflows/${id}/versions/${version}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowVersionRecord);
+}
+
+export async function exportWorkflow(id: string, source: "draft" | "version" = "draft", version?: number): Promise<WorkflowExport> {
+  const params = new URLSearchParams({ source });
+  if (version !== undefined) params.set("version", String(version));
+  const response = await fetch(`/api/v1/workflows/${id}/export?${params}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowExport);
+}
+
+export async function importWorkflow(body: Record<string, unknown>): Promise<WorkflowDefinition> {
+  return mutateJson("/api/v1/workflows/import", body, isWorkflowDefinition);
 }
 
 async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {

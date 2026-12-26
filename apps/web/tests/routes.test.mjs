@@ -100,6 +100,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(inbox, /Blocked reason/);
   assert.match(inbox, /visibilitychange/);
   assert.match(app, /InboxPage/);
+  assert.match(app, /WorkflowsPage/);
   assert.match(session, /cancelledUnsent/);
   assert.match(session, /resyncRequired/);
   assert.match(session, /same idempotency key/);

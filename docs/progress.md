@@ -1904,3 +1904,117 @@ Remaining documented limitations still apply: Web Push is Step 29; worker restar
 
 Wait for the owner. Do not start Step 16 until the owner accepts this receipt.
 
+## Step 16 — Workflow editor and custom composer modes
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: Workflows list and editor, nested block tree for every required kind including approval, prompt configuration, draft save and publish, version history, composer custom modes from the database only, parameter form, and truthful unavailable execution. No predefined workflow was seeded. No run was created.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Empty Workflows screen | PASS | Fresh UI copy: no predefined workflow and no Auto Plan seed. |
+| Create and edit three prompt blocks | PASS | Desktop workflow `7c5ec93c-ea7a-463c-b156-b43a83563589` (`Step 16 three prompts`) inserted Draft plan, Expand plan, and Review plan, edited the Expand template, and reordered with Move buttons. |
+| Nested required kinds | PASS | Approval, `discover_files`, `set_variable`, `for_each`, and `if` were inserted. A prompt was nested in the loop; approval and `set_variable` were nested in then/else. |
+| Draft save, publish, version history | PASS | First publish created version 1. Later publish created version 2. Read-only version 1 still contained only the three original prompt blocks. |
+| Duplicate, disable, enable, archive, delete | PASS | Duplicate created a new id. Disable hid the workflow from the composer; enable restored it. Unused draft `Step 16 unused archive` was archived and disappeared from the default list. Unpublished drafts were deleted. Published definitions stay archive-only. |
+| Composer modes | PASS | Native `agent` / `plan` stayed in the Native modes group. Custom workflows used `workflow:<id>:<version>`. A workflow named `agent` appeared as `agent · workflow` beside `agent · native`. |
+| Parameter form and unavailable start | PASS | Selecting a workflow showed declared inputs and defaults. Required `count` showed `count is required`. Start workflow stayed disabled. The page stated that no run was created and no progress is simulated. Conversation workflow send returned 422 `invalid_workflow`. |
+| Native send | PASS | On clean RepoB session `2e62528f-f175-4aef-9c3b-9eab839c9dc5`, native Agent send succeeded. The assistant replied `ready`. Dollar billed amount remained unknown. |
+| API/UI consistency | PASS | Idempotent create replay returned the same id. A second list fetch saw the new definition after change-cursor catch-up (`workflow` / `created`). Stale `expectedRevision` returned 409, and the editor showed `This workflow changed on another client. Reload before saving.` |
+| Desktop and mobile | PASS | Desktop and a 390×844 viewport created, edited, published, and selected workflows. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. Mobile composer and editor stayed within the viewport after nested stacks were constrained to the parent width. |
+| No seed | PASS | After tests, `Auto Plan` count is 0. Remaining definitions are owner-created Step 16 drafts and publications. Schema version is 12. |
+
+Keyboard insert, move, and delete were exercised with focused buttons. Unsaved keyboard-test edits were discarded by reloading the saved draft.
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 11, web 16, worker 49. PHP WorkflowTest, smoke, auth, worker, turns, and secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite. The first full test run failed `migrate leaves zero owner workflow definitions` because Step 16 UI authoring had created owner workflows. That assertion was replaced with the seed check that migrate does not insert Auto Plan or the illustrative example. The rerun passed.
+
+### Limitations
+
+- Workflow execution is unavailable until Step 18. Start does not create a run.
+- Server-authoritative validation polish and dry-run preview remain Step 17.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; conversation workflow send still 422.
+
+### Tests not run
+
+- Workflow execution and native prompt dispatch from a custom mode (Steps 18–19)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 17 until the owner accepts this receipt.
+
+## Step 16 control pass
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Scope: closed remaining in-scope editor and composer gaps. Step 17 validation polish and Step 18 execution were not started.
+
+### What changed
+
+- Insert before is available on every block card. After insert, delete, or move, focus returns to the affected block or the add-block control.
+- Prompt forms now edit an attachment-expression list, expected artifacts, acceptance, and automatic progression, which stays off unless enabled. Unsupported stored mode or model values remain visible as disabled options.
+- `discover_files` exposes contiguous-index requirement. `for_each` exposes maximum items and export variables. `set_variable` accepts a literal, variable, or bounded expression. Conditions include `and`, `or`, and `mod`.
+- A required input stays required after its default is cleared.
+- The composer and editor catch up through the change cursor. A slower earlier workflow-version load can no longer overwrite a later selection. If the selected workflow is disabled or archived, the composer returns to native Agent.
+- Search misses use distinct empty copy. The editor can use a wider desktop width without overflowing a 390px viewport.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Insert before and focus | PASS | Desktop and 390×844 inserted a prompt before the chosen block. Focus moved to the new block summary. Unsaved inserts were discarded by reload. |
+| Prompt and nested fields | PASS | Attachment list, expected artifacts, contiguous indexes, export variables, bounded expressions, and `and`/`or`/`mod` operators were visible and editable. |
+| Required default cleared | PASS | Collision workflow `agent` kept `topic` required after the prefilled default was cleared. `topic is required` and `count is required` were shown. Start stayed disabled. |
+| Disabled workflow fallback | PASS | Disabling the selected workflow removed it from the composer and returned the mode to `native:agent`. Re-enable restored `agent · workflow`. |
+| Search miss | PASS | Searching `no-such-workflow-xyz` showed `No workflow definitions match this search.` |
+| Mobile layout and selects | PASS | Composer and editor `scrollWidth` stayed 390. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+| Native send availability | PASS | After fallback, native Agent Send became available with a typed prompt. The prompt was not sent again. The earlier native send on session `2e62528f-f175-4aef-9c3b-9eab839c9dc5` remains the live send proof. |
+| No seed | PASS | Auto Plan count is 0. Four owner definitions remain. |
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS after a settled rerun. Contracts 11, web 17, worker 49. The first full run failed `HTTP Agent send while plan review is pending` because leftover test workers raced the shared database. The settled rerun passed, including smoke, auth, worker, turns, and secret-scan.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted.
+
+### Limitations
+
+- Workflow execution is unavailable until Step 18. Start does not create a run.
+- Server-authoritative validation polish and dry-run preview remain Step 17.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply.
+
+### Tests not run
+
+- Workflow execution and native prompt dispatch from a custom mode (Steps 18–19)
+- A second live native send during this control pass
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 17 until the owner accepts this receipt.
+

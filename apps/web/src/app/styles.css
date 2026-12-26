@@ -50,6 +50,11 @@ body {
   padding: 16px;
 }
 
+.main {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .brand {
   margin: 0;
   font-size: 1.6rem;
@@ -58,11 +63,14 @@ body {
 .brand-note,
 .main p {
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .layout {
   display: grid;
   gap: 16px;
+  min-width: 0;
+  width: 100%;
 }
 
 .nav-toggle {
@@ -126,7 +134,8 @@ input {
 }
 
 input {
-  width: min(100%, 28rem);
+  width: auto;
+  max-width: 100%;
   border: 1px solid var(--line);
   background: white;
 }
@@ -142,8 +151,10 @@ input[type="radio"] {
 .stack {
   display: grid;
   gap: 12px;
-  max-width: 36rem;
+  width: auto;
+  max-width: min(36rem, 100%);
   min-width: 0;
+  justify-self: stretch;
 }
 
 .inbox-stack,
@@ -244,9 +255,15 @@ input[type="radio"] {
 textarea,
 select {
   min-height: var(--tap);
+  max-width: 100%;
   border: 1px solid var(--line);
   background: white;
   font: inherit;
+}
+
+label {
+  min-width: 0;
+  max-width: 100%;
 }
 
 textarea {
@@ -258,6 +275,33 @@ textarea {
 .composer textarea {
   width: 100%;
   min-height: 140px;
+}
+
+.workflow-stack,
+.workflow-editor,
+.workflow-block,
+.workflow-fieldset {
+  width: auto;
+  max-width: min(52rem, 100%);
+  min-width: 0;
+}
+
+.workflow-block,
+.workflow-fieldset {
+  border: 1px solid var(--line);
+  background: white;
+  padding: 12px;
+  margin: 8px 0;
+}
+
+.workflow-block summary {
+  min-height: var(--tap);
+  cursor: pointer;
+}
+
+.workflow-list {
+  display: grid;
+  gap: 8px;
 }
 
 .transcript-item,
@@ -275,6 +319,8 @@ textarea {
 select {
   appearance: none;
   -webkit-appearance: none;
+  width: auto;
+  max-width: 100%;
   padding: 10px 40px 10px 12px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath fill='%231d1a16' d='M3 6l5 5 5-5'/%3E%3C/svg%3E");
   background-repeat: no-repeat;

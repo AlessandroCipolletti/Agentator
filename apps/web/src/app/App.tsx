@@ -10,6 +10,7 @@ import { WorkspacePage } from "../features/workspace";
 import { ProjectPage } from "../features/projects";
 import { SessionPage } from "../features/sessions";
 import { InboxPage } from "../features/inbox";
+import { WorkflowEditorPage, WorkflowsPage } from "../features/workflows";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -85,7 +86,23 @@ export function App() {
                   </RequireAuth>
                 }
               />
-              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation", "/inbox"].includes(route.path)).map((route) => (
+              <Route
+                path="/workflows"
+                element={
+                  <RequireAuth>
+                    <WorkflowsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/workflows/:workflowId"
+                element={
+                  <RequireAuth>
+                    <WorkflowEditorPage />
+                  </RequireAuth>
+                }
+              />
+              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation", "/inbox", "/workflows"].includes(route.path)).map((route) => (
                 <Route
                   key={route.path}
                   path={route.path}
