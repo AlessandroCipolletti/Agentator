@@ -189,6 +189,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
                 const current = inFlight.get(command.id);
                 if (current) current.waiting = waiting;
               },
+              stopping: () => stopping,
             }).finally(() => {
               inFlight.delete(command.id);
               settle();
@@ -216,7 +217,11 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
       await sleep(delay, () => stopping);
     }
 
-    await Promise.allSettled([...inFlight.values()].map((item) => item.done));
+    await staleJournalInteractions(client, journal, epoch);
+    await Promise.race([
+      Promise.allSettled([...inFlight.values()].map((item) => item.done)),
+      sleep(5000, () => false),
+    ]);
     await flushOutbox(client, journal, epoch);
     journal.setInstallation(config.workerId, epoch, "stopped");
     console.log("worker stop: checkpoint persisted");
@@ -240,6 +245,7 @@ async function runCommand(options: {
   cancelledTurns: Set<string>;
   acceptedAnswers: Map<string, Record<string, unknown>>;
   markWaiting: (waiting: boolean) => void;
+  stopping?: () => boolean;
 }): Promise<void> {
   const existing = options.journal.getDispatch(options.command.id);
   if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected" || existing?.state === "cancelled" || existing?.state === "uncertain") {
@@ -369,18 +375,45 @@ async function runCommand(options: {
       options.journal.markDispatchState(options.command.id, "dispatched", { nativeId: `fixture:${options.command.id}` });
       options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
       maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
+      const fixtureText = typeof options.command.payload.text === "string" ? options.command.payload.text : "";
+      if (fixtureText.includes("FIXTURE_QUOTA")) {
+        executed = {
+          status: "failed",
+          result: {
+            text: null,
+            error: "quota_exhausted",
+            terminal: "failed",
+            retryable: false,
+            failureClass: "quota_exhausted",
+            quotaResetAt: typeof options.command.payload.quotaResetAt === "string" ? options.command.payload.quotaResetAt : null,
+          },
+          receipt: { commandId: options.command.id, executed: true, reason: "quota_exhausted" },
+        };
+      } else if (fixtureText.includes("FIXTURE_ASK")) {
+        executed = await runFixtureWait({
+          command: options.command,
+          client: options.client,
+          journal: options.journal,
+          epoch: options.epoch,
+          turnId,
+          cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
+          acceptedAnswers: options.acceptedAnswers,
+          markWaiting: options.markWaiting,
+        });
+      } else {
       const turn = await runFixtureTurn({
         commandId: options.command.id,
         turnId,
-        text: typeof options.command.payload.text === "string" ? options.command.payload.text : "",
+        text: fixtureText,
         agentDataDir: options.agentDataDir,
         delayMs,
-        cancelled: () => options.cancelledTurns.has(turnId),
+        cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
         workspaceRoot: options.workspaceRoot,
         mode: typeof options.command.payload.mode === "string" ? options.command.payload.mode : "agent",
         model: typeof options.command.payload.model === "string" ? options.command.payload.model : "fixture",
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+      }
       if (requestedCrashWindow(process.env, options.command.payload ?? {}) === "after_commit") {
         options.journal.rememberGitReceipt({
           commandId: options.command.id,
@@ -407,7 +440,7 @@ async function runCommand(options: {
         workspaceRoot: options.workspaceRoot,
         agentDataDir: options.agentDataDir,
         journal: options.journal,
-        cancelled: () => options.cancelledTurns.has(turnId),
+        cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
         renew: async () => {
           try {
             await options.client.renew(options.command.id, options.command.fencingGeneration);
@@ -781,6 +814,117 @@ async function staleJournalInteractions(
     journal.enqueueEvent(String(event.eventId), event);
   }
   await flushOutbox(client, journal, epoch);
+}
+
+async function runFixtureWait(options: {
+  command: ClaimedCommand;
+  client: ControlPlaneClient;
+  journal: WorkerJournal;
+  epoch: number;
+  turnId: string;
+  cancelled: () => boolean;
+  acceptedAnswers: Map<string, Record<string, unknown>>;
+  markWaiting: (waiting: boolean) => void;
+}): Promise<{ status: string; result: Record<string, unknown>; receipt: Record<string, unknown> }> {
+  const nativeSessionId = `fixture:${options.command.id}`;
+  const nativeRequestId = "fixture-ask";
+  options.journal.rememberInteraction({
+    nativeRequestId,
+    kind: "question",
+    method: "_x.ai/ask_user_question",
+    nativeSessionId,
+    commandId: options.command.id,
+    epoch: options.epoch,
+    attempt: options.command.attempt,
+    fencingGeneration: options.command.fencingGeneration,
+    schema: {
+      questions: [{
+        id: "fixture_note",
+        question: "Continue?",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        multiSelect: false,
+      }],
+    },
+  });
+  const requested = {
+    eventId: `${options.command.id}:ask:${nativeRequestId}`,
+    commandId: options.command.id,
+    fencingGeneration: options.command.fencingGeneration,
+    attempt: options.command.attempt,
+    status: "interaction_requested",
+    kind: "question",
+    nativeRequestId,
+    nativeSessionId,
+    method: "_x.ai/ask_user_question",
+    schema: {
+      questions: [{
+        id: "fixture_note",
+        question: "Continue?",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        multiSelect: false,
+      }],
+    },
+  };
+  options.journal.enqueueEvent(String(requested.eventId), requested);
+  await flushOutbox(options.client, options.journal, options.epoch);
+  options.markWaiting(true);
+  const renewTimer = setInterval(() => {
+    void options.client.renew(options.command.id, options.command.fencingGeneration).catch(() => undefined);
+  }, 8000);
+  try {
+    while (!options.cancelled()) {
+      const liveControl = await options.client.control(0);
+      rememberControl(liveControl, new Set<string>(), options.acceptedAnswers, options.journal);
+      const answer = options.acceptedAnswers.get(interactionAnswerKey(nativeSessionId, nativeRequestId));
+      if (answer) {
+        const epoch = typeof answer.epoch === "number" ? answer.epoch : 0;
+        const attempt = typeof answer.attempt === "number" ? answer.attempt : 0;
+        if ((epoch !== 0 && epoch !== options.epoch) || (attempt !== 0 && attempt !== options.command.attempt)) {
+          options.acceptedAnswers.delete(interactionAnswerKey(nativeSessionId, nativeRequestId));
+          continue;
+        }
+        options.acceptedAnswers.delete(interactionAnswerKey(nativeSessionId, nativeRequestId));
+        const ack = {
+          eventId: `${options.command.id}:ack:${nativeRequestId}`,
+          commandId: options.command.id,
+          fencingGeneration: options.command.fencingGeneration,
+          attempt: options.command.attempt,
+          status: "interaction_acknowledged",
+          kind: "question",
+          nativeRequestId,
+          nativeSessionId,
+        };
+        options.journal.enqueueEvent(String(ack.eventId), ack);
+        await flushOutbox(options.client, options.journal, options.epoch);
+        options.journal.markInteractionState(nativeSessionId, nativeRequestId, "acknowledged", "", options.command.id);
+        return {
+          status: "succeeded",
+          result: { text: "Fixture reply: answered", error: null, terminal: "succeeded", retryable: false },
+          receipt: { commandId: options.command.id, executed: true },
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const stale = {
+      eventId: `${options.command.id}:stale:${nativeRequestId}`,
+      commandId: options.command.id,
+      fencingGeneration: options.command.fencingGeneration,
+      attempt: options.command.attempt,
+      status: "interaction_stale",
+      nativeRequestId,
+      nativeSessionId,
+    };
+    options.journal.enqueueEvent(String(stale.eventId), stale);
+    await flushOutbox(options.client, options.journal, options.epoch);
+    return {
+      status: "uncertain",
+      result: { text: null, error: "interaction_runtime_lost", terminal: "uncertain", retryable: false },
+      receipt: { commandId: options.command.id, executed: true, reason: "interrupted" },
+    };
+  } finally {
+    clearInterval(renewTimer);
+    options.markWaiting(false);
+  }
 }
 
 function isNativeTurn(type: string): boolean {

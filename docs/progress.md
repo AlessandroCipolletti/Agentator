@@ -3047,6 +3047,19 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite.
 
 Wait for the owner. Do not start Step 25 until the owner requests it.
 
+## Step 25 gaps recorded before implementation — 2026-12-26
+
+Step 24 recovery is in place. Waiting, retry, and interruption handling still have these gaps:
+
+- Waiting lease expiry fails the command and session instead of marking the native request stale and needs-recovery.
+- A stale worker callback does not move the turn and session into recovering, so the UI can keep showing awaiting review after the runtime is gone.
+- Session projection conflates worker offline with the stored session state and does not expose `quota_blocked` or `offline` as distinct classes.
+- `paused_quota` and `paused_worker` exist on workflow runs but are not applied from classified failures.
+- Worker HTTP calls have poll backoff, but there is no explicit classifier that retries only safe transport and keeps 429, quota, auth, and unknown failures distinct.
+- Ctrl+C stops claiming and flushes the outbox, but a waiting native request can keep shutdown blocked.
+- Fixture turns cannot hold a question for a later answer, so lost-ack and worker-kill wait tests cannot run on the fixture adapter.
+- Mac sleep/wake limits are not documented.
+
 ## Step 24 control pass — 2026-12-26
 
 Status: **PASS**
@@ -3116,4 +3129,155 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite.
 ### Next
 
 Wait for the owner. Do not start Step 25 until the owner requests it.
+
+## Step 25 — Long-lived waiting, retry and recovery across interruptions — 2026-12-26
+
+Status: **PASS**
+
+A waiting native request now survives client disconnect, auth expiry, PHP restart, and temporary worker unavailability. A later answer continues only the matching live request. A stale runtime case is marked recovering and cannot receive a new approval. Pause classes stay distinct. Retry stays limited to safe transport and pure operations.
+
+### What changed
+
+- Waiting lease expiry and worker stale events mark the interaction stale with `interaction_runtime_lost`, the turn `needs_recovery`, and the session/run recovering. Queued jobs stay queued.
+- Answer delivery remains durable while the worker is unavailable. Duplicate identical answers return the existing receipt. Conflicting or stale answers return 409. Auth expiry returns 401 and leaves the interaction pending.
+- Startup and Ctrl+C mark unresolved journal interactions stale. Shutdown stops claiming, waits briefly for in-flight work, flushes the outbox, and checkpoints. A new workflow turn still requires a successful claim.
+- Session and run projections keep user pause, quota pause, worker offline, severe error, and uncertainty distinct. Quota reset is stored only from a confirmed timestamp. Unconfirmed quota stays blocked without an invented reset.
+- Worker HTTP retry is limited to classified safe GET/control and non-start heartbeat calls, with bounded backoff. 429 is throttle, not quota. Native dispatch retry remains limited to `never_started`.
+- Schema version is 18 after `interactions.stale_reason`.
+- Mac sleep/wake limits are documented in `docs/architecture.md`. Keep the Mac awake with `caffeinate` during long runs. Sleep/wake recovery is not guaranteed. Restart the worker manually.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| A12 later answer continues the same valid request | PASS | WaitingTest and `tests/e2e/waiting.mjs`: pending interaction and queued follow-up survived PHP restart; later API answer continued the fixture wait. Live Grok wait in `tests/e2e/grok-step11.mjs` held a native question, accepted a later answer, and acknowledged the same request. |
+| Stale native callback cannot receive a new approval | PASS | WaitingTest and InteractionTest: lease expiry marks stale; answer returns 409-class stale/conflict. |
+| No application timeout from browser close or auth expiry | PASS | Auth revoke returned 401; the interaction stayed pending; re-login answer was accepted. |
+| Pause classes stay distinct | PASS | Quota failure projected `quota_blocked` and retained the follow-up. Offline worker projected `offline` / `worker_offline`. Interrupted wait projected `recovering`. |
+| Safe retry only | PASS | Worker retry test keeps 429, quota, auth, and unknown distinct. 401 is not retried. Native retry is allowed only for `never_started` plus transient transport. |
+| Quota reset only when confirmed | PASS | Confirmed ISO reset is recorded. `not-a-date` and unknown errors record no reset. |
+| Pending jobs retained | PASS | PHP reconnect, quota pause, and Ctrl+C e2e kept queued manual messages. |
+| Unsupported crash recovery surfaced | PASS | Worker kill during fixture wait marked stale/recovering. Native in-flight state is not claimed to survive process death. |
+| Mac sleep/wake documented | PASS | Architecture and this receipt. |
+| Auto Plan | PASS | Live Auto Plan count is 0. Schema is 18. |
+
+### Commands
+
+- `php -l` on changed PHP files
+- `pnpm lint`
+- `pnpm typecheck`
+- `pnpm --filter @agentator/worker test` — 65 passed
+- `pnpm --filter @agentator/web test` — 18 passed
+- `php apps/server/bin/migrate.php` — applied `20261226_0018_waiting_recovery`
+- `php apps/server/bin/test.php` — passed, including WaitingTest
+- `pnpm test` and `pnpm build`
+- `node tests/e2e/waiting.mjs`
+- `node tests/e2e/grok-step11.mjs` — live native question held, later answer continued the same turn, final state acknowledged
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite.
+
+### Limitations
+
+- A12 used an accelerated equivalent: persistence across PHP restart, auth expiry, and a later API answer, plus a live Grok wait with the worker alive. A literal overnight wait was not run.
+- Native continuation after worker process death is unsupported. The stale runtime case is explained and requires recovery.
+- Worker restart during a live Grok wait was not run. Fixture kill/restart covers the application path.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used. Phone delivery remains Step 29.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+- Credential failover remains Steps 27–28.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Literal overnight wait
+- Live Grok wait across worker process death
+- Physical iPhone UI
+- Full A11–A17 regression (Step 26)
+
+### Next
+
+Wait for the owner. Do not start Step 26 until the owner requests it.
+
+## Step 25 control-pass gaps recorded before changes — 2026-12-26
+
+The Step 25 implementation covered persistence, stale recovery, pause classes, and safe retry, but these MUST items were still incomplete:
+
+- Control polling advanced past an accepted answer after marking it delivering, so a lost acknowledgement could leave the native callback waiting.
+- An answer accepted while the worker was offline returned 200 instead of 503 with the durable receipt.
+- Auth re-login did not prove session catch-up through `GET /changes` or session GET.
+- Severe workflow failure cancelled remaining queued jobs instead of pausing them.
+- Uncertain workflow outcomes were stored as failed rather than recovering.
+- Inbox blocked rows omitted `quota_blocked`, `recovering`, and `offline`.
+- Fixture wait delivery did not reject an epoch or attempt mismatch.
+
+## Step 25 control-pass receipt — 2026-12-26
+
+Status: **PASS**
+
+The control pass closed the remaining waiting, retry, and recovery MUST gaps. A later answer still continues only the matching live request. Lost acknowledgement now replays the durable answer. Pause classes stay distinct, including a severe-error pause that keeps queued work.
+
+### What changed
+
+- `GET /worker/control` re-offers answered or delivering interactions until acknowledgement, even after the control cursor has advanced.
+- An answer accepted while the worker is not online returns HTTP 503 with the durable success receipt. The UI treats that 503 envelope as accepted.
+- Auth re-login now proves catch-up through session GET and `GET /changes`.
+- A severe workflow failure pauses the remaining run as `paused_user` with reason `severe_error`, keeps queued jobs, and leaves the session failed. Resume retries only a verified never-started dispatch. Skip with audit stores the block as skipped and does not invent a missing result.
+- An uncertain workflow outcome stores the run and session as recovering and keeps the block waiting so later recovery can apply the real outcome.
+- Inbox blocked rows include `quota_blocked`, `recovering`, and `offline`.
+- Fixture wait delivery rejects an epoch or attempt mismatch.
+- Session GET now exposes `workerId` so the offline-answer path can check the owning worker.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| A12 later answer continues the same valid request | PASS | WaitingTest, `tests/e2e/waiting.mjs`, and re-run `tests/e2e/grok-step11.mjs`: later answer continued the same request and finished acknowledged. |
+| Lost acknowledgement still delivers the accepted answer | PASS | WaitingTest: delivering answers remain on the next control poll and disappear only after acknowledgement. |
+| Answer while worker unavailable stays durable | PASS | WaitingTest: re-login answer returned 503 with `ok` and state `answered`. |
+| Auth re-login catches up | PASS | WaitingTest: session GET and `GET /changes` succeeded after re-login. |
+| Stale native callback cannot receive a new approval | PASS | WaitingTest and waiting e2e: worker kill marks the request stale; a later answer returns 409. |
+| Pause classes stay distinct | PASS | Quota, offline, recovering, and severe-error projections remain separate. Inbox includes the blocked states. |
+| Severe error pauses remaining workflow | PASS | WorkflowDispatchTest: failed prompt pauses with `severe_error`; started resume is refused; skip continues only when later prompts still resolve. |
+| Uncertainty stays recovering | PASS | WorkflowDispatchTest: uncertain prompt marks the run recovering and leaves later prompts unsent. |
+| Safe retry only | PASS | Worker retry tests still keep 429, quota, auth, and unknown distinct. |
+| Pending jobs retained | PASS | PHP reconnect, quota pause, and Ctrl+C e2e kept the queued follow-up. |
+| Auto Plan | PASS | Live Auto Plan count is 0. Schema is 18. |
+
+### Commands
+
+- `php -l` on changed PHP files
+- `pnpm lint`
+- `pnpm typecheck`
+- `pnpm --filter @agentator/worker test` — 65 passed
+- `pnpm --filter @agentator/web test` — 18 passed
+- `php apps/server/bin/test.php` — passed, including WaitingTest and WorkflowDispatchTest
+- `node tests/e2e/waiting.mjs`
+- `pnpm test` and `pnpm build`
+- `node tests/e2e/grok-step11.mjs` — live native question held, later answer continued the same turn, final state acknowledged
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite.
+
+### Limitations
+
+- A12 used an accelerated equivalent plus a live Grok wait with the worker alive. A literal overnight wait was not run.
+- Native continuation after worker process death is unsupported. The stale runtime case is explained and requires recovery.
+- Worker restart during a live Grok wait was not run. Fixture kill/restart covers the application path.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used. Phone delivery remains Step 29.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+- Credential failover remains Steps 27–28.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Literal overnight wait
+- Live Grok wait across worker process death
+- Physical iPhone UI
+- Full A11–A17 regression (Step 26)
+
+### Next
+
+Wait for the owner. Do not start Step 26 until the owner requests it.
 

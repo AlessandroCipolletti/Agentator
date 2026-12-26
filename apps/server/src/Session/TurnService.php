@@ -7,6 +7,7 @@ namespace Agentator\Server\Session;
 use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Queue\FailureClassifier;
 use PDO;
 
 final class TurnService
@@ -315,7 +316,7 @@ final class TurnService
     /** @param array<string, mixed> $session */
     public function resume(array $session): array
     {
-        if ((string) $session['state'] !== 'paused') {
+        if (!in_array((string) $session['state'], ['paused', 'quota_blocked'], true)) {
             throw new \InvalidArgumentException('not_paused');
         }
         $waiting = $this->waitingInteractionKind((string) $session['id']);
@@ -435,7 +436,9 @@ final class TurnService
         $turnStatus = match ($status) {
             'succeeded' => 'succeeded',
             'cancelled', 'rejected' => $status === 'cancelled' ? 'cancelled' : 'failed_permanent',
-            'failed' => (($result['retryable'] ?? false) === true) ? 'failed_retryable' : 'failed_permanent',
+            'failed' => (($result['retryable'] ?? false) === true && ($result['failureClass'] ?? '') !== 'quota_exhausted')
+                ? 'failed_retryable'
+                : 'failed_permanent',
             'uncertain' => 'uncertain',
             default => 'failed_permanent',
         };
@@ -520,6 +523,14 @@ final class TurnService
                 'turn_id' => $turn['id'],
             ]);
             $this->refreshSessionState((string) $turn['session_id']);
+            if (FailureClassifier::classify($result)['class'] === 'quota_exhausted') {
+                $quota = $this->pdo->prepare(
+                    "UPDATE sessions SET state = 'quota_blocked', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND state <> 'paused'"
+                );
+                $quota->execute(['id' => $turn['session_id']]);
+                $this->changes->append('session', (string) $turn['session_id'], 1, 'quota_blocked');
+            }
             if ($this->shouldPauseForGit($error, $result['gitSummary'] ?? null)) {
                 $pause = $this->pdo->prepare(
                     'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
@@ -635,9 +646,18 @@ final class TurnService
         } elseif (in_array($state, ['awaiting_answer', 'awaiting_permission', 'awaiting_plan_review'], true)) {
             $blocked = $this->lastTurnFailed($sessionId) ? 'interaction_runtime_lost' : $state;
             if ($blocked === 'interaction_runtime_lost') {
-                $state = 'failed';
-                $session['state'] = 'failed';
+                $state = 'recovering';
+                $session['state'] = 'recovering';
+                $blocked = 'needs_recovery';
             }
+        } elseif ($state === 'quota_blocked' || $this->pausedQuotaRun($sessionId)) {
+            $state = 'quota_blocked';
+            $session['state'] = 'quota_blocked';
+            $blocked = 'quota_blocked';
+        } elseif ($this->pausedWorkerRun($sessionId) || ($this->workerReachabilityForSession($sessionId) === 'offline' && in_array($state, ['queued', 'running', 'idle', 'offline'], true) && $this->hasOpenWork($sessionId))) {
+            $state = 'offline';
+            $session['state'] = 'offline';
+            $blocked = 'worker_offline';
         } elseif ($state === 'failed') {
             $blocked = 'failed';
             $lastError = $this->pdo->prepare(
@@ -679,6 +699,9 @@ final class TurnService
         $session['mode'] = ($session['mode'] ?? null) === 'plan' ? 'plan' : CapabilityCatalogue::DEFAULT_MODE;
         $session['currentModel'] = $session['model'];
         $session['workflowRun'] = $this->workflowRunSummary($sessionId);
+        if (is_array($session['workflowRun']) && (($session['workflowRun']['cursor']['reason'] ?? '') === 'severe_error')) {
+            $session['blockedReason'] = 'severe_error';
+        }
         if (is_array($session['workflowRun']) && ($session['workflowRun']['status'] ?? '') === 'waiting_interaction') {
             $ask = $session['workflowRun']['pendingAttachmentAsk'] ?? null;
             $session['blockedReason'] = is_array($ask) ? 'attachment_ask' : 'workflow_approval';
@@ -688,6 +711,10 @@ final class TurnService
         if (is_array($session['recovery'])) {
             $session['blockedReason'] = 'needs_recovery';
             $session['state'] = 'recovering';
+        }
+        $session['quotaResetAt'] = $this->confirmedQuotaReset($sessionId);
+        if (($session['state'] ?? '') === 'quota_blocked' && $session['quotaResetAt'] === null) {
+            $session['blockedReason'] = 'quota_blocked';
         }
         if (is_array($session['workflowRun']['progress'] ?? null)) {
             $progress = $session['workflowRun']['progress'];
@@ -741,7 +768,7 @@ final class TurnService
     public function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'failureClass', 'quotaResetAt'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
@@ -936,6 +963,13 @@ final class TurnService
         if ($this->hasActiveTurn($sessionId)) {
             return 'running';
         }
+        $stored = $this->sessionRow($sessionId);
+        if ($this->pausedQuotaRun($sessionId) || (is_array($stored) && (string) ($stored['state'] ?? '') === 'quota_blocked')) {
+            return 'quota_blocked';
+        }
+        if ($this->pausedWorkerRun($sessionId) || ($this->workerReachabilityForSession($sessionId) === 'offline' && $this->hasOpenWork($sessionId))) {
+            return 'offline';
+        }
         if ($this->pausedUserRun($sessionId)) {
             if ($this->hasQueuedManualTurn($sessionId)) {
                 return 'queued';
@@ -970,6 +1004,73 @@ final class TurnService
         );
         $statement->execute(['session_id' => $sessionId]);
         return (bool) $statement->fetchColumn();
+    }
+
+    private function pausedQuotaRun(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM workflow_runs WHERE session_id = :session_id AND status = 'paused_quota' LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function pausedWorkerRun(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM workflow_runs WHERE session_id = :session_id AND status = 'paused_worker' LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function workerReachabilityForSession(string $sessionId): string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT w.heartbeat_at FROM sessions s JOIN workers w ON w.id = s.worker_id WHERE s.id = :id'
+        );
+        $statement->execute(['id' => $sessionId]);
+        $heartbeat = $statement->fetchColumn();
+        if (!is_string($heartbeat) || $heartbeat === '') {
+            return 'offline';
+        }
+        $age = time() - (strtotime($heartbeat . ' UTC') ?: 0);
+        if ($age <= 10) {
+            return 'online';
+        }
+        if ($age <= 45) {
+            return 'stale';
+        }
+        return 'offline';
+    }
+
+    private function latestFailureClass(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT result_json FROM commands WHERE session_id = :session_id ORDER BY updated_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $encoded = $statement->fetchColumn();
+        $result = is_string($encoded) ? json_decode($encoded, true) : null;
+        if (!is_array($result)) {
+            return null;
+        }
+        return FailureClassifier::classify($result)['class'];
+    }
+
+    private function confirmedQuotaReset(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT result_json FROM commands WHERE session_id = :session_id ORDER BY updated_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $encoded = $statement->fetchColumn();
+        $result = is_string($encoded) ? json_decode($encoded, true) : null;
+        if (!is_array($result)) {
+            return null;
+        }
+        $classified = FailureClassifier::classify($result);
+        return $classified['class'] === 'quota_exhausted' ? $classified['quotaResetAt'] : null;
     }
 
     private function lastTurnFailed(string $sessionId): bool

@@ -127,7 +127,11 @@ final class InteractionService
         if ((int) $command['fencing_generation'] !== $fence || (int) $command['attempts'] !== $attempt) {
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
         }
-        if (!in_array((string) $command['status'], ['claimed', 'running'], true)) {
+        $allowedStatus = ['claimed', 'running'];
+        if (in_array($status, ['interaction_stale', 'interaction_cancelled', 'interaction_acknowledged'], true)) {
+            $allowedStatus[] = 'recovering';
+        }
+        if (!in_array((string) $command['status'], $allowedStatus, true)) {
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
         }
         $worker = $this->pdo->prepare('SELECT epoch FROM workers WHERE id = :id');
@@ -310,6 +314,47 @@ final class InteractionService
         }
     }
 
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function unackedAnswerControls(string $workerId): array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT * FROM interactions
+             WHERE worker_id = :worker_id AND state IN ('answered', 'delivering')
+             ORDER BY answered_at ASC, id ASC
+             LIMIT 50"
+        );
+        $statement->execute(['worker_id' => $workerId]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $answer = isset($row['answer_json']) && is_string($row['answer_json']) ? json_decode($row['answer_json'], true) : null;
+            $items[] = [
+                'cursor' => 0,
+                'kind' => 'interaction_answer',
+                'sessionId' => $row['session_id'],
+                'turnId' => $row['turn_id'],
+                'payload' => [
+                    'interactionId' => $row['id'],
+                    'commandId' => $row['command_id'],
+                    'nativeRequestId' => $row['native_request_id'],
+                    'nativeSessionId' => $row['native_session_id'],
+                    'kind' => $row['kind'],
+                    'method' => $row['method'],
+                    'epoch' => (int) $row['epoch'],
+                    'attempt' => (int) $row['attempt'],
+                    'fencingGeneration' => (int) $row['fencing_generation'],
+                    'answer' => is_array($answer) ? $answer : [],
+                    'replay' => true,
+                ],
+            ];
+        }
+        return $items;
+    }
+
     public function markDeliveringForControl(string $workerId, array $messages): void
     {
         foreach ($messages as $message) {
@@ -381,7 +426,8 @@ final class InteractionService
                 continue;
             }
             $update = $this->pdo->prepare(
-                "UPDATE interactions SET state = 'stale', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                "UPDATE interactions SET state = 'stale', stale_reason = 'interaction_runtime_lost',
+                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND state IN ('pending', 'answered', 'delivering')"
             );
             $update->execute(['id' => $row['id']]);
@@ -525,7 +571,8 @@ final class InteractionService
         $nativeRequestId = isset($event['nativeRequestId']) && is_string($event['nativeRequestId']) ? $event['nativeRequestId'] : '';
         $nativeSessionId = isset($event['nativeSessionId']) && is_string($event['nativeSessionId']) ? $event['nativeSessionId'] : '';
         $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
-        $row = $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId);
+        $row = $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId)
+            ?? $this->findNative($workerId, $nativeSessionId, $nativeRequestId, 0, $commandId);
         if ($row === null) {
             throw new \InvalidArgumentException('missing_interaction');
         }
@@ -581,6 +628,7 @@ final class InteractionService
             return;
         }
         $this->staleOpenForTurn((string) $row['turn_id']);
+        $this->markTurnNeedsRecovery((string) $row['turn_id'], (string) $row['session_id'], (string) $row['command_id']);
     }
 
     /** @param array<string, mixed> $event */
@@ -641,6 +689,44 @@ final class InteractionService
         ]);
     }
 
+    private function markTurnNeedsRecovery(string $turnId, string $sessionId, string $commandId): void
+    {
+        if ($turnId === '' || $sessionId === '' || $commandId === '') {
+            return;
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare(
+                "UPDATE commands
+                 SET status = 'recovering', recovery_class = 'uncertain', lease_owner = NULL, lease_expires_at = NULL,
+                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND status IN ('claimed', 'running', 'recovering')"
+            )->execute(['id' => $commandId]);
+            $this->pdo->prepare(
+                "UPDATE turns SET status = 'uncertain', error_summary = 'needs_recovery', finished_at = NULL,
+                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND status IN ('waiting_interaction', 'running', 'claimed', 'dispatching', 'uncertain')"
+            )->execute(['id' => $turnId]);
+            $this->pdo->prepare(
+                "UPDATE sessions SET state = 'recovering', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND state <> 'paused'"
+            )->execute(['id' => $sessionId]);
+            $this->pdo->prepare(
+                "UPDATE workflow_runs SET status = 'recovering', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE session_id = :session_id AND status IN ('queued', 'running', 'waiting_interaction', 'paused_user', 'recovering')"
+            )->execute(['session_id' => $sessionId]);
+            $revision = $this->pdo->prepare('SELECT revision FROM sessions WHERE id = :id');
+            $revision->execute(['id' => $sessionId]);
+            $this->changes->append('session', $sessionId, (int) $revision->fetchColumn(), 'recovering');
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
     /** @return array<string, mixed>|null */
     private function row(string $id): ?array
     {
@@ -664,13 +750,16 @@ final class InteractionService
     {
         $sql = 'SELECT * FROM interactions
              WHERE worker_id = :worker_id AND native_session_id = :native_session_id
-               AND native_request_id = :native_request_id AND epoch = :epoch';
+               AND native_request_id = :native_request_id';
         $params = [
             'worker_id' => $workerId,
             'native_session_id' => $nativeSessionId,
             'native_request_id' => $nativeRequestId,
-            'epoch' => $epoch,
         ];
+        if ($epoch > 0) {
+            $sql .= ' AND epoch = :epoch';
+            $params['epoch'] = $epoch;
+        }
         if ($commandId !== '') {
             $sql .= ' AND command_id = :command_id';
             $params['command_id'] = $commandId;
@@ -690,12 +779,13 @@ final class InteractionService
     {
         if (isset($event['interactionId']) && is_string($event['interactionId'])) {
             $row = $this->row($event['interactionId']);
-            return $row !== null && (string) $row['worker_id'] === $workerId && (int) $row['epoch'] === $epoch ? $row : null;
+            return $row !== null && (string) $row['worker_id'] === $workerId ? $row : null;
         }
         $nativeRequestId = isset($event['nativeRequestId']) && is_string($event['nativeRequestId']) ? $event['nativeRequestId'] : '';
         $nativeSessionId = isset($event['nativeSessionId']) && is_string($event['nativeSessionId']) ? $event['nativeSessionId'] : '';
         $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
-        return $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId);
+        return $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId)
+            ?? $this->findNative($workerId, $nativeSessionId, $nativeRequestId, 0, $commandId);
     }
 
     /**
@@ -730,6 +820,7 @@ final class InteractionService
             'epoch' => (int) $row['epoch'],
             'attempt' => (int) $row['attempt'],
             'state' => $row['state'],
+            'staleReason' => is_string($row['stale_reason'] ?? null) && $row['stale_reason'] !== '' ? $row['stale_reason'] : null,
             'schema' => self::publicSchema((string) $row['kind'], is_array($schema) ? $schema : []),
             'answer' => is_array($answer) ? $answer : null,
             'revision' => (int) $row['revision'],

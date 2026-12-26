@@ -29,7 +29,7 @@ function statusLabel(item: InteractionRecord, workerOnline: boolean): string {
   if (item.state === "answered" || item.state === "delivering") {
     return workerOnline ? "Accepted" : "Accepted, not yet delivered";
   }
-  if (item.state === "stale") return "Stale";
+  if (item.state === "stale") return item.staleReason ? `Stale: ${item.staleReason}` : "Stale";
   if (item.state === "cancelled") return "Cancelled";
   return "Pending";
 }

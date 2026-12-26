@@ -1,5 +1,7 @@
 # Security notes
 
+Step 25 keeps waiting fail-closed. Auth expiry does not cancel a pending interaction. A stale native request cannot receive a new approval. An accepted answer stays durable while the worker is unavailable and is replayed until the matching native request acknowledges it. Quota reset is recorded only from confirmed metadata. Unknown errors are not treated as quota exhaustion. A severe workflow failure pauses the remaining run; skip is audited and is not stored as success.
+
 Step 24 keeps recovery fail-closed. Browser cookies cannot post worker reconcile events. A stale fence or stale epoch is rejected and audited. Ambiguous native or Git side effects are not retried automatically. Skip is audited and is not stored as success. A stale approval is not replayed. Fresh-session handoff drops the worker native-session mapping and does not claim identical native context. Owner reconcile enqueues a worker inspect and does not call the provider. Exactly-once external side effects are not guaranteed.
 
 Step 23 keeps nested workflow authoring on the form builder. There is still no eval or user script. Unknown loop totals stay labeled unknown. A changed frozen plan hash pauses or fails the visible queue and does not substitute another file. Session GET exposes the attachment-ask decision so the owner can fail the run. Migrate and boot still insert no workflow definitions and no Auto Plan seed.

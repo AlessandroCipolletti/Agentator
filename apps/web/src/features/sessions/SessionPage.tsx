@@ -616,7 +616,8 @@ export function SessionPage() {
       {session ? (
         <>
           <div className="lifecycle">
-            <p>State: {reachability !== "online" && session.state !== "idle" ? "offline" : session.state}</p>
+            <p>State: {session.state}</p>
+            <p>Worker: {reachability}</p>
             <p>
               Project: {session.projectId ? <Link to={`/project/${session.projectId}`}>{project?.name ?? session.projectId}</Link> : "global"}
             </p>
@@ -743,6 +744,24 @@ export function SessionPage() {
             ) : null}
             {waiting && reachability !== "online" ? (
               <p>The request remains pending. There is no running animation while the worker is offline.</p>
+            ) : null}
+            {session.state === "quota_blocked" ? (
+              <p>
+                Quota is blocked. Queued jobs are retained.
+                {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
+              </p>
+            ) : null}
+            {session.state === "offline" || session.blockedReason === "worker_offline" ? (
+              <p>The worker is offline. Queued jobs are retained. This is not a user pause or a quota pause.</p>
+            ) : null}
+            {session.state === "paused" ? (
+              <p>The session is paused by the owner. Resume continues the retained queue.</p>
+            ) : null}
+            {session.state === "recovering" || session.blockedReason === "needs_recovery" ? (
+              <p>The native request is stale or needs recovery. A later answer cannot approve the lost runtime request. Re-elicitation requires an explicit recovery action.</p>
+            ) : null}
+            {session.blockedReason === "severe_error" || session.workflowRun?.cursor?.reason === "severe_error" ? (
+              <p>A severe error paused the remaining workflow. Resume retries only a verified never-started dispatch. Skip with audit does not count as success. Cancel stops the run.</p>
             ) : null}
             {session.state === "awaiting_plan_review" ? (
               <p>Plan Mode stays active until this native review is answered. An Agent-mode follow-up is not sent while the review is pending.</p>
@@ -1011,6 +1030,18 @@ export function SessionPage() {
                 >
                   Resume workflow
                 </button>
+                {session.workflowRun.status === "paused_user" && session.workflowRun.cursor?.reason === "severe_error" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void resumeWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision, { skipFailed: true })
+                        .then(() => loadSession(session.id))
+                        .catch((caught) => setError(requestError(caught, "Workflow skip was rejected")));
+                    }}
+                  >
+                    Skip failed block
+                  </button>
+                ) : null}
               </div>
               {session.workflowRun.status === "paused_user" ? (
                 <section className="stack">

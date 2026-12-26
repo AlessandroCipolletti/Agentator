@@ -248,6 +248,8 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.match(runtime, /before_dispatch/);
   assert.match(runtime, /before_ack/);
   assert.match(runtime, /after_commit/);
+  assert.match(runtime, /FIXTURE_ASK/);
+  assert.match(runtime, /checkpoint persisted/);
 });
 
 test("fixture adapter is deterministic and test-only", async () => {

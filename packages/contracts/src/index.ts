@@ -359,6 +359,7 @@ export type SessionRecord = {
   workflowRun?: WorkflowRunSummary | null;
   workflowCompleted?: boolean;
   recovery?: SessionRecovery | null;
+  quotaResetAt?: string | null;
 };
 
 export type SessionRecovery = {
@@ -635,6 +636,7 @@ export type InteractionRecord = {
   epoch: number;
   attempt: number;
   state: string;
+  staleReason?: string | null;
   schema: InteractionSchema;
   answer: InteractionAnswer | null;
   revision: number;

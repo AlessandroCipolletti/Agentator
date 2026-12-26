@@ -7,6 +7,7 @@ namespace Agentator\Server\Workflow;
 use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Queue\FailureClassifier;
 use Agentator\Server\Session\CapabilityCatalogue;
 use Agentator\Server\Session\TurnService;
 use PDO;
@@ -759,9 +760,10 @@ final class WorkflowRunService
     public function tickDue(): int
     {
         $this->reconcileCancelledMessages();
+        $this->reconcileInterruptionPauses();
         $statement = $this->pdo->query(
             "SELECT id, status, cursor_json FROM workflow_runs
-             WHERE status IN ('queued', 'running', 'recovering', 'paused_user', 'cancelled', 'failed')
+             WHERE status IN ('queued', 'running', 'recovering', 'paused_user', 'paused_quota', 'paused_worker', 'cancelled', 'failed')
              ORDER BY updated_at ASC, id ASC
              LIMIT 40"
         );
@@ -772,7 +774,10 @@ final class WorkflowRunService
             }
             $cursor = $this->decode((string) ($row['cursor_json'] ?? '{}'));
             $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
-            if (in_array((string) ($row['status'] ?? ''), ['paused_user', 'cancelled', 'failed'], true)) {
+            if (in_array((string) ($row['status'] ?? ''), ['paused_user', 'paused_quota', 'paused_worker', 'cancelled', 'failed'], true)) {
+                if (in_array((string) ($row['status'] ?? ''), ['paused_quota', 'paused_worker'], true)) {
+                    continue;
+                }
                 if ($waiting === null || !in_array(($waiting['kind'] ?? ''), ['prompt', 'discover'], true)) {
                     continue;
                 }
@@ -924,16 +929,30 @@ final class WorkflowRunService
                     $this->setSessionState((string) $run['session_id'], 'paused');
                 }
             } elseif ($action === 'resume') {
-                if ($status !== 'paused_user') {
+                if (!in_array($status, ['paused_user', 'paused_quota', 'paused_worker'], true)) {
+                    throw new \RuntimeException('conflict');
+                }
+                if ($status === 'paused_worker' && $this->workerReachabilityForSession((string) $run['session_id']) !== 'online') {
                     throw new \RuntimeException('conflict');
                 }
                 $this->applyCapAdjustment($run, $input);
                 $run = $this->lockRun($id);
+                $cursor = $this->decode((string) $run['cursor_json']);
+                if ($status === 'paused_quota') {
+                    $cursor = $this->advancePastQuotaFailure($run, $cursor);
+                }
+                $severe = ($cursor['reason'] ?? '') === 'severe_error';
+                $skipFailed = ($input['skipFailed'] ?? false) === true;
+                if ($severe && $skipFailed) {
+                    $cursor = $this->skipSevereFailure($run, $cursor);
+                } elseif ($severe && !$this->requeueNeverStartedSevere($run, $cursor)) {
+                    throw new \RuntimeException('conflict');
+                }
                 $resume = is_string($cursor['pausedFrom'] ?? null) ? (string) $cursor['pausedFrom'] : 'running';
-                unset($cursor['pausedFrom'], $cursor['pauseRequested'], $cursor['reason']);
+                unset($cursor['pausedFrom'], $cursor['pauseRequested'], $cursor['reason'], $cursor['quotaResetAt']);
                 $session = $this->pdo->prepare('SELECT state FROM sessions WHERE id = :id');
                 $session->execute(['id' => $run['session_id']]);
-                if ((string) $session->fetchColumn() === 'paused') {
+                if (in_array((string) $session->fetchColumn(), ['paused', 'offline', 'quota_blocked', 'failed'], true)) {
                     $this->pdo->prepare(
                         "UPDATE sessions SET state = 'queued', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id"
                     )->execute(['id' => $run['session_id']]);
@@ -1798,13 +1817,54 @@ final class WorkflowRunService
             $this->setSessionState((string) $run['session_id'], 'running');
             return;
         }
-        $reason = $status === 'cancelled' ? 'cancelled' : ($status === 'uncertain' ? 'uncertain' : 'failed');
-        $this->updateBlockRun($executionKey, $status === 'cancelled' ? 'cancelled' : 'failed', [
-            'error' => $turn['error_summary'] ?? $reason,
+        $commandId = isset($waiting['commandId']) && is_string($waiting['commandId']) ? $waiting['commandId'] : '';
+        $commandResult = [];
+        if ($commandId !== '') {
+            $command = $this->pdo->prepare('SELECT result_json FROM commands WHERE id = :id');
+            $command->execute(['id' => $commandId]);
+            $encoded = $command->fetchColumn();
+            $decoded = is_string($encoded) ? json_decode($encoded, true) : null;
+            $commandResult = is_array($decoded) ? $decoded : [];
+        }
+        $classified = FailureClassifier::classify([
+            'error' => $commandResult['error'] ?? $errorSummary,
+            'failureClass' => $commandResult['failureClass'] ?? $errorSummary,
+            'quotaResetAt' => $commandResult['quotaResetAt'] ?? null,
+            'retryable' => $commandResult['retryable'] ?? false,
         ]);
-        $this->cancelPendingJobs($run);
-        $this->finishRun($run, $status === 'cancelled' ? 'cancelled' : 'failed', $cursor, $reason, $counts);
-        $this->releaseHeldTurns((string) $run['session_id']);
+        if ($classified['class'] === 'quota_exhausted') {
+            $this->updateBlockRun($executionKey, 'failed', ['error' => 'quota_exhausted']);
+            $cursor['quotaResetAt'] = $classified['quotaResetAt'];
+            $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
+            $this->setSessionState((string) $run['session_id'], 'quota_blocked');
+            return;
+        }
+        if ($status === 'cancelled') {
+            $this->updateBlockRun($executionKey, 'cancelled', [
+                'error' => $turn['error_summary'] ?? 'cancelled',
+            ]);
+            $this->cancelPendingJobs($run);
+            $this->finishRun($run, 'cancelled', $cursor, 'cancelled', $counts);
+            $this->releaseHeldTurns((string) $run['session_id']);
+            return;
+        }
+        if ($status === 'uncertain') {
+            $this->updateBlockRun($executionKey, 'waiting', [
+                'error' => $turn['error_summary'] ?? 'uncertain',
+                'uncertain' => true,
+            ]);
+            $this->storeRun($run, 'recovering', $cursor, null, $counts);
+            $this->setSessionState((string) $run['session_id'], 'recovering');
+            return;
+        }
+        $this->updateBlockRun($executionKey, 'waiting', [
+            'error' => $turn['error_summary'] ?? 'failed',
+            'severe' => true,
+        ]);
+        $cursor['reason'] = 'severe_error';
+        $cursor['pausedFrom'] = 'running';
+        $this->storeRun($run, 'paused_user', $cursor, null, $counts);
+        $this->setSessionState((string) $run['session_id'], 'failed');
     }
 
     /**
@@ -1899,6 +1959,15 @@ final class WorkflowRunService
         }
         if ((string) $row['status'] === 'paused_user') {
             return is_string($reason) && $reason !== '' ? $reason : 'paused_user';
+        }
+        if ((string) $row['status'] === 'paused_quota') {
+            return 'quota_blocked';
+        }
+        if ((string) $row['status'] === 'paused_worker') {
+            return 'worker_offline';
+        }
+        if ((string) $row['status'] === 'recovering') {
+            return 'needs_recovery';
         }
         return $reason;
     }
@@ -2772,6 +2841,197 @@ final class WorkflowRunService
         } elseif (in_array($status, ['failed', 'cancelled'], true)) {
             $this->notifications?->writeWorkflowFailure((string) $run['session_id'], (string) $run['id'], $reason ?? $status);
         }
+    }
+
+    private function reconcileInterruptionPauses(): void
+    {
+        $runs = $this->pdo->query(
+            "SELECT id, session_id, status, cursor_json, revision FROM workflow_runs
+             WHERE status IN ('queued', 'running', 'paused_quota', 'paused_worker')
+             ORDER BY updated_at ASC, id ASC
+             LIMIT 40"
+        );
+        foreach ($runs !== false ? $runs->fetchAll() : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $status = (string) $row['status'];
+            $reachability = $this->workerReachabilityForSession((string) $row['session_id']);
+            $cursor = $this->decode((string) ($row['cursor_json'] ?? '{}'));
+            if (in_array($status, ['queued', 'running'], true) && $reachability === 'offline') {
+                $this->pdo->beginTransaction();
+                try {
+                    $run = $this->lockRun((string) $row['id']);
+                    if (in_array((string) $run['status'], ['queued', 'running'], true)) {
+                        $cursor['pausedFrom'] = (string) $run['status'];
+                        $this->storeRun($run, 'paused_worker', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null);
+                        $this->setSessionState((string) $run['session_id'], 'offline');
+                    }
+                    $this->pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($this->pdo->inTransaction()) {
+                        $this->pdo->rollBack();
+                    }
+                    throw $error;
+                }
+                continue;
+            }
+            if ($status === 'paused_worker' && $reachability === 'online') {
+                $this->pdo->beginTransaction();
+                try {
+                    $run = $this->lockRun((string) $row['id']);
+                    if ((string) $run['status'] === 'paused_worker') {
+                        $resume = is_string($cursor['pausedFrom'] ?? null) ? (string) $cursor['pausedFrom'] : 'running';
+                        unset($cursor['pausedFrom']);
+                        $this->storeRun($run, $resume === 'queued' ? 'queued' : 'running', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null);
+                        $this->tickLocked((string) $run['id']);
+                    }
+                    $this->pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($this->pdo->inTransaction()) {
+                        $this->pdo->rollBack();
+                    }
+                    throw $error;
+                }
+                continue;
+            }
+            if ($status === 'paused_quota') {
+                $resetAt = isset($cursor['quotaResetAt']) && is_string($cursor['quotaResetAt']) ? $cursor['quotaResetAt'] : null;
+                $when = is_string($resetAt) ? strtotime($resetAt) : false;
+                if ($when !== false && $when <= time()) {
+                    $this->pdo->beginTransaction();
+                    try {
+                        $run = $this->lockRun((string) $row['id']);
+                        if ((string) $run['status'] === 'paused_quota') {
+                            $cursor = $this->advancePastQuotaFailure($run, $cursor);
+                            unset($cursor['quotaResetAt']);
+                            $this->storeRun($run, 'running', $cursor, null);
+                            $this->setSessionState((string) $run['session_id'], 'queued');
+                            $this->tickLocked((string) $run['id']);
+                        }
+                        $this->pdo->commit();
+                    } catch (\Throwable $error) {
+                        if ($this->pdo->inTransaction()) {
+                            $this->pdo->rollBack();
+                        }
+                        throw $error;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function advancePastQuotaFailure(array $run, array $cursor): array
+    {
+        $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+        if ($waiting === null || ($waiting['kind'] ?? '') !== 'prompt') {
+            return $cursor;
+        }
+        $turnId = isset($waiting['turnId']) && is_string($waiting['turnId']) ? $waiting['turnId'] : '';
+        if ($turnId === '') {
+            return $cursor;
+        }
+        $turn = $this->pdo->prepare('SELECT status, error_summary FROM turns WHERE id = :id');
+        $turn->execute(['id' => $turnId]);
+        $row = $turn->fetch();
+        if (!is_array($row) || !in_array((string) $row['status'], self::TERMINAL_TURN_STATES, true)) {
+            return $cursor;
+        }
+        $cursor['waiting'] = null;
+        $cursor['lastQuotaFailure'] = [
+            'turnId' => $turnId,
+            'error' => (string) ($row['error_summary'] ?? 'quota_exhausted'),
+        ];
+        return $this->advanceCursor($run, $cursor);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function skipSevereFailure(array $run, array $cursor): array
+    {
+        $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+        $executionKey = is_array($waiting) && isset($waiting['executionKey']) && is_string($waiting['executionKey'])
+            ? $waiting['executionKey']
+            : '';
+        if ($executionKey !== '') {
+            $this->updateBlockRun($executionKey, 'skipped', [
+                'reason' => 'severe_error_skip',
+                'audit' => true,
+            ]);
+        }
+        $cursor['waiting'] = null;
+        $cursor['skippedSevere'] = [
+            'executionKey' => $executionKey,
+            'reason' => 'severe_error_skip',
+        ];
+        return $this->advanceCursor($run, $cursor);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     */
+    private function requeueNeverStartedSevere(array $run, array $cursor): bool
+    {
+        $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+        $commandId = is_array($waiting) && isset($waiting['commandId']) && is_string($waiting['commandId'])
+            ? $waiting['commandId']
+            : '';
+        $turnId = is_array($waiting) && isset($waiting['turnId']) && is_string($waiting['turnId'])
+            ? $waiting['turnId']
+            : '';
+        if ($commandId === '' || $turnId === '') {
+            return false;
+        }
+        $command = $this->pdo->prepare('SELECT status, dispatch_id, recovery_class FROM commands WHERE id = :id');
+        $command->execute(['id' => $commandId]);
+        $row = $command->fetch();
+        $neverStarted = is_array($row)
+            && (!is_string($row['dispatch_id'] ?? null) || $row['dispatch_id'] === '')
+            && (in_array((string) ($row['status'] ?? ''), ['queued'], true) || (string) ($row['recovery_class'] ?? '') === 'never_started');
+        if (!$neverStarted) {
+            return false;
+        }
+        $this->pdo->prepare(
+            "UPDATE commands
+             SET status = 'queued', recovery_class = 'never_started', lease_owner = NULL, lease_expires_at = NULL,
+                 next_attempt_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id AND (dispatch_id IS NULL OR dispatch_id = '')"
+        )->execute(['id' => $commandId]);
+        $this->pdo->prepare(
+            "UPDATE turns SET status = 'queued', error_summary = NULL, finished_at = NULL,
+                 revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id"
+        )->execute(['id' => $turnId]);
+        return true;
+    }
+
+    private function workerReachabilityForSession(string $sessionId): string
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT w.heartbeat_at FROM sessions s JOIN workers w ON w.id = s.worker_id WHERE s.id = :id'
+        );
+        $statement->execute(['id' => $sessionId]);
+        $heartbeat = $statement->fetchColumn();
+        if (!is_string($heartbeat) || $heartbeat === '') {
+            return 'offline';
+        }
+        $age = time() - (strtotime($heartbeat . ' UTC') ?: 0);
+        if ($age <= 10) {
+            return 'online';
+        }
+        if ($age <= 45) {
+            return 'stale';
+        }
+        return 'offline';
     }
 
     private function setSessionState(string $sessionId, string $state): void

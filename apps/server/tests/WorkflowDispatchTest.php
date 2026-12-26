@@ -89,7 +89,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261226_0017_dispatch_id_unique', 'dispatch migration applied');
+expect($migrator->currentVersion() === '20261226_0018_waiting_recovery', 'dispatch migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow dispatch test worker', '0.0.0');
@@ -270,11 +270,56 @@ $failClaim = $claimFor($failSession['id']);
 expect(is_array($failClaim), 'failure fixture claims the first prompt');
 $finish($failClaim, 'failed', 'disp-fail-' . $suffix, null);
 $failed = $runs->get($failRun) ?? [];
-expect(($failed['status'] ?? '') === 'failed', 'failed prompt marks the run failed');
+expect(($failed['status'] ?? '') === 'paused_user', 'failed prompt pauses the remaining workflow');
+expect(($failed['cursor']['reason'] ?? '') === 'severe_error', 'failed prompt records a severe error');
 $failedSession = $sessions->get($failSession['id']) ?? [];
 expect(($failedSession['state'] ?? '') === 'failed', 'failed workflow leaves the session failed');
 $laterFail = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($failSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
 expect($laterFail === 1, 'failed prompt leaves later prompts unsent');
+$resumeBlocked = false;
+try {
+    $runs->resume($failRun, ['expectedRevision' => (int) ($failed['revision'] ?? 0)]);
+} catch (RuntimeException $error) {
+    $resumeBlocked = $error->getMessage() === 'conflict';
+}
+expect($resumeBlocked, 'resume after a started severe failure is refused');
+$skipped = $runs->resume($failRun, [
+    'expectedRevision' => (int) (($runs->get($failRun) ?? [])['revision'] ?? 0),
+    'skipFailed' => true,
+]);
+expect(($skipped['status'] ?? '') !== 'failed', 'skip with audit does not mark the run failed');
+$skippedBlock = $pdo->prepare("SELECT status FROM workflow_block_runs WHERE run_id = :run_id AND block_id = 'p1'");
+$skippedBlock->execute(['run_id' => $failRun]);
+expect($skippedBlock->fetchColumn() === 'skipped', 'skip with audit stores the failed block as skipped');
+$laterAfterSkip = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($failSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterAfterSkip === 1, 'skip does not invent a result for a later prompt that still needs the failed output');
+expect(($skipped['status'] ?? '') === 'paused_user', 'skip leaves the run paused when the next prompt cannot resolve');
+
+$skipSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch skip ' . $suffix]);
+$independent = $publish('WFDISP skip ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Dispatch skip',
+    'inputs' => [],
+    'blocks' => [
+        ['id' => 's1', 'type' => 'prompt', 'label' => 'First', 'template' => 'Say {{userPrompt}}', 'nativeMode' => 'agent'],
+        ['id' => 's2', 'type' => 'prompt', 'label' => 'Second', 'template' => 'Continue {{userPrompt}}', 'nativeMode' => 'agent'],
+    ],
+]);
+$skipStart = $runs->start($skipSession, $startInput($skipSession, $independent, 'skip later', 'skip-' . $suffix));
+$skipRun = (string) ($skipStart['run']['id'] ?? '');
+$skipClaim = $claimFor($skipSession['id']);
+expect(is_array($skipClaim), 'skip fixture claims the first prompt');
+$finish($skipClaim, 'failed', 'disp-skip-' . $suffix, null);
+$skipPaused = $runs->get($skipRun) ?? [];
+$skipContinued = $runs->resume($skipRun, [
+    'expectedRevision' => (int) ($skipPaused['revision'] ?? 0),
+    'skipFailed' => true,
+]);
+$laterSkip = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($skipSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterSkip === 2 && ($skipContinued['status'] ?? '') !== 'failed', 'skip with audit continues the remaining workflow');
+$skipBlock = $pdo->prepare("SELECT status FROM workflow_block_runs WHERE run_id = :run_id AND block_id = 's1'");
+$skipBlock->execute(['run_id' => $skipRun]);
+expect($skipBlock->fetchColumn() === 'skipped', 'independent skip stores the failed block as skipped');
 
 $uncertainSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch uncertain ' . $suffix]);
 $uncertainStart = $runs->start($uncertainSession, $startInput($uncertainSession, $three, 'uncertain later', 'unc-' . $suffix));
@@ -292,7 +337,7 @@ $queue->acceptEvent($workerId, (int) $worker['epoch'], $uncertainEvent);
 $turns->applyAcceptedEvent((string) $uncertainClaim['id'], $uncertainEvent);
 $runs->applyTurnResult((string) $uncertainClaim['id']);
 $uncertainRun = $runs->get((string) ($uncertainStart['run']['id'] ?? '')) ?? [];
-expect(($uncertainRun['status'] ?? '') === 'failed', 'uncertain prompt marks the run failed');
+expect(($uncertainRun['status'] ?? '') === 'recovering', 'uncertain prompt marks the run recovering');
 $laterUnc = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($uncertainSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
 expect($laterUnc === 1, 'uncertain outcome leaves later prompts unsent');
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { classifyFailure, nextSafeRetryDelayMs } from "../retry/classify.js";
 
 export type WorkerClientOptions = {
   baseUrl: string;
@@ -11,7 +12,7 @@ export class ControlPlaneClient {
   constructor(private readonly options: WorkerClientOptions) {}
 
   async heartbeat(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.post("/api/v1/worker/heartbeat", body);
+    return this.post("/api/v1/worker/heartbeat", body, body.start !== true);
   }
 
   async inventory(folders: unknown[]): Promise<Record<string, unknown>> {
@@ -31,7 +32,7 @@ export class ControlPlaneClient {
   }
 
   async control(cursor: number): Promise<Record<string, unknown>> {
-    return this.get(`/api/v1/worker/control?cursor=${cursor}`);
+    return this.get(`/api/v1/worker/control?cursor=${cursor}`, true);
   }
 
   async events(epoch: number, events: unknown[]): Promise<Record<string, unknown>> {
@@ -46,20 +47,39 @@ export class ControlPlaneClient {
     return this.post("/api/v1/worker/artifacts", body);
   }
 
-  private async get(path: string): Promise<Record<string, unknown>> {
-    const response = await fetch(new URL(path, this.options.baseUrl), {
+  private async get(path: string, retrySafe = false): Promise<Record<string, unknown>> {
+    return this.request(() => fetch(new URL(path, this.options.baseUrl), {
       headers: this.headers(false),
-    });
-    return this.read(response);
+    }), retrySafe);
   }
 
-  private async post(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const response = await fetch(new URL(path, this.options.baseUrl), {
+  private async post(path: string, body: Record<string, unknown>, retrySafe = false): Promise<Record<string, unknown>> {
+    return this.request(() => fetch(new URL(path, this.options.baseUrl), {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify(body),
-    });
-    return this.read(response);
+    }), retrySafe);
+  }
+
+  private async request(send: () => Promise<Response>, retrySafe: boolean): Promise<Record<string, unknown>> {
+    let attempt = 0;
+    while (true) {
+      try {
+        const response = await send();
+        return await this.read(response);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "unknown";
+        const statusMatch = message.match(/\((\d+)\)/);
+        const classified = classifyFailure({
+          status: statusMatch ? Number(statusMatch[1]) : null,
+          message,
+        });
+        const delay = retrySafe ? nextSafeRetryDelayMs(attempt, classified) : null;
+        if (delay === null || attempt >= 3) throw error;
+        attempt += 1;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   private headers(mutation: boolean): Record<string, string> {
@@ -78,7 +98,7 @@ export class ControlPlaneClient {
   private async read(response: Response): Promise<Record<string, unknown>> {
     const payload = (await response.json()) as { ok?: boolean; data?: Record<string, unknown>; error?: { message?: string } };
     if (!response.ok || payload.ok !== true || !payload.data) {
-      throw new Error(payload.error?.message ?? `Control plane request failed (${response.status})`);
+      throw new Error(`${payload.error?.message ?? "Control plane request failed"} (${response.status})`);
     }
     return payload.data;
   }

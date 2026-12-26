@@ -159,7 +159,7 @@ final class InboxService
              FROM sessions s
              LEFT JOIN projects p ON p.id = s.project_id
              WHERE s.archived_at IS NULL
-               AND s.state IN ('failed', 'paused', 'queued', 'running', 'awaiting_answer', 'awaiting_permission', 'awaiting_plan_review')
+               AND s.state IN ('failed', 'paused', 'queued', 'running', 'awaiting_answer', 'awaiting_permission', 'awaiting_plan_review', 'quota_blocked', 'recovering', 'offline')
              ORDER BY s.last_activity_at DESC, s.id DESC
              LIMIT 200"
         );
@@ -267,6 +267,15 @@ final class InboxService
                 return $summary === 'unsupported_capability' ? 'capability error' : $summary;
             }
             return 'failed';
+        }
+        if ($state === 'quota_blocked') {
+            return 'quota_blocked';
+        }
+        if ($state === 'recovering') {
+            return 'needs_recovery';
+        }
+        if ($state === 'offline') {
+            return 'worker offline';
         }
         if ($state === 'paused') {
             $error = $this->pdo->prepare(

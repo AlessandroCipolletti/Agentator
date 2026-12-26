@@ -85,6 +85,14 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /not identical/);
   assert.match(session, /awaiting_answer/);
   assert.match(session, /Waiting for an owner/);
+  assert.match(session, /Quota is blocked/);
+  assert.match(session, /needs recovery/);
+  assert.match(session, /Re-elicitation requires an explicit recovery action/);
+  assert.match(session, /Worker: \{reachability\}/);
+  assert.match(session, /worker is offline/);
+  assert.match(session, /paused by the owner/);
+  assert.match(session, /severe error paused the remaining workflow/);
+  assert.match(session, /Skip failed block/);
   assert.match(session, /permission decision/);
   assert.match(session, /plan review/);
   assert.match(session, /!session \|\|/);

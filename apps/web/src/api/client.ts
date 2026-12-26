@@ -75,6 +75,9 @@ async function parseEnvelope<T>(response: Response, guard: (value: unknown) => v
   if (response.status === 401) {
     unauthorizedHandler?.();
   }
+  if (response.status === 503 && payload.ok && guard(payload.data)) {
+    return payload.data;
+  }
   if (!payload.ok || !guard(payload.data)) {
     const error = new Error(payload.ok ? "Response data was invalid" : payload.error.message);
     (error as Error & { status?: number; code?: string; reason?: string }).status = response.status;
@@ -433,8 +436,12 @@ export async function pauseWorkflowRun(id: string, expectedRevision: number): Pr
   return mutateJson(`/api/v1/workflow-runs/${id}/pause`, { expectedRevision }, isWorkflowRunRecord);
 }
 
-export async function resumeWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
-  return mutateJson(`/api/v1/workflow-runs/${id}/resume`, { expectedRevision }, isWorkflowRunRecord);
+export async function resumeWorkflowRun(
+  id: string,
+  expectedRevision: number,
+  extra: Record<string, unknown> = {},
+): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/resume`, { expectedRevision, ...extra }, isWorkflowRunRecord);
 }
 
 export async function cancelWorkflowRun(

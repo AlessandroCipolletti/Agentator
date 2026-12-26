@@ -15,6 +15,7 @@ import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuar
 import { resolveInsideRoot } from "../security/paths.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./attachments.js";
 import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
+import { classifyFailure } from "../retry/classify.js";
 
 export type ProductionTurnResult = {
   status: "succeeded" | "failed" | "cancelled" | "uncertain";
@@ -544,6 +545,7 @@ function finish(
   gitSummary: Record<string, unknown> | null = null,
 ): ProductionTurnResult {
   const durationMs = Date.now() - started;
+  const classified = error ? classifyFailure({ message: error }) : null;
   return {
     status,
     result: {
@@ -552,7 +554,7 @@ function finish(
       usage: usage ?? null,
       durationMs,
       terminal: status,
-      retryable,
+      retryable: classified?.class === "quota_exhausted" || classified?.class === "auth_failure" ? false : retryable,
       adapter: SIGNED_OFF_ADAPTER,
       nativeSessionRef: nativeSessionId,
       nativeId: nativeSessionId,
@@ -561,6 +563,8 @@ function finish(
       mode,
       artifact,
       gitSummary,
+      failureClass: classified?.class ?? null,
+      quotaResetAt: classified?.class === "quota_exhausted" ? classified.quotaResetAt : null,
     },
     receipt: {
       commandId: options.commandId,

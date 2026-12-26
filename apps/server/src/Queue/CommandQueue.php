@@ -421,25 +421,26 @@ final class CommandQueue
                     $turnStatus = (string) $waiting->fetchColumn();
                 }
                 if ($turnStatus === 'waiting_interaction') {
-                    $failCommand = $this->pdo->prepare(
+                    $recoverWait = $this->pdo->prepare(
                         "UPDATE commands
-                         SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL,
+                         SET status = 'recovering', recovery_class = 'uncertain', lease_owner = NULL, lease_expires_at = NULL,
                              revision = revision + 1, updated_at = UTC_TIMESTAMP()
                          WHERE id = :id AND status IN ('claimed', 'running')"
                     );
-                    $failCommand->execute(['id' => $row['id']]);
-                    $failed = $this->pdo->prepare('SELECT status FROM commands WHERE id = :id');
-                    $failed->execute(['id' => $row['id']]);
-                    if ($failed->fetchColumn() === 'failed') {
-                        $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'failed');
+                    $recoverWait->execute(['id' => $row['id']]);
+                    $recovered = $this->pdo->prepare('SELECT status FROM commands WHERE id = :id');
+                    $recovered->execute(['id' => $row['id']]);
+                    if ($recovered->fetchColumn() === 'recovering') {
+                        $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'recovering');
                         $staleTurn = $this->pdo->prepare(
-                            "UPDATE turns SET status = 'uncertain', error_summary = 'interaction_runtime_lost',
-                                 finished_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                            "UPDATE turns SET status = 'uncertain', error_summary = 'needs_recovery',
+                                 finished_at = NULL, revision = revision + 1, updated_at = UTC_TIMESTAMP()
                              WHERE id = :id AND status = 'waiting_interaction'"
                         );
                         $staleTurn->execute(['id' => $turnId]);
                         $staleInteractions = $this->pdo->prepare(
-                            "UPDATE interactions SET state = 'stale', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                            "UPDATE interactions SET state = 'stale', stale_reason = 'interaction_runtime_lost',
+                                 revision = revision + 1, updated_at = UTC_TIMESTAMP()
                              WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
                         );
                         $staleInteractions->execute(['turn_id' => $turnId]);
@@ -450,13 +451,17 @@ final class CommandQueue
                         if (is_string($sessionId) && $sessionId !== '') {
                             $sessionUpdate = $this->pdo->prepare(
                                 "UPDATE sessions
-                                 SET state = 'failed', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                                 SET state = 'recovering', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
                                  WHERE id = :id AND state IN ('awaiting_answer', 'awaiting_permission', 'awaiting_plan_review', 'running')"
                             );
                             $sessionUpdate->execute(['id' => $sessionId]);
                             $sessionRevision = $this->pdo->prepare('SELECT revision FROM sessions WHERE id = :id');
                             $sessionRevision->execute(['id' => $sessionId]);
-                            $this->changes->append('session', $sessionId, (int) $sessionRevision->fetchColumn(), 'failed');
+                            $this->changes->append('session', $sessionId, (int) $sessionRevision->fetchColumn(), 'recovering');
+                            $this->pdo->prepare(
+                                "UPDATE workflow_runs SET status = 'recovering', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                                 WHERE session_id = :session_id AND status IN ('queued', 'running', 'waiting_interaction', 'paused_user', 'recovering')"
+                            )->execute(['session_id' => $sessionId]);
                         }
                     }
                     continue;
@@ -623,7 +628,7 @@ final class CommandQueue
     private function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy', 'preview', 'previewTruncated', 'contentHash', 'size', 'relativePath', 'rootId'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy', 'preview', 'previewTruncated', 'contentHash', 'size', 'relativePath', 'rootId', 'failureClass', 'quotaResetAt'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }

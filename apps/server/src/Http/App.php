@@ -367,6 +367,20 @@ final class App
         if ($method === 'GET' && $path === '/api/v1/worker/control') {
             $cursor = isset($query['cursor']) ? (int) $query['cursor'] : 0;
             $messages = $turns->controlSince($workerId, $cursor);
+            $seen = [];
+            foreach ($messages as $message) {
+                $interactionId = is_array($message['payload'] ?? null) ? (string) ($message['payload']['interactionId'] ?? '') : '';
+                if ($interactionId !== '') {
+                    $seen[$interactionId] = true;
+                }
+            }
+            foreach ($interactions->unackedAnswerControls($workerId) as $replay) {
+                $interactionId = (string) ($replay['payload']['interactionId'] ?? '');
+                if ($interactionId === '' || isset($seen[$interactionId])) {
+                    continue;
+                }
+                $messages[] = $replay;
+            }
             $interactions->markDeliveringForControl($workerId, $messages);
             $nextCursor = $cursor;
             foreach ($messages as $message) {
@@ -694,7 +708,10 @@ final class App
                     'kind' => $accepted['kind'] ?? null,
                     'state' => $accepted['state'] ?? null,
                 ]);
-                return new ApiResult(Envelope::success($accepted, $requestId), 200, $requestId);
+                $answerWorker = isset($accepted['sessionId']) ? $conversations->get((string) $accepted['sessionId']) : null;
+                $workerRow = is_array($answerWorker) ? $workers->find((string) ($answerWorker['workerId'] ?? '')) : $workers->primaryWorker();
+                $offline = $workerRow === null || $workers->reachability($workerRow) !== 'online';
+                return new ApiResult(Envelope::success($accepted, $requestId), $offline ? 503 : 200, $requestId);
             } catch (\InvalidArgumentException $error) {
                 return Envelope::failure('invalid', 'Interaction answer is invalid', false, $requestId, [
                     'reason' => $error->getMessage(),
@@ -836,6 +853,7 @@ final class App
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
                 }
                 if ($method === 'GET') {
+                    $runs->tickDue();
                     $turns->reconcileStoredState($matches[1]);
                     $session = $conversations->get($matches[1]) ?? $session;
                     return new ApiResult(Envelope::success($turns->projection($session), $requestId), 200, $requestId);
@@ -1105,7 +1123,9 @@ final class App
                     'insert' => $runs->insertPaused($matches[1], $parsed),
                     default => $runs->answer($matches[1], $parsed),
                 };
-                $audit->record('workflow_run_' . $matches[2], 'owner', 'ok', 'workflow_run', $matches[1]);
+                $audit->record('workflow_run_' . $matches[2], 'owner', 'ok', 'workflow_run', $matches[1], [
+                    'skipFailed' => ($parsed['skipFailed'] ?? false) === true,
+                ]);
                 return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
             }
         } catch (\RuntimeException $error) {

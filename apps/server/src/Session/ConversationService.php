@@ -363,6 +363,7 @@ final class ConversationService
             'id' => $row['id'],
             'projectId' => $row['project_id'],
             'workspaceId' => $row['workspace_id'],
+            'workerId' => $row['worker_id'],
             'title' => $row['title'],
             'mode' => ($row['mode_default'] ?? null) === 'plan' ? 'plan' : 'agent',
             'model' => is_string($row['model_default'] ?? null) && in_array($row['model_default'], ['grok-4.7', 'grok-4.6'], true)

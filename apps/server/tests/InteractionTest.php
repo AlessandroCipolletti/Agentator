@@ -890,8 +890,8 @@ $leaseTurn = $pdo->prepare('SELECT status, error_summary FROM turns WHERE sessio
 $leaseTurn->execute(['id' => $sessionLease['id']]);
 $leaseTurnRow = $leaseTurn->fetch();
 expect(($leaseInteraction['items'][0]['state'] ?? '') === 'stale', 'waiting lease expiry marks the plan review stale');
-expect(($leaseTurnRow['status'] ?? '') === 'uncertain' && ($leaseTurnRow['error_summary'] ?? '') === 'interaction_runtime_lost', 'waiting lease expiry marks the turn uncertain');
-expect(($leaseSession['state'] ?? '') === 'failed', 'waiting lease expiry leaves the session failed rather than awaiting review');
+expect(($leaseTurnRow['status'] ?? '') === 'uncertain' && ($leaseTurnRow['error_summary'] ?? '') === 'needs_recovery', 'waiting lease expiry marks the turn needs recovery');
+expect(($leaseSession['state'] ?? '') === 'recovering', 'waiting lease expiry leaves the session recovering rather than awaiting review');
 $leaseApprove = false;
 try {
     $interactions->answer((string) ($leaseInteraction['items'][0]['id'] ?? ''), [
