@@ -420,6 +420,13 @@ test("heartbeat stays independent of claim backoff", () => {
   assert.match(runtime, /clearInterval\(heartbeatTimer\)/);
 });
 
+test("startup reconcile batches completed receipts under the JSON body cap", () => {
+  const runtime = readFileSync(new URL("../src/runtime.ts", import.meta.url), "utf8");
+  assert.match(runtime, /function receiptBatches/);
+  assert.match(runtime, /for \(const batch of receiptBatches\(receipts\)\)/);
+  assert.match(runtime, /await client\.reconcile\(batch, epoch\)/);
+});
+
 test("plan preview verifies ownership, hash, and workspace scope", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-plan-preview-"));
   const cwd = join(root, "RepoA");

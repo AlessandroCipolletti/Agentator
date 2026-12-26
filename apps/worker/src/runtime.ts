@@ -487,10 +487,30 @@ async function flushOutbox(client: ControlPlaneClient, journal: WorkerJournal, e
   });
 }
 
+function receiptBatches(receipts: Array<Record<string, unknown>>, maxBytes = 48000): Array<Array<Record<string, unknown>>> {
+  const batches: Array<Array<Record<string, unknown>>> = [];
+  let current: Array<Record<string, unknown>> = [];
+  let size = 2;
+  for (const receipt of receipts) {
+    const encoded = JSON.stringify(receipt).length + 1;
+    if (current.length > 0 && size + encoded > maxBytes) {
+      batches.push(current);
+      current = [];
+      size = 2;
+    }
+    current.push(receipt);
+    size += encoded;
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
+
 async function reconcile(client: ControlPlaneClient, journal: WorkerJournal, epoch: number): Promise<void> {
   const receipts = journal.completedReceipts();
-  if (receipts.length > 0) {
-    await client.reconcile(receipts, epoch);
+  for (const batch of receiptBatches(receipts)) {
+    await client.reconcile(batch, epoch);
   }
   await flushOutbox(client, journal, epoch);
 }
