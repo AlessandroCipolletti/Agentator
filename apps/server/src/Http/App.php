@@ -14,7 +14,9 @@ use Agentator\Server\Auth\Password;
 use Agentator\Server\Auth\SessionService;
 use Agentator\Server\Auth\Throttle;
 use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Interaction\InboxService;
 use Agentator\Server\Interaction\InteractionService;
+use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
@@ -109,6 +111,8 @@ final class App
         $turns = new TurnService($pdo, $changes);
         $capabilities = new CapabilityCatalogue($pdo, $changes);
         $interactions = new InteractionService($pdo, $changes);
+        $notifications = new NotificationService($pdo, $changes);
+        $inbox = new InboxService($pdo, $workers);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -170,7 +174,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -446,6 +450,8 @@ final class App
         TurnService $turns,
         CapabilityCatalogue $capabilities,
         InteractionService $interactions,
+        NotificationService $notifications,
+        InboxService $inbox,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -599,6 +605,33 @@ final class App
                 return new ApiResult(Envelope::success($interactions->list($query), $requestId), 200, $requestId);
             } catch (\InvalidArgumentException) {
                 return Envelope::failure('invalid', 'Interaction list filter is invalid', false, $requestId);
+            }
+        }
+
+        if ($method === 'GET' && preg_match('#^/api/v1/interactions/([0-9a-fA-F-]{36})$#', $path, $matches) === 1) {
+            $item = $interactions->get($matches[1]);
+            if ($item === null) {
+                return Envelope::failure('missing', 'Interaction not found', false, $requestId);
+            }
+            return new ApiResult(Envelope::success($item, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/inbox') {
+            return new ApiResult(Envelope::success($inbox->list($query), $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/notifications') {
+            return new ApiResult(Envelope::success($notifications->list($query), $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && preg_match('#^/api/v1/notifications/([0-9a-fA-F-]{36})/read$#', $path, $matches) === 1) {
+            try {
+                return new ApiResult(Envelope::success($notifications->markRead($matches[1]), $requestId), 200, $requestId);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Notification not found', false, $requestId);
+                }
+                throw $error;
             }
         }
 

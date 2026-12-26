@@ -105,10 +105,13 @@ final class InteractionValidator
         foreach ([
             'git push --force',
             'git push -f',
+            'git push --force-with-lease',
             'push --force',
             'rm -rf',
             'chmod ',
             'chown ',
+            'chgrp ',
+            'setfacl',
             'sudo ',
             'mkfs',
             'dd if=',
@@ -339,7 +342,7 @@ final class InteractionValidator
         $resolvedDecision = in_array($kind, ['reject_once', 'reject', 'deny'], true) || $decision === 'deny' || str_contains($optionId, 'reject')
             ? 'deny'
             : 'allow';
-        if ($resolvedDecision === 'allow' && self::isSensitivePermission($schema)) {
+        if ($resolvedDecision === 'allow' && self::isSensitivePermission($schema) && ($answer['confirmSensitive'] ?? false) !== true) {
             throw new \InvalidArgumentException('sensitive_command_denied');
         }
         return [

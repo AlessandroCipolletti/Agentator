@@ -72,7 +72,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261225_0010_interaction_run', 'interaction run migration applied');
+    expect($migrator->currentVersion() === '20261226_0011_inbox_notifications', 'inbox notification migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');

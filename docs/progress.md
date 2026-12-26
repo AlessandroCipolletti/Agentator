@@ -1429,3 +1429,107 @@ Checked on `http://localhost:5190` with PHP `8200` and an ACP worker pointed at 
 
 Wait for the owner. Do not start Step 12 until the owner accepts this receipt.
 
+## Step 12 — Permission/clarification UI and inbox
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 11 PASS.  
+Scope completed: conversation clarification and permission cards bound to durable interaction records; grouped single-select and multi-select rendering with client validation; accepted versus acknowledged indicators; permission allow/deny with sanitized command context and no always-approve control; cross-project inbox with blocked reasons and deep links; live change-cursor polling; two-device answer visibility and conflict handling. A later control pass closed remaining in-scope gaps without starting Step 13.  
+Out of scope and not started: Step 13 plan-review approve/request-changes/cancel UI, Step 14 Git locking, Step 29 Web Push.
+
+PASS here means live native questions and permissions round-tripped through the real UI to the same session, with no implicit approval. Fixture card tests prove application logic only.
+
+### Control pass
+
+The owner asked whether Step 12 was complete and to add, improve, and finish remaining in-scope work. The control pass kept Step 13 unstarted and closed these gaps:
+
+- Question cards now show interaction id, session id, native request id, revision, question batch size, each question id, option ids and labels, required flag, cardinality, custom-text allowance, and default label.
+- Permission cards show advertised option ids and keep always-approve hidden.
+- Question submit is a keyboard form. Long card batches scroll inside the conversation.
+- Question and command text strip HTML and markdown links before display.
+- Sensitive local policy also covers `git push --force-with-lease`, `chgrp`, and `setfacl`.
+- Inbox pending rows use notification read state. Completions and failed runs collapse to one unread row per session. An unknown inbox cursor no longer drops the list.
+- Inbox and conversation catch up on focus and visibility. Inbox kind labels are readable.
+- Web tests execute validation, sanitizing, and permission policy helpers instead of source greps only.
+
+### Migration
+
+```bash
+php apps/server/bin/migrate.php
+```
+
+Applied `20261226_0011_inbox_notifications`. Schema version is 11. `notifications.interaction_id` is nullable so session-level completion and failure records can exist. Down migration restores schema version 10.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded after the control pass.
+- Worker tests: 31 passed.
+- Web tests: 9 passed, including executed clarification validation, sanitizing, permission policy, and inset select chevrons.
+- PHP tests passed, including inbox listing, one session-level unread completion, one failed inbox row per session, notification list/mark-read, sensitive allow confirmation, GET `/interactions/:id`, unauthenticated inbox/notification 401, and a queued composer follow-up that leaves `awaiting_answer` and does not answer the native request.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- Billing snapshot after the control-pass live UI run: Ultra weekly, `payAsYouGo.usedCents: 0`, `usedPercent` `30.585792941601227`. Dollar billed amount remains unknown.
+
+### Real UI and native evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step12-fixtures`, outside the owner's real repositories. The ACP worker used that fixture workspace. Browser checks ran on `http://localhost:5190` against PHP `8200`.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Desktop native question | PASS | Conversation `fb50bbe9-f9e7-4e1c-8eb3-58f4803cef3d`. Plan-mode `_x.ai/ask_user_question` card showed `STEP12_A` / `STEP12_B`. Session `awaiting_answer`. Interaction `58aeac74-0a3b-4a25-85db-b4ef07f1d320`, native request `0`. UI answer `STEP12_A` became accepted, then acknowledged. Same turn continued into plan review. `RepoA/hello.txt` stayed `hello`. |
+| Live multi-select | PASS | Conversation `989a6e27-14fc-4874-bd7a-d4a0a8358610`. Native payload advertised `multiSelect: true` for `STEP12_M1` / `STEP12_M2` / `STEP12_M3` plus a second single-select. Interaction `5d2af316-5794-47b4-9fbf-3ab90c3ed38f`, native request `0`. UI submitted exact option ids `STEP12_M1`, `STEP12_M2`, and `alpha`. Both tabs showed `Recorded answer: markers: STEP12_M1, STEP12_M2; label: alpha`. Same turn continued into plan review `6c596160-775e-41c5-b6fa-524cdd384bd4`, which stayed pending and labeled for Step 13. |
+| Composer is not an answer | PASS | Follow-up text `STEP12_A` queued while the card was pending. The card stayed pending. The follow-up was later cancelled unsent. |
+| Browser close and return | PASS | Tab `89229d` was closed while interaction `5d2af316-5794-47b4-9fbf-3ab90c3ed38f` was pending. The database stayed `pending`. A new tab reopened the same conversation and still showed the pending card. |
+| Two clients see the pending card | PASS | Second tab showed the same pending question before any answer. Later control-pass tabs also showed the pending mobile permission and the pending custom-attempt question. |
+| Two-device conflict | PASS | Conversation `f614b5e3-1beb-4201-a644-afd19d093507`. Both tabs submitted. First accepted answer `CONFLICT_A` won. Interaction `9c8760e6-fefe-4bc1-a303-46cd3f6fcce4` stayed `acknowledged` with `CONFLICT_A`. A later stale `CONFLICT_B` submit returned HTTP 409 `conflict`. Both tabs showed `conflict_token: CONFLICT_A`. Submit controls disabled while the first submit was pending. |
+| Permission deny | PASS | Conversation `0fb7c01c-c023-4fe8-a22b-83cd591dbeee`, native session `9693d8e9-892b-4f04-9f64-89f3ba127fe8`. Card showed command `printf '%s' 'STEP12_DENY' > step12-deny.txt`. UI Deny recorded `deny · reject-once`. Interaction `399a145f-44ba-4342-9931-920f928081cb` acknowledged. `step12-deny.txt` stayed absent. Both tabs showed the denial. The native turn then ended `cancelled`. |
+| Desktop permission allow | PASS | Conversation `822e9ff0-63d5-418c-8883-a7fdab5c1679`, native session `02cd5bfa-357d-4136-a15e-d69a1cf10d46`. Desktop Allow recorded `allow · allow-once` for interaction `36b9494f-aa4a-47c1-9636-139777bbefe0`. `RepoA/step12-desktop-allow.txt` became `STEP12_DESKTOP_ALLOW`. A second permission on the same turn was also allowed. Same turn finished `succeeded`. The second tab showed both recorded allows. |
+| Mobile permission allow | PASS | Conversation `bd661879-5f6f-4857-badc-ac69d684f5e6`, native session `8e996f50-b4f7-4e3e-ba1e-7ff41104c583`. Allow was submitted from the 390-wide layout. Interaction `6167b51d-ee04-4891-ad8d-ad4e3cbd1052` acknowledged as `allow · allow-once`. `RepoA/step12-allow.txt` became `STEP12_ALLOW`. Same turn finished `succeeded`. Both tabs showed the allow. |
+| Mobile permission deny | PASS | Conversation `a5c4ba94-d3ef-4790-8cd2-472c4ef5cb8a`, native session `018310d5-1c7f-40a1-8884-1553ac4db4a7`. 390×844 layout showed Allow/Deny at 44px height. UI Deny recorded `deny · reject-once`. Interaction `143eaeae-707d-4dc6-9aae-ebb762810196` acknowledged. `step12-mobile-deny.txt` stayed absent. The second tab showed the denial. The native turn then ended `cancelled`. |
+| Mobile question | PASS | Conversation `2065a5b3-d73e-4bdf-a060-f71fa6d281ae`. 390-wide layout showed the clarification card, 44px-class tap targets, and inbox drawer. UI answer `MOBILE_A` acknowledged. Interaction `a2f2d889-1da2-43a0-aa18-6d6659e4f203`. Desktop tab showed the same recorded answer. Same turn continued into plan review. |
+| Mobile multi-select layout | PASS | Conversation `7f49d928-8af4-48ee-8488-357a2c1f88dd`. 390×844 layout showed compact 20px radios/checkboxes inside 44px choice rows. UI submitted `STEP12_C1`, `STEP12_C2`, and `skip`. Interaction `a12388ed-f11b-4b15-8f89-7f1e3b81e21f` acknowledged. Desktop tab showed the same recorded answer. Same turn continued into plan review. |
+| Inbox | PASS | Inbox listed pending questions, pending permissions, pending plan reviews labeled separately, blocked reasons such as `awaiting_answer`, `awaiting_permission`, and `awaiting_plan_review`, failed/blocked runs, and session-level unread completions. Opening a plan-review row navigated to the parent conversation and left the plan review pending. |
+| No implicit approval | PASS | Page load, refresh, inbox open, browser close/return, and plan-review deep link left questions, permissions, and plan reviews pending until an explicit card action. Plan-review cards had no approve buttons and stayed labeled for Step 13. |
+| Custom text | NOT ADVERTISED | Two live custom-text attempts did not advertise `allowCustom` or an Other option. Conversation `7f49d928-8af4-48ee-8488-357a2c1f88dd` offered only preset labels. Conversation `c55e087c-bd90-421b-b702-2781df73d8b4` asked for a custom token, then advertised only `TOKEN_PLACEHOLDER_A/B/C`. The UI correctly hid the custom field. Client and PHP validation for custom text remain covered by unit tests. |
+
+Physical iPhone: not used. Mobile layout was verified in a 390×844 desktop-browser viewport.
+
+### Remaining limitations
+
+- Native plan preview and approve/request-changes/cancel UI acceptance are Step 13. Pending plan-review items appear in the inbox and conversation as labeled, unanswered cards.
+- Web Push delivery is Step 29.
+- Worker restart still loses the live ACP callback. Overnight crash recovery completeness is Step 25.
+- After the control-pass live proof, PHP `8200` was stopped for the shared-database test suite. The fixture ACP worker then lost its control-plane polls. Waiting plan-review turns can become stale or uncertain after that known waiting-lease behavior. That is not an implicit approval.
+- After a faithful permission denial, the native runtime may end that turn as `cancelled`.
+- Claim still marks a turn `running` as soon as the online worker leases it.
+- An unexpected `elicitation/create` request is cancelled rather than mapped onto the proven question path.
+- macOS child network is still proxy-only.
+- Dollar billed amount remains unknown.
+- Live custom-text questions were not advertised by the native runtime in this run. Step 03 previously accepted Other plus notes even when Other was not advertised; the product UI offers custom text only when the native payload advertises it.
+
+### Tests not run
+
+- Physical iPhone UI
+- Live native custom-text question
+- Plan-review approve/request-changes/cancel UI
+- Phone notification delivery
+- Overnight crash recovery
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 13 until the owner accepts this receipt.
+

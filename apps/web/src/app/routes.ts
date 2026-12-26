@@ -22,7 +22,7 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/inbox",
     label: "Inbox",
-    summary: "The interaction inbox arrives later. This screen does not show pending questions or permissions.",
+    summary: "Pending questions, permissions, blocked runs, and unread completions.",
   },
   {
     path: "/workflows",

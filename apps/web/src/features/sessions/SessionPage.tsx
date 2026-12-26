@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { CapabilityCatalogue, ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
+import type { CapabilityCatalogue, InteractionRecord, ProjectRecord, SessionQueue, SessionRecord, TranscriptMessage, WorkspaceData } from "@agentator/contracts";
 import {
   cancelSession,
   createSession,
+  fetchAllInteractions,
   fetchAllMessages,
   fetchCapabilities,
   fetchChanges,
@@ -16,6 +17,7 @@ import {
   resumeSession,
   sendMessage,
 } from "../../api/client";
+import { InteractionCards } from "../interactions";
 
 const DRAFT_PREFIX = "agentator.draft.";
 
@@ -36,6 +38,7 @@ export function SessionPage() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const [session, setSession] = useState<SessionRecord | null>(null);
+  const [interactions, setInteractions] = useState<InteractionRecord[]>([]);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
@@ -75,6 +78,7 @@ export function SessionPage() {
     }
     setMessages(await fetchAllMessages(id));
     setQueue(await fetchQueue(id));
+    setInteractions(await fetchAllInteractions(id));
   }
 
   function requestError(caught: unknown, fallback: string): string {
@@ -137,13 +141,15 @@ export function SessionPage() {
         })
         .catch(() => load());
     }, interval);
-    const onVisible = () => {
+    const catchUp = () => {
       if (document.visibilityState === "visible") void load();
     };
-    document.addEventListener("visibilitychange", onVisible);
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("focus", catchUp);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("focus", catchUp);
     };
   }, [sessionId, session?.state]);
 
@@ -380,12 +386,13 @@ export function SessionPage() {
             {showRunning ? <p>Turn in progress.</p> : null}
             {showWaiting ? (
               <p>
-                Waiting for an owner
-                {session.state === "awaiting_permission"
-                  ? " permission decision"
-                  : session.state === "awaiting_plan_review"
-                    ? " plan review"
-                    : " answer"}. The native turn is still held.
+                {`Waiting for an owner ${
+                  session.state === "awaiting_permission"
+                    ? "permission decision"
+                    : session.state === "awaiting_plan_review"
+                      ? "plan review"
+                      : "answer"
+                }. The native turn is still held.`}
               </p>
             ) : null}
             {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
@@ -422,25 +429,20 @@ export function SessionPage() {
           </div>
           <p>Rebind requires an idle session and an online worker. A fresh session is the alternative.</p>
           {running ? (
-            <>
-              {waiting ? (
-                <p>
-                  An interaction is waiting
-                  {session.state === "awaiting_permission"
-                    ? " for a permission decision"
-                    : session.state === "awaiting_plan_review"
-                      ? " for plan review"
-                      : " for an answer"}. Answer it through the interactions API. Cards and inbox arrive in a later step.
-                </p>
-              ) : (
-                <p>No unresolved approvals are pending for this session.</p>
-              )}
-              <label>
-                <input type="checkbox" checked={confirmArchive} onChange={(event) => setConfirmArchive(event.target.checked)} /> Confirm
-                archive of a running session
-              </label>
-            </>
+            <label>
+              <input type="checkbox" checked={confirmArchive} onChange={(event) => setConfirmArchive(event.target.checked)} /> Confirm
+              archive of a running session
+            </label>
           ) : null}
+
+          <InteractionCards
+            interactions={interactions}
+            workerOnline={reachability === "online"}
+            focusId={search.get("interaction")}
+            onChanged={async () => {
+              if (sessionId) await loadSession(sessionId);
+            }}
+          />
 
           <h2>Transcript</h2>
           <p>This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
@@ -607,6 +609,7 @@ export function SessionPage() {
                 Stop / cancel
               </button>
             </div>
+            <p>Composer text is a follow-up. It is never treated as an answer to a native request.</p>
             <p>Pause waits for a safe turn boundary. Stop / cancel is a separate action and does not roll back completed work.</p>
             <p>Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
           </form>

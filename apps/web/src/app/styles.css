@@ -93,6 +93,8 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
+.interaction-card:focus-visible,
 .main:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
@@ -129,7 +131,8 @@ input {
   background: white;
 }
 
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   width: 1.25rem;
   min-width: 1.25rem;
   min-height: 1.25rem;
@@ -140,6 +143,50 @@ input[type="checkbox"] {
   display: grid;
   gap: 12px;
   max-width: 36rem;
+}
+
+.inbox-stack,
+.interaction-stack {
+  max-width: 44rem;
+}
+
+.interaction-stack {
+  max-height: min(70vh, 40rem);
+  overflow: auto;
+}
+
+.interaction-card {
+  border: 1px solid var(--line);
+  background: white;
+  padding: 12px;
+}
+
+.card-question {
+  border-left: 4px solid var(--accent);
+}
+
+.card-permission {
+  border-left: 4px solid #8a4b12;
+}
+
+.card-plan {
+  border-left: 4px solid #0b3d91;
+}
+
+.question-group {
+  border: 1px solid var(--line);
+  padding: 12px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: var(--tap);
+}
+
+.choice input {
+  margin-top: 12px;
 }
 
 .row {

@@ -400,6 +400,104 @@ export type MessageAcceptance = {
   turn: TurnRecord | null;
 };
 
+export type InteractionOption = {
+  id: string;
+  label: string;
+  description?: string;
+};
+
+export type InteractionQuestion = {
+  id: string;
+  question: string;
+  explanation?: string;
+  multiSelect: boolean;
+  required: boolean;
+  allowCustom: boolean;
+  minSelect: number;
+  maxSelect: number;
+  defaultOptionId?: string;
+  options: InteractionOption[];
+};
+
+export type PermissionOption = {
+  optionId: string;
+  kind: string;
+  name: string;
+};
+
+export type InteractionSchema = {
+  questions?: InteractionQuestion[];
+  action?: string;
+  tool?: string;
+  path?: string;
+  command?: string;
+  reason?: string;
+  options?: PermissionOption[];
+  title?: string;
+  planName?: string;
+  planContent?: string;
+  outcomes?: string[];
+};
+
+export type InteractionAnswer = {
+  nativeRequestId?: string;
+  answers?: Array<{ questionId: string; selectedOptionIds: string[]; customText: string | null }>;
+  optionId?: string;
+  decision?: string;
+  outcome?: string;
+  feedback?: string | null;
+};
+
+export type InteractionRecord = {
+  id: string;
+  sessionId: string;
+  turnId: string;
+  runId: string | null;
+  kind: "question" | "permission" | "plan_review" | string;
+  method: string;
+  nativeRequestId: string;
+  nativeSessionId: string;
+  epoch: number;
+  attempt: number;
+  state: string;
+  schema: InteractionSchema;
+  answer: InteractionAnswer | null;
+  revision: number;
+  issuedAt: string;
+  answeredAt: string | null;
+  deliveredAt: string | null;
+  acknowledgedAt: string | null;
+};
+
+export type InboxItem = {
+  id: string;
+  kind: string;
+  title: string;
+  sessionId: string;
+  sessionTitle: string;
+  projectId: string | null;
+  projectName: string | null;
+  scope: "project" | "global" | string;
+  blockedReason: string | null;
+  issuedAt: string;
+  unread: boolean;
+  interactionId: string | null;
+  notificationId: string | null;
+  state: string;
+  href: string;
+};
+
+export type NotificationRecord = {
+  id: string;
+  sessionId: string;
+  interactionId: string | null;
+  kind: string;
+  readStatus: string;
+  safeText: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export const PROJECT_FIXTURES = {
   projectA: {
     name: "New application",
@@ -453,4 +551,28 @@ export function isMessageAcceptance(value: unknown): value is MessageAcceptance 
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   return !!data.message && !!data.turn;
+}
+
+export function isInteractionRecord(value: unknown): value is InteractionRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.sessionId === "string" && typeof data.kind === "string" && typeof data.nativeRequestId === "string";
+}
+
+export function isInteractionPage(value: unknown): value is CursorPage<InteractionRecord> {
+  return isCursorPage(value);
+}
+
+export function isInboxPage(value: unknown): value is CursorPage<InboxItem> {
+  return isCursorPage(value);
+}
+
+export function isNotificationRecord(value: unknown): value is NotificationRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.sessionId === "string" && typeof data.safeText === "string";
+}
+
+export function isNotificationPage(value: unknown): value is CursorPage<NotificationRecord> {
+  return isCursorPage(value);
 }

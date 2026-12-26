@@ -252,6 +252,15 @@ expect($sessionState->fetchColumn() === 'awaiting_answer', 'session projection b
 $sessionA = $sessions->get($sessionA['id']) ?? $sessionA;
 $projectedA = $turns->projection($sessionA);
 expect(($projectedA['blockedReason'] ?? '') === 'awaiting_answer', 'awaiting answer sets the blocked reason');
+$sessionA = $sessions->get($sessionA['id']) ?? $sessionA;
+$followUp = $send($sessionA, 'This follow-up is not an answer', 'ix-follow-' . $suffix);
+expect(isset($followUp['turn']['id']) && ($followUp['turn']['status'] ?? '') === 'queued', 'composer follow-up can queue while a question is waiting');
+$sessionA = $sessions->get($sessionA['id']) ?? $sessionA;
+$projectedFollow = $turns->projection($sessionA);
+expect(($projectedFollow['state'] ?? '') === 'awaiting_answer', 'queued follow-up does not leave awaiting_answer');
+expect(($projectedFollow['blockedReason'] ?? '') === 'awaiting_answer', 'queued follow-up keeps the awaiting blocked reason');
+$stillPending = $interactions->list(['sessionId' => $sessionA['id'], 'state' => 'pending']);
+expect(count($stillPending['items']) === 1 && ($stillPending['items'][0]['state'] ?? '') === 'pending', 'queued follow-up is not treated as a native answer');
 $cursorAfter = $changes->since($cursorBefore);
 $kinds = array_column($cursorAfter['items'], 'eventKind');
 expect(in_array('pending', $kinds, true), 'pending interaction write shares the change cursor transaction');
@@ -279,6 +288,38 @@ $requestB = [
 ];
 $acceptedB = $interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], $requestB);
 expect(($acceptedB['accepted'] ?? false) === true, 'second session can wait concurrently');
+$inbox = new \Agentator\Server\Interaction\InboxService($pdo, $workers);
+$pendingInbox = $inbox->list([]);
+$pendingKinds = array_column($pendingInbox['items'], 'kind');
+expect(in_array('question', $pendingKinds, true) && in_array('permission', $pendingKinds, true), 'inbox lists pending questions and permissions across sessions');
+$questionRow = null;
+foreach ($pendingInbox['items'] as $item) {
+    if (($item['kind'] ?? '') === 'question' && ($item['sessionId'] ?? '') === $sessionA['id']) {
+        $questionRow = $item;
+        break;
+    }
+}
+expect(is_array($questionRow) && str_contains((string) ($questionRow['href'] ?? ''), 'interaction='), 'inbox rows deep-link to the parent session request');
+expect(($questionRow['blockedReason'] ?? '') === 'awaiting_answer', 'inbox shows the waiting blocked reason');
+expect(($questionRow['unread'] ?? false) === true, 'pending inbox questions start unread');
+$notificationsForInbox = new \Agentator\Server\Interaction\NotificationService($pdo, $changes);
+$notificationsForInbox->writeCompletion((string) $sessionA['id'], 'turn-one-' . $suffix);
+$notificationsForInbox->writeCompletion((string) $sessionA['id'], 'turn-two-' . $suffix);
+$completionInbox = $inbox->list([]);
+$completionRows = array_values(array_filter(
+    $completionInbox['items'],
+    static fn (array $item): bool => ($item['kind'] ?? '') === 'completion' && ($item['sessionId'] ?? '') === $sessionA['id'],
+));
+expect(count($completionRows) === 1, 'inbox shows one session-level unread completion');
+$sessionFailed = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction failed ' . $suffix]);
+$pdo->prepare("UPDATE sessions SET state = 'failed', last_activity_at = UTC_TIMESTAMP() WHERE id = :id")->execute(['id' => $sessionFailed['id']]);
+$notificationsForInbox->writeFailure((string) $sessionFailed['id'], 'turn-fail-' . $suffix, 'fixture_failed');
+$failedInbox = $inbox->list([]);
+$failedRows = array_values(array_filter(
+    $failedInbox['items'],
+    static fn (array $item): bool => ($item['kind'] ?? '') === 'failed' && ($item['sessionId'] ?? '') === $sessionFailed['id'],
+));
+expect(count($failedRows) === 1, 'inbox shows one failed row per session');
 
 $claimedWhileWaiting = $queue->claim($workerId, (int) $worker['epoch'], 1);
 $sessionC = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction C ' . $suffix]);
@@ -509,3 +550,39 @@ try {
     $cancelledAnswer = $error->getMessage() === 'stale';
 }
 expect($cancelledAnswer, 'cancelled waiting interactions cannot be answered');
+
+$confirmedSensitive = InteractionValidator::validateAnswer('permission', InteractionValidator::boundSchema('permission', [
+    'command' => 'git push --force origin main',
+    'options' => $permissionSchema['options'],
+]), [
+    'optionId' => 'allow-once',
+    'confirmSensitive' => true,
+]);
+expect(($confirmedSensitive['decision'] ?? '') === 'allow', 'sensitive allow requires an explicit confirmation');
+
+$notifications = new \Agentator\Server\Interaction\NotificationService($pdo, $changes);
+$unread = $notifications->list(['unread' => '1']);
+expect(count($unread['items']) >= 1, 'interaction notifications are listed for the inbox');
+$firstNote = $unread['items'][0];
+$marked = $notifications->markRead((string) $firstNote['id']);
+expect(($marked['readStatus'] ?? '') === 'read', 'mark-read updates a notification without sending push');
+
+$inboxHttp = $app->handle('GET', '/api/v1/inbox', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+]);
+expect($inboxHttp->status === 200 && is_array($inboxHttp->payload['data']['items'] ?? null), 'authenticated GET /inbox succeeds');
+$noteHttp = $app->handle('GET', '/api/v1/notifications', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+]);
+expect($noteHttp->status === 200 && is_array($noteHttp->payload['data']['items'] ?? null), 'authenticated GET /notifications succeeds');
+$anonInbox = $app->handle('GET', '/api/v1/inbox', [], null, ['REMOTE_ADDR' => '127.0.0.1']);
+expect($anonInbox->status === 401, 'inbox rejects unauthenticated browsers');
+$anonNote = $app->handle('GET', '/api/v1/notifications', [], null, ['REMOTE_ADDR' => '127.0.0.1']);
+expect($anonNote->status === 401, 'notifications reject unauthenticated browsers');
+$getOne = $app->handle('GET', '/api/v1/interactions/' . $pendingA['items'][0]['id'], [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+]);
+expect($getOne->status === 200 && ($getOne->payload['data']['id'] ?? '') === $pendingA['items'][0]['id'], 'authenticated GET /interactions/:id succeeds');

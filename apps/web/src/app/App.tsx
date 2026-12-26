@@ -9,6 +9,7 @@ import { AuthProvider, LoginPage, useAuth } from "../features/auth";
 import { WorkspacePage } from "../features/workspace";
 import { ProjectPage } from "../features/projects";
 import { SessionPage } from "../features/sessions";
+import { InboxPage } from "../features/inbox";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -76,7 +77,15 @@ export function App() {
                   </RequireAuth>
                 }
               />
-              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation"].includes(route.path)).map((route) => (
+              <Route
+                path="/inbox"
+                element={
+                  <RequireAuth>
+                    <InboxPage />
+                  </RequireAuth>
+                }
+              />
+              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation", "/inbox"].includes(route.path)).map((route) => (
                 <Route
                   key={route.path}
                   path={route.path}

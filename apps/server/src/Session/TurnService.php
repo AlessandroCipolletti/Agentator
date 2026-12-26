@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Agentator\Server\Session;
 
+use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
 use PDO;
@@ -181,7 +182,17 @@ final class TurnService
             ]);
             $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
 
-            $nextState = (string) $locked['state'] === 'paused' ? 'paused' : ((string) $locked['state'] === 'running' ? 'running' : 'queued');
+            $lockedState = (string) $locked['state'];
+            $waiting = $this->waitingInteractionKind((string) $session['id']);
+            if ($lockedState === 'paused') {
+                $nextState = 'paused';
+            } elseif ($waiting !== null) {
+                $nextState = $waiting;
+            } elseif ($lockedState === 'running') {
+                $nextState = 'running';
+            } else {
+                $nextState = 'queued';
+            }
             $nextTitle = (string) $locked['title'];
             if ($sequence === 1 && in_array($nextTitle, ['Global session', 'New session'], true)) {
                 $nextTitle = substr($text, 0, 80);
@@ -295,7 +306,8 @@ final class TurnService
         if ((string) $session['state'] !== 'paused') {
             throw new \InvalidArgumentException('not_paused');
         }
-        $next = $this->hasOpenWork((string) $session['id']) ? ($this->hasActiveTurn((string) $session['id']) ? 'running' : 'queued') : 'idle';
+        $waiting = $this->waitingInteractionKind((string) $session['id']);
+        $next = $waiting ?? ($this->hasOpenWork((string) $session['id']) ? ($this->hasActiveTurn((string) $session['id']) ? 'running' : 'queued') : 'idle');
         return $this->setSessionState($session, $next, 'resumed', 'resume');
     }
 
@@ -450,6 +462,7 @@ final class TurnService
                 'turn_id' => $turn['id'],
             ]);
             $this->refreshSessionState((string) $turn['session_id']);
+            $this->recordInboxOutcome((string) $turn['session_id'], (string) $turn['id'], $turnStatus, $error);
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -545,8 +558,13 @@ final class TurnService
         }
         $blocked = null;
         $state = (string) ($session['state'] ?? '');
+        $waiting = $this->waitingInteractionKind($sessionId);
         if ($state === 'paused') {
             $blocked = 'paused';
+        } elseif ($waiting !== null) {
+            $blocked = $waiting;
+            $state = $waiting;
+            $session['state'] = $waiting;
         } elseif (in_array($state, ['awaiting_answer', 'awaiting_permission', 'awaiting_plan_review'], true)) {
             $blocked = $state;
         } elseif ($state === 'failed') {
@@ -678,6 +696,23 @@ final class TurnService
         );
         $update->execute(['state' => $next, 'id' => $sessionId]);
         $this->changes->append('session', $sessionId, (int) $session['revision'] + 1, $next);
+    }
+
+    private function recordInboxOutcome(string $sessionId, string $turnId, string $turnStatus, ?string $error): void
+    {
+        $session = $this->sessionRow($sessionId);
+        if ($session === null) {
+            return;
+        }
+        $notifications = new NotificationService($this->pdo, $this->changes);
+        $state = (string) $session['state'];
+        if ($turnStatus === 'succeeded' && $state === 'idle') {
+            $notifications->writeCompletion($sessionId, $turnId);
+            return;
+        }
+        if (in_array($turnStatus, ['failed_retryable', 'failed_permanent', 'uncertain'], true) && $state === 'failed') {
+            $notifications->writeFailure($sessionId, $turnId, $error ?? 'failed');
+        }
     }
 
     private function markTurnCancelled(string $turnId, string $messageId, bool $started): void
