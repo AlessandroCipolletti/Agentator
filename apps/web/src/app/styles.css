@@ -143,11 +143,13 @@ input[type="radio"] {
   display: grid;
   gap: 12px;
   max-width: 36rem;
+  min-width: 0;
 }
 
 .inbox-stack,
 .interaction-stack {
   max-width: 44rem;
+  min-width: 0;
 }
 
 .interaction-stack {
@@ -159,6 +161,9 @@ input[type="radio"] {
   border: 1px solid var(--line);
   background: white;
   padding: 12px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .card-question {
@@ -171,6 +176,18 @@ input[type="radio"] {
 
 .card-plan {
   border-left: 4px solid #0b3d91;
+}
+
+.plan-preview {
+  max-height: min(50vh, 28rem);
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  background: #fbfaf7;
+  padding: 12px;
+  margin: 0;
 }
 
 .question-group {
@@ -193,6 +210,15 @@ input[type="radio"] {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.plan-actions {
+  width: 100%;
+}
+
+.plan-actions button {
+  flex: 1 1 9.5rem;
+  max-width: 100%;
 }
 
 .device-list {
@@ -251,6 +277,10 @@ select {
 }
 
 @media (max-width: 799px) {
+  .plan-actions button {
+    flex-basis: 100%;
+  }
+
   .nav-toggle {
     display: inline-flex;
   }

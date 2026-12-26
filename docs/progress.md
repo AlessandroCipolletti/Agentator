@@ -1533,3 +1533,143 @@ Physical iPhone: not used. Mobile layout was verified in a 390×844 desktop-brow
 
 Wait for the owner. Do not start Step 13 until the owner accepts this receipt.
 
+## Step 13 — Native plan review and live interaction acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 12 PASS.  
+Scope completed: native plan cards with the actual artifact or bounded preview; approve, request changes with notes, and cancel; Plan Mode held until the native review is answered; inbox, session status, durable queue, delivery, and acknowledgement; live native question, permission, and plan-review round-trips from the UI to the same real agent. A later control pass closed remaining in-scope gaps without starting Step 14.  
+Out of scope and not started: Step 14 Git locking, workflow `approval` blocks, Step 29 Web Push, Step 30 full private preview productization.
+
+PASS here means the Step 13 exit gate was met with live native evidence. Fixture and unit tests prove application logic only. No provider timeout occurred.
+
+### Control pass
+
+The owner asked whether Step 13 was complete and to add, improve, and finish remaining in-scope work. The control pass kept Step 14 unstarted and closed these gaps:
+
+- The worker now writes the full native `planContent` to a workspace-qualified `.plan.md` before posting the bounded preview. Preview hashes match the stored file, including a trailing newline.
+- Preview uploads keep the pending revision so an in-flight owner answer stays valid. A late upload after an answer is refused.
+- Plan preview clipping preserves native whitespace and UTF-8 byte bounds. Truncated previews may be 23997–24000 bytes.
+- Stored schema keeps `planContent` once. Public reads hydrate `preview`.
+- Waiting plan reviews persist `native_session_ref` as soon as the request is stored. Cards show the native session id.
+- A waiting-lease expiry marks the interaction stale, the turn uncertain, and the session failed. A leftover `awaiting_*` projection after a lost runtime shows `interaction_runtime_lost`.
+- Lease-renew failures are logged and do not crash the worker.
+- Heartbeat continues on its own 4s interval so claim backoff cannot leave a live worker stale after a temporary control-plane outage.
+- Plan cards are forms with submitting labels, supported-decision text, and a 409 alert that survives refresh. Mobile plan buttons stack and hashes wrap.
+- Offline waiting sessions say the request remains pending and show no running animation.
+
+### Control-pass commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded after the control pass.
+- Worker tests: 34 passed, including plan preview hash/scope/symlink checks, lease-renew catch, and independent heartbeat.
+- Web tests: 10 passed, including native plan preview rendering, cancel distinct from approve, conflict message, and native session line.
+- PHP tests passed, including preview revision stability, late preview refusal, truncated preview accept/reject, stale plan approve refusal, duplicate plan Idempotency-Key, conflicting plan answer 409, two waiting plan sessions, native session ref persist, and waiting-lease expiry.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- Billing snapshot after the control-pass live UI run: Ultra weekly, `payAsYouGo.usedCents: 0`, `usedPercent` `34.553660077624336`. Dollar billed amount remains unknown.
+
+### Control-pass real UI and native evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step13-fixtures`. The ACP worker used that fixture workspace. Browser checks ran on `http://localhost:5190` against PHP `8200`. Model `grok-4.7`.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Plan clarification then review | PASS | Conversation `22f7ceef-3469-4278-9c51-2345555ef017`, native `34f4fc8e-a0b0-4406-b1fe-fdd7d7ed8e0a`. Question `plan_note` answered `STEP13_CTRL_A`. Same turn presented plan review `61569769-d0b0-4f8b-9cd9-8fba1a35e471`. Artifact `plans/native-22f7ceef.plan.md`, hash `240171df3acb1deded0e18d8cdb4bf64976aadcef8361523711ea4ebb952dd04`, 485 bytes. Preview matched the stored file. UI Approve acknowledged. `RepoA/hello.txt` stayed `hello`. |
+| Request changes then revised approve | PASS | Conversation `10c35188-d382-4ed9-9027-8e79f55145a4`, native `8f84592a-f92e-4df3-9690-28f83337bb3e`. UI Request changes on `0b59fb8c-5f44-4d2a-af63-0264ff4599f4` with notes mentioning `STEP13_CTRL_REVISE`. Same native session presented revised review `7512a613-a139-484b-8de4-784823649add`. UI Approve acknowledged. Session later `idle`. |
+| Browser close and return | PASS | Tab `ef7c5b` was closed while plan review `5e16e0cb-bfe3-4da2-91ac-ffae5cb8c230` was pending on conversation `71f9b67e-4403-47b9-8239-f7fd7e0d3fd6`. The database stayed `pending` and the session stayed `awaiting_plan_review`. A new tab reopened the same pending card, artifact hash `20f5ddc961baf409d0730accfe0a38ea98b16b89e473d849819fca07298e13c2`, and native preview mentioning `STEP13_CTRL_CONFLICT`. Opening the page did not approve. |
+| Two-tab conflict | PASS | After the close/return, the first tab approved interaction `5e16e0cb-bfe3-4da2-91ac-ffae5cb8c230`. The second tab then submitted conflicting request-changes notes. The second tab showed `This answer conflicted with the authoritative state. The card was refreshed.` Both tabs showed `Recorded answer: approved`. Same turn finished `succeeded`. |
+| Cancel | PASS | Conversation `79b4990c-0fbc-4062-bfa9-648a85c1505f`, native `0c085b48-abc3-4858-b3b3-8072ee398763`. 390×844 layout showed native preview, wrapped hash, and stacked Approve / Request changes / Cancel. UI Cancel recorded `abandoned`. Interaction `b59fe707-22ef-41fb-8fc8-dbf36dfe505c` acknowledged. Assistant text said the plan was abandoned. `RepoA/hello.txt` stayed `hello`. |
+| Two independent waiting sessions | PASS | Plan reviews on `79b4990c-…` and `695cac49-679c-46f6-b548-4733efff21be` were both `awaiting_plan_review`. Answering the cancel session did not advance wait2, which stayed pending review `c5ae6e67-fe45-41d6-9ded-539d65a475ee`. |
+| Plan Mode hold | PASS | While revised review `7512a613-a139-484b-8de4-784823649add` was pending, an Agent-mode follow-up `Implement the plan now.` failed with `plan_review_pending`. Prompt count stayed 1. Mode stayed `plan`. |
+| Inbox deep link | PASS | Leaving the revised review and opening it from the inbox left `7512a613-a139-484b-8de4-784823649add` pending. |
+| Permission allow | PASS | Conversation `701f346e-9c95-4002-9298-e82928ae71f7`, native `9c2899e9-2a78-4f2e-93f6-39eae9de730f`. Card showed `printf '%s' 'STEP13_CTRL_ALLOW' > RepoA/step13-ctrl-allow.txt` and distinct Allow/Deny controls. UI Allow recorded `allow · allow-once`. Interaction `48baf271-968a-4d04-9ff4-f98de4af40b0` acknowledged. `RepoA/step13-ctrl-allow.txt` became `STEP13_CTRL_ALLOW`. Turn `succeeded`. |
+| Permission deny | PASS | Conversation `47cd5f99-c6a8-4925-b6a3-44a89292a86b`, native `24d25060-7cc2-4b4a-aca0-4b7c50d5b308`. UI Deny recorded `deny · reject-once`. Interaction `53189bb4-9ffe-4603-a3bb-dd0eddc17245` acknowledged. `RepoA/step13-ctrl-deny.txt` stayed absent. The native turn then ended `cancelled`. |
+| No implicit approval | PASS | Page load, tab close/return, inbox deep link, and the two-tab conflict left reviews pending until an explicit card action. Cancel and deny were never stored as approve. |
+
+Physical iPhone: not used. Mobile layout was verified in a 390×844 desktop-browser viewport.
+
+The first control-pass cancel attempt on conversation `076a2f50-bd6b-49b1-ac0d-5d02d46cb6ff` is not counted: the worker died on a stale lease, the review became stale, and the later fixes above closed that failure.
+
+### Migration
+
+No new migration. Schema version remains 11. Plan artifact refs, hashes, and bounded previews are stored on the interaction `schema_json`.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 32 passed, including plan preview hash, scope, and symlink checks.
+- Web tests: 10 passed, including native plan preview rendering and cancel distinct from approve.
+- PHP tests passed, including plan-review schema, request-changes notes, cancel stored as abandoned, Agent-mode refusal while plan review is pending, artifact upload, path escape, hash mismatch, oversize rejection, and cookie rejection on `/worker/artifacts`.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- Billing snapshot after the live UI run: Ultra weekly, `payAsYouGo.usedCents: 0`, `usedPercent` `31.762794476035744`. Dollar billed amount remains unknown.
+
+### Real UI and native evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step13-fixtures`, outside the owner's real repositories. The ACP worker used that fixture workspace. Browser checks ran on `http://localhost:5190` against PHP `8200`. Model `grok-4.7`.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Plan clarification then review | PASS | Conversation `55f3ed95-eb72-4ca9-bfa5-84d90fca23dd`, native session `2851266c-af17-4714-94fc-2cd2d119cad9`. Plan-mode question `plan_note` showed `STEP13_A` / `STEP13_B`. Interaction `f0f669bb-1705-45e3-88e4-ed6d22125575`, native request `0`. UI answer `STEP13_A` acknowledged. Same turn continued to plan review `b8b19740-0cd4-4c58-b12a-420d53400d68`, native request `1`. Session `awaiting_plan_review`. Card showed artifact `plans/native-55f3ed95.plan.md`, hash `bb68877df49474fba7782e45fd48ed57715f2689891ecac9079b0a2d1fc21e80`, 492 bytes, and the native plan text mentioning `STEP13_A`. `RepoA/hello.txt` stayed `hello`. |
+| Browser close and return | PASS | The desktop tab was closed while plan review `b8b19740-0cd4-4c58-b12a-420d53400d68` was pending. The database stayed `pending` and the session stayed `awaiting_plan_review`. A new tab reopened the same pending card and controls. |
+| Approve | PASS | UI Approve recorded `{outcome:"approved"}`. Interaction `b8b19740-0cd4-4c58-b12a-420d53400d68` became `acknowledged`. Session later `idle`, turn `succeeded`, mode `plan`. |
+| Request changes | PASS | Conversation `675b06f6-9bbc-4337-ad31-069026f77f61`, native session `cf6f624d-9048-47dc-9cfe-6de6101f0635`. Card showed native preview mentioning `STEP13_REVISE_BASE`. UI Request changes with notes `Mention STEP13_REVISE instead of STEP13_REVISE_BASE. Do not edit files.` Interaction `6fc81d7f-b6e6-4b3c-af94-401e343f098e` acknowledged `request_changes`. Same native session continued and presented a revised plan mentioning `STEP13_REVISE`, artifact hash `c9098914c44e9eca39049958a627c95cfd73c3e01e8bcb0b41512ce87fd7a55c`. |
+| Two-tab conflict | PASS | After the revised plan was pending, the first tab approved interaction `ce71d32f-bc07-41b2-9063-d8a05e9ba550`. A conflicting second-tab `request_changes` returned HTTP 409 `conflict`. Both tabs showed `Recorded answer: approved`. Same turn finished `succeeded`. |
+| Cancel | PASS | Conversation `25d1b157-f7d6-4245-8bf1-82da3b37a246`, native session `fb3b058a-fbde-4e75-94b6-7d80398b3d74`. UI Cancel recorded `abandoned`. Interaction `cf0cdfe2-04b4-4588-a85d-d6be7c487a34` acknowledged. Assistant text said the plan was abandoned and no files were edited. `RepoA/hello.txt` stayed `hello`. Cancel was not stored as approve. |
+| Two independent waiting sessions | PASS | Plan reviews on `675b06f6-…` and `25d1b157-…` were both `awaiting_plan_review`. Answering the revise session did not advance the cancel session, which stayed pending until its own Cancel. Permission sessions `4a69cc07-…` and `f30fe767-…` also waited together; allowing one left the other pending. |
+| Inbox deep link | PASS | Inbox listed both pending plan reviews separately from questions and permissions, with blocked reason `awaiting_plan_review`. The revise row linked to `/conversation/675b06f6-9bbc-4337-ad31-069026f77f61?interaction=6fc81d7f-b6e6-4b3c-af94-401e343f098e`. Opening it left the review pending. |
+| Plan Mode hold | PASS | While mobile plan review `6f84db5b-4c19-4b0c-8a94-1b0b263c3ad4` was pending, an Agent-mode follow-up `Implement the plan now.` failed with `plan_review_pending`. Prompt count stayed 1. Session stayed `awaiting_plan_review` and mode `plan`. |
+| Permission allow | PASS | Conversation `4a69cc07-ecee-44f6-8231-cc50945e680d`, native session `5e59fe47-8519-496c-aeed-daae731900b7`. Card showed `printf '%s' 'STEP13_ALLOW' > RepoA/step13-allow.txt`. UI Allow recorded `allow · allow-once`. Interaction `6dabbcd8-c787-4eff-a5b1-74ee8250b6ee` acknowledged. `RepoA/step13-allow.txt` became `STEP13_ALLOW`. Turn `succeeded`. |
+| Permission deny | PASS | Conversation `f30fe767-d93b-43aa-9571-9db5f9ae7179`, native session `e2ce7cff-b5e2-4bad-99e3-7023a29eebcb`. UI Deny recorded `deny · reject-once`. Interaction `5d80e48e-e1e8-4793-a907-bc3696f44a1f` acknowledged. `RepoA/step13-deny.txt` stayed absent. The native turn then ended `cancelled`. |
+| Mobile plan card | PASS | Conversation `fee21b34-bad3-4d68-a990-83b29b658d78`, native session `7fb119c5-f266-4d40-9b47-ffbc1323617c`. 390×844 layout showed the native preview mentioning `STEP13_MOBILE` and 44px Approve / Request changes / Cancel controls. UI Approve acknowledged interaction `6f84db5b-4c19-4b0c-8a94-1b0b263c3ad4`. Selects kept 40px right padding and an inset chevron. |
+| No implicit approval | PASS | Page load, inbox open, browser close/return, and deep link left plan reviews pending until an explicit card action. |
+
+Physical iPhone: not used. Mobile layout was verified in a 390×844 desktop-browser viewport.
+
+### Remaining limitations
+
+- Web Push delivery is Step 29.
+- Worker restart still loses the live ACP callback. Overnight crash recovery completeness is Steps 24–25.
+- After PHP `8200` was stopped for the shared-database test suite, the Step 13 ACP worker lost its control-plane polls. The control pass made heartbeat independent of claim backoff so a live worker can recover after that outage.
+- After a faithful permission denial, the native runtime may end that turn as `cancelled`.
+- Claim still marks a turn `running` as soon as the online worker leases it.
+- An unexpected `elicitation/create` request is cancelled rather than mapped onto the proven question path.
+- macOS child network is still proxy-only.
+- Dollar billed amount remains unknown.
+- Full private upload/plan-preview productization remains Step 30.
+
+### Tests not run
+
+- Physical iPhone UI
+- Phone notification delivery
+- Overnight crash recovery
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 14 until the owner accepts this receipt.
+

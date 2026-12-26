@@ -34,10 +34,16 @@ final class InteractionValidator
                 'options' => self::boundPermissionOptions($schema['options'] ?? []),
             ];
         }
+        $rawPlan = $schema['planContent'] ?? $schema['preview'] ?? '';
+        $planContent = self::clipPlan($rawPlan, self::MAX_PLAN_CONTENT);
+        $artifact = self::boundPlanArtifact($schema['artifact'] ?? null);
         return [
             'title' => self::clip($schema['title'] ?? 'Plan review', 191),
             'planName' => self::clip($schema['planName'] ?? $schema['name'] ?? '', 191),
-            'planContent' => self::clip($schema['planContent'] ?? '', self::MAX_PLAN_CONTENT),
+            'planContent' => $planContent,
+            'previewTruncated' => ($schema['previewTruncated'] ?? false) === true
+                || strlen(is_string($rawPlan) || is_numeric($rawPlan) ? (string) $rawPlan : '') > self::MAX_PLAN_CONTENT,
+            'artifact' => $artifact,
             'outcomes' => ['approved', 'request_changes', 'abandoned', 'cancelled'],
         ];
     }
@@ -369,11 +375,56 @@ final class InteractionValidator
         if ($outcome === 'request_changes' && $feedback === '') {
             throw new \InvalidArgumentException('feedback_required');
         }
+        if ($outcome !== 'request_changes' && $feedback !== '') {
+            throw new \InvalidArgumentException('feedback_not_allowed');
+        }
         return [
             'nativeRequestId' => isset($answer['nativeRequestId']) && is_string($answer['nativeRequestId']) ? $answer['nativeRequestId'] : '',
             'outcome' => $outcome,
             'feedback' => $feedback !== '' ? $feedback : null,
         ];
+    }
+
+    /**
+     * @return array{rootId: string, relativePath: string, contentHash: string, size: int}|null
+     */
+    public static function boundPlanArtifact(mixed $artifact): ?array
+    {
+        if (!is_array($artifact)) {
+            return null;
+        }
+        $relativePath = self::clip($artifact['relativePath'] ?? '', 500);
+        $contentHash = strtolower(self::clip($artifact['contentHash'] ?? '', 64));
+        $rootId = self::clip($artifact['rootId'] ?? '', 64);
+        $size = isset($artifact['size']) ? (int) $artifact['size'] : 0;
+        if ($relativePath === '' || !self::isWorkspaceQualifiedPath($relativePath)) {
+            return null;
+        }
+        if ($contentHash !== '' && preg_match('/^[a-f0-9]{64}$/', $contentHash) !== 1) {
+            return null;
+        }
+        if ($size < 0) {
+            return null;
+        }
+        return [
+            'rootId' => $rootId,
+            'relativePath' => $relativePath,
+            'contentHash' => $contentHash,
+            'size' => $size,
+        ];
+    }
+
+    public static function isWorkspaceQualifiedPath(string $relativePath): bool
+    {
+        if ($relativePath === '' || str_contains($relativePath, "\0") || str_contains($relativePath, '\\') || str_starts_with($relativePath, '/')) {
+            return false;
+        }
+        foreach (explode('/', $relativePath) as $part) {
+            if ($part === '' || $part === '.' || $part === '..') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static function clip(mixed $value, int $max): string
@@ -386,6 +437,22 @@ final class InteractionValidator
             return $text;
         }
         return substr($text, 0, $max);
+    }
+
+    private static function clipPlan(mixed $value, int $max): string
+    {
+        if (!is_string($value) && !is_numeric($value)) {
+            return '';
+        }
+        $text = (string) $value;
+        if (strlen($text) <= $max) {
+            return $text;
+        }
+        $clipped = substr($text, 0, $max);
+        while ($clipped !== '' && !mb_check_encoding($clipped, 'UTF-8')) {
+            $clipped = substr($clipped, 0, -1);
+        }
+        return $clipped;
     }
 
     /** @param mixed $value */

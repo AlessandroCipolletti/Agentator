@@ -32,6 +32,22 @@ export function clip(value: unknown, max: number): string {
   return text.length <= max ? text : text.slice(0, max);
 }
 
+export function clipPlan(value: unknown, maxBytes: number): string {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  const text = String(value);
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0) {
+    const slice = buf.subarray(0, end);
+    if (Buffer.from(slice.toString("utf8"), "utf8").equals(slice)) {
+      return slice.toString("utf8");
+    }
+    end -= 1;
+  }
+  return "";
+}
+
 export function boundInteractionSchema(kind: string, params: Record<string, unknown> | undefined): InteractionSchema {
   const input = params ?? {};
   if (kind === "question") {
@@ -91,11 +107,37 @@ export function boundInteractionSchema(kind: string, params: Record<string, unkn
       }),
     };
   }
+  const rawPlan = typeof input.planContent === "string" || typeof input.planContent === "number"
+    ? String(input.planContent)
+    : typeof input.preview === "string" || typeof input.preview === "number"
+      ? String(input.preview)
+      : "";
+  const planContent = clipPlan(rawPlan, MAX_PLAN);
   return {
     title: clip(input.title ?? "Plan review", 191),
     planName: clip(input.name ?? input.planName ?? "", 191),
-    planContent: clip(input.planContent, MAX_PLAN),
+    planContent,
+    preview: planContent,
+    previewTruncated: input.previewTruncated === true || Buffer.byteLength(rawPlan) > MAX_PLAN,
+    artifact: boundPlanArtifact(input.artifact),
     outcomes: ["approved", "request_changes", "abandoned", "cancelled"],
+  };
+}
+
+export function boundPlanArtifact(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null;
+  const artifact = value as Record<string, unknown>;
+  const relativePath = clip(artifact.relativePath, 500);
+  const contentHash = clip(artifact.contentHash, 64).toLowerCase();
+  if (relativePath === "" || relativePath.startsWith("/") || relativePath.includes("\\") || relativePath.split("/").some((part) => part === "" || part === "." || part === "..")) {
+    return null;
+  }
+  if (contentHash !== "" && !/^[a-f0-9]{64}$/.test(contentHash)) return null;
+  return {
+    rootId: clip(artifact.rootId, 64),
+    relativePath,
+    contentHash,
+    size: Math.max(0, Number(artifact.size ?? 0) || 0),
   };
 }
 
@@ -129,7 +171,6 @@ export function nativeInteractionResult(
       return { outcome: "request_changes", feedback: typeof answer.feedback === "string" ? answer.feedback : "" };
     }
     if (outcome === "approved") return { outcome: "approved" };
-    if (outcome === "cancelled") return { outcome: "cancelled" };
     return { outcome: "abandoned" };
   }
   const questions = Array.isArray(schema.questions) ? schema.questions : [];
@@ -220,6 +261,13 @@ export function validateWorkerAnswer(kind: string, schema: InteractionSchema, an
     const outcome = typeof answer.outcome === "string" ? answer.outcome : "";
     if (!["approved", "request_changes", "abandoned", "cancelled"].includes(outcome)) {
       throw new Error("invalid_plan_outcome");
+    }
+    const feedback = typeof answer.feedback === "string" ? answer.feedback.trim() : "";
+    if (outcome === "request_changes" && feedback === "") {
+      throw new Error("feedback_required");
+    }
+    if (outcome !== "request_changes" && feedback !== "") {
+      throw new Error("feedback_not_allowed");
     }
     return;
   }

@@ -8,7 +8,10 @@ import {
   isAllowOption,
   isDenyOption,
   isSensitivePermission,
+  planAnswerBody,
+  planPreviewText,
   questionAnswerBody,
+  validatePlanDraft,
   validateQuestionDrafts,
   visiblePermissionOptions,
   type QuestionDraft,
@@ -52,7 +55,7 @@ export function InteractionCards({ interactions, workerOnline, focusId, onChange
       <p>These cards answer the native request. Composer text is a follow-up, not an answer.</p>
       {visible.map((item) => (
         <InteractionCard
-          key={`${item.id}:${item.revision}`}
+          key={item.id}
           item={item}
           workerOnline={workerOnline}
           focused={focusId === item.id}
@@ -75,6 +78,7 @@ function InteractionCard({
   onChanged: () => Promise<void>;
 }) {
   const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>(() => defaultDrafts(item));
+  const [planNotes, setPlanNotes] = useState("");
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,9 +88,13 @@ function InteractionCard({
 
   useEffect(() => {
     setDrafts(defaultDrafts(item));
+    setPlanNotes("");
     setConfirmSensitive(false);
-    setError(null);
   }, [item.id, item.revision, item.state]);
+
+  useEffect(() => {
+    setError(null);
+  }, [item.id]);
 
   useEffect(() => {
     if (!focused) return;
@@ -134,6 +142,7 @@ function InteractionCard({
       </p>
       <p>Interaction: {item.id}</p>
       <p>Session: {item.sessionId}</p>
+      <p>Native session: {item.nativeSessionId}</p>
       <p>Native request: {item.nativeRequestId}</p>
       <p>Revision: {item.revision}</p>
       <p>Issued: {item.issuedAt}</p>
@@ -167,7 +176,24 @@ function InteractionCard({
       ) : null}
       {item.kind === "permission" ? <PermissionFields item={item} /> : null}
       {item.kind === "plan_review" ? (
-        <PlanReviewFields item={item} />
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+          }}
+        >
+          <PlanReviewFields item={item} />
+          {pending ? (
+            <PlanReviewActions
+              item={item}
+              notes={planNotes}
+              submitting={submitting}
+              onNotes={setPlanNotes}
+              onSubmit={submit}
+              onInvalid={setError}
+            />
+          ) : null}
+        </form>
       ) : null}
       {error ? (
         <p role="alert">{error}</p>
@@ -181,9 +207,6 @@ function InteractionCard({
           onConfirm={setConfirmSensitive}
           onSubmit={submit}
         />
-      ) : null}
-      {pending && item.kind === "plan_review" ? (
-        <p>Plan review stays pending until the Step 13 review card. Opening this page does not approve the plan.</p>
       ) : null}
       {item.answer ? <AnswerSummary item={item} /> : null}
     </article>
@@ -373,11 +396,73 @@ function PermissionActions({
 }
 
 function PlanReviewFields({ item }: { item: InteractionRecord }) {
+  const preview = planPreviewText(item.schema);
+  const artifact = item.schema.artifact;
   return (
     <div className="stack">
       <p>{displayText(item.schema.title) || "Plan review"}</p>
       {item.schema.planName ? <p>Plan: {displayText(item.schema.planName)}</p> : null}
-      <p>This pending plan review is labeled separately from questions and permissions.</p>
+      <p>This plan review is distinct from permission allow/deny and clarification questions. Opening this page does not approve the plan.</p>
+      <p>Supported decisions: approve, request changes with notes, or cancel.</p>
+      {artifact?.relativePath ? (
+        <p>
+          Artifact: {artifact.relativePath}
+          {artifact.contentHash ? ` · hash ${artifact.contentHash}` : ""}
+          {artifact.size ? ` · ${artifact.size} bytes` : ""}
+        </p>
+      ) : (
+        <p>Workspace artifact path is not attached yet. The native plan content below is the review source.</p>
+      )}
+      {preview ? (
+        <pre className="plan-preview">{preview}</pre>
+      ) : (
+        <p>The native plan preview is not available. A synthetic summary is not shown.</p>
+      )}
+      {item.schema.previewTruncated ? <p>The preview is bounded. The stored artifact remains the full native plan.</p> : null}
+    </div>
+  );
+}
+
+function PlanReviewActions({
+  item,
+  notes,
+  submitting,
+  onNotes,
+  onSubmit,
+  onInvalid,
+}: {
+  item: InteractionRecord;
+  notes: string;
+  submitting: boolean;
+  onNotes: (value: string) => void;
+  onSubmit: (body: Record<string, unknown>) => Promise<void>;
+  onInvalid: (value: string) => void;
+}) {
+  function submitOutcome(outcome: "approved" | "request_changes" | "abandoned") {
+    const invalid = validatePlanDraft(outcome, outcome === "request_changes" ? notes : "");
+    if (invalid) {
+      onInvalid(`The answer was rejected (${invalid}).`);
+      return;
+    }
+    void onSubmit(planAnswerBody(item, outcome, notes));
+  }
+  return (
+    <div className="stack">
+      <label>
+        Request-changes notes
+        <textarea value={notes} onChange={(event) => onNotes(event.target.value)} disabled={submitting} />
+      </label>
+      <div className="row plan-actions">
+        <button type="button" disabled={submitting} onClick={() => submitOutcome("approved")}>
+          {submitting ? "Submitting…" : "Approve plan"}
+        </button>
+        <button type="button" disabled={submitting} onClick={() => submitOutcome("request_changes")}>
+          {submitting ? "Submitting…" : "Request changes"}
+        </button>
+        <button type="button" disabled={submitting} onClick={() => submitOutcome("abandoned")}>
+          {submitting ? "Submitting…" : "Cancel plan"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -390,7 +475,8 @@ function AnswerSummary({ item }: { item: InteractionRecord }) {
       return `${answer.decision ?? "answered"} · ${answer.optionId ?? ""}`.trim();
     }
     if (item.kind === "plan_review") {
-      return answer.outcome ?? "answered";
+      const outcome = answer.outcome ?? "answered";
+      return answer.feedback ? `${outcome}: ${answer.feedback}` : outcome;
     }
     return (answer.answers ?? [])
       .map((entry) => `${entry.questionId}: ${(entry.selectedOptionIds ?? []).join(", ") || entry.customText || ""}`)

@@ -406,10 +406,19 @@ final class InteractionService
             $owner->execute(['turn_id' => $turnId]);
             $sessionState = InteractionValidator::waitingSessionState($kind);
             $session = $this->pdo->prepare(
-                "UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                "UPDATE sessions
+                 SET state = :state,
+                     native_session_ref = COALESCE(NULLIF(native_session_ref, ''), :native_session_ref),
+                     revision = revision + 1,
+                     last_activity_at = UTC_TIMESTAMP(),
+                     updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND state <> 'paused'"
             );
-            $session->execute(['state' => $sessionState, 'id' => $sessionId]);
+            $session->execute([
+                'state' => $sessionState,
+                'native_session_ref' => $nativeSessionId,
+                'id' => $sessionId,
+            ]);
             $this->writeNotification($id, $sessionId, $kind);
             $this->changes->append('interaction', $id, 1, 'pending');
             $turnRevision = $this->pdo->prepare('SELECT revision FROM turns WHERE id = :id');
@@ -609,6 +618,18 @@ final class InteractionService
     }
 
     /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function publicSchema(string $kind, array $schema): array
+    {
+        if ($kind === 'plan_review') {
+            $schema['preview'] = (string) ($schema['planContent'] ?? $schema['preview'] ?? '');
+        }
+        return $schema;
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
@@ -628,7 +649,7 @@ final class InteractionService
             'epoch' => (int) $row['epoch'],
             'attempt' => (int) $row['attempt'],
             'state' => $row['state'],
-            'schema' => is_array($schema) ? $schema : [],
+            'schema' => self::publicSchema((string) $row['kind'], is_array($schema) ? $schema : []),
             'answer' => is_array($answer) ? $answer : null,
             'revision' => (int) $row['revision'],
             'issuedAt' => gmdate('c', strtotime((string) $row['issued_at'] . ' UTC') ?: time()),

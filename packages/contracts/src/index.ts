@@ -436,6 +436,14 @@ export type InteractionSchema = {
   title?: string;
   planName?: string;
   planContent?: string;
+  preview?: string;
+  previewTruncated?: boolean;
+  artifact?: {
+    rootId: string;
+    relativePath: string;
+    contentHash: string;
+    size: number;
+  } | null;
   outcomes?: string[];
 };
 

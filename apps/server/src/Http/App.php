@@ -17,6 +17,7 @@ use Agentator\Server\Auth\WorkerAuth;
 use Agentator\Server\Interaction\InboxService;
 use Agentator\Server\Interaction\InteractionService;
 use Agentator\Server\Interaction\NotificationService;
+use Agentator\Server\Interaction\PlanPreviewService;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
@@ -111,6 +112,7 @@ final class App
         $turns = new TurnService($pdo, $changes);
         $capabilities = new CapabilityCatalogue($pdo, $changes);
         $interactions = new InteractionService($pdo, $changes);
+        $previews = new PlanPreviewService($pdo, $changes);
         $notifications = new NotificationService($pdo, $changes);
         $inbox = new InboxService($pdo, $workers);
 
@@ -134,7 +136,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -269,6 +271,7 @@ final class App
         TurnService $turns,
         CapabilityCatalogue $capabilities,
         InteractionService $interactions,
+        PlanPreviewService $previews,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -401,6 +404,25 @@ final class App
                 $results[] = $accepted;
             }
             return new ApiResult(Envelope::success(['results' => $results], $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/artifacts') {
+            try {
+                $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
+                $accepted = $previews->accept($workerId, $epoch, $parsed);
+                return new ApiResult(Envelope::success($accepted, $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                return Envelope::failure('invalid', 'Plan preview is invalid', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Plan review request not found', false, $requestId);
+                }
+                return Envelope::failure('conflict', 'Plan preview is stale', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            }
         }
 
         if ($method === 'POST' && $path === '/api/v1/worker/reconcile') {
@@ -793,6 +815,11 @@ final class App
                     } catch (\InvalidArgumentException $error) {
                         if ($error->getMessage() === 'workflow_unsupported') {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
+                        }
+                        if ($error->getMessage() === 'plan_review_pending') {
+                            return Envelope::failure('invalid_workflow', 'Plan Mode stays until the native plan review is answered', false, $requestId, [
+                                'reason' => 'plan_review_pending',
+                            ]);
                         }
                         if (in_array($error->getMessage(), ['unsupported_capability', 'stale_catalogue', 'invalid_mode'], true)) {
                             return Envelope::failure('invalid', 'The selected model or mode is not available', false, $requestId, [

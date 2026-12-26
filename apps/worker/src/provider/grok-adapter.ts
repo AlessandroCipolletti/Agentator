@@ -349,6 +349,10 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
           schema,
         });
         live?.pendingRequests.set(nativeRequestId, { kind, method: message.method, schema });
+        if (kind === "plan_review" && live) {
+          const content = typeof message.params?.planContent === "string" ? message.params.planContent : "";
+          live.planContent = content.slice(0, 262144);
+        }
         if (live) {
           live.pendingEvents.push({
             type: "interaction_requested",
@@ -358,10 +362,6 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
             method: message.method,
             schema,
           });
-        }
-        if (kind === "plan_review" && live) {
-          const content = typeof message.params?.planContent === "string" ? message.params.planContent : "";
-          live.planContent = content.slice(0, 262144);
         }
         const result = await current.waitForInteraction(nativeRequestId, 0);
         live?.pendingRequests.delete(nativeRequestId);

@@ -42,6 +42,10 @@ export class ControlPlaneClient {
     return this.post("/api/v1/worker/reconcile", epoch === undefined ? { receipts } : { receipts, epoch });
   }
 
+  async artifacts(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/artifacts", body);
+  }
+
   private async get(path: string): Promise<Record<string, unknown>> {
     const response = await fetch(new URL(path, this.options.baseUrl), {
       headers: this.headers(false),

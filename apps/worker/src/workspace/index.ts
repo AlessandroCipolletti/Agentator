@@ -5,5 +5,5 @@ export function describeWorkspace(): string {
 export { scanWorkspace, stableFolderId } from "./inventory.js";
 export { validateWorkspaceCommand, revalidateScope } from "./commands.js";
 export { executeWorkspaceCommand } from "./mutate.js";
-export { capturePlanArtifact, snapshotPlans } from "./plans.js";
+export { capturePlanArtifact, preparePlanPreview, snapshotPlans } from "./plans.js";
 export { parseLocationId, resolveScopedPath } from "./scope.js";

@@ -157,6 +157,59 @@ $hashB = InteractionValidator::answerHash(['decision' => 'allow', 'optionId' => 
 expect($hashA === $hashB, 'answer hash is stable across key order');
 expect(InteractionValidator::safeNotificationText('permission') === 'A permission request is waiting', 'notification text stays free of commands and secrets');
 
+$planSchema = InteractionValidator::boundSchema('plan_review', [
+    'title' => 'Plan review',
+    'planContent' => "# Native plan\n\nKeep hello.txt unchanged.",
+    'artifact' => [
+        'rootId' => 'workspace',
+        'relativePath' => 'RepoA/plans/native-plan.plan.md',
+        'contentHash' => hash('sha256', "# Native plan\n\nKeep hello.txt unchanged."),
+        'size' => 38,
+    ],
+]);
+expect(($planSchema['planContent'] ?? '') === "# Native plan\n\nKeep hello.txt unchanged.", 'plan-review schema keeps the native plan content');
+$spacedPlan = InteractionValidator::boundSchema('plan_review', ['planContent' => "  Native plan body\n"]);
+expect(($spacedPlan['planContent'] ?? '') === "  Native plan body\n", 'plan-review schema keeps native plan whitespace');
+expect(($planSchema['artifact']['relativePath'] ?? '') === 'RepoA/plans/native-plan.plan.md', 'plan-review schema keeps a workspace-qualified artifact path');
+$escapedArtifact = InteractionValidator::boundSchema('plan_review', [
+    'planContent' => 'Plan',
+    'artifact' => ['relativePath' => '../secret.plan.md', 'contentHash' => str_repeat('a', 64), 'size' => 4],
+]);
+expect(($escapedArtifact['artifact'] ?? null) === null, 'plan-review schema drops path-escape artifact refs');
+$approvedPlan = InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'approved']);
+expect(($approvedPlan['outcome'] ?? '') === 'approved', 'plan approve is accepted');
+$missingNotes = false;
+try {
+    InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'request_changes']);
+} catch (InvalidArgumentException $error) {
+    $missingNotes = $error->getMessage() === 'feedback_required';
+}
+expect($missingNotes, 'request-changes requires notes');
+$revisePlan = InteractionValidator::validateAnswer('plan_review', $planSchema, [
+    'outcome' => 'request_changes',
+    'feedback' => 'Add a rollback step.',
+]);
+expect(($revisePlan['outcome'] ?? '') === 'request_changes' && ($revisePlan['feedback'] ?? '') === 'Add a rollback step.', 'request-changes stores bounded notes');
+$unknownPlan = false;
+try {
+    InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'implement_now']);
+} catch (InvalidArgumentException $error) {
+    $unknownPlan = $error->getMessage() === 'invalid_plan_outcome';
+}
+expect($unknownPlan, 'unknown plan decisions are rejected');
+$oversizeNotes = false;
+try {
+    InteractionValidator::validateAnswer('plan_review', $planSchema, [
+        'outcome' => 'request_changes',
+        'feedback' => str_repeat('n', 2001),
+    ]);
+} catch (InvalidArgumentException $error) {
+    $oversizeNotes = $error->getMessage() === 'feedback_too_large';
+}
+expect($oversizeNotes, 'oversize plan notes are rejected');
+$cancelPlan = InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'abandoned']);
+expect(($cancelPlan['outcome'] ?? '') === 'abandoned' && ($cancelPlan['outcome'] ?? '') !== 'approved', 'cancel is stored as abandoned and never rewritten as approve');
+
 $pdo = Database::connect($config);
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Interaction test worker', '0.0.0');
@@ -489,9 +542,118 @@ $pendingD = $interactions->list(['sessionId' => $sessionD['id'], 'state' => 'pen
 $sessionDState = $pdo->prepare('SELECT state FROM sessions WHERE id = :id');
 $sessionDState->execute(['id' => $sessionD['id']]);
 expect($sessionDState->fetchColumn() === 'awaiting_plan_review', 'session projection becomes awaiting_plan_review');
+$sessionDNative = $pdo->prepare('SELECT native_session_ref FROM sessions WHERE id = :id');
+$sessionDNative->execute(['id' => $sessionD['id']]);
+expect($sessionDNative->fetchColumn() === 'native-d-' . $suffix, 'waiting plan review persists the native session ref');
 $sessionD = $sessions->get($sessionD['id']) ?? $sessionD;
 $projectedD = $turns->projection($sessionD);
 expect(($projectedD['blockedReason'] ?? '') === 'awaiting_plan_review', 'awaiting plan review sets the blocked reason');
+expect(($pendingD['items'][0]['schema']['planContent'] ?? '') === 'Do not implement yet.', 'pending plan review exposes the native plan content');
+$agentWhilePlan = false;
+try {
+    $turns->send($sessionD, [
+        'text' => 'implement now',
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'fixture', 'speed' => 'standard'],
+        'attachmentIds' => [],
+        'clientMessageId' => 'ix-d-agent-' . $suffix,
+        'expectedSessionRevision' => $sessionD['revision'],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $agentWhilePlan = $error->getMessage() === 'plan_review_pending';
+}
+expect($agentWhilePlan, 'an Agent-mode follow-up is refused while plan review is pending');
+$previewBody = "Do not implement yet.\n";
+$previewHash = hash('sha256', $previewBody);
+$artifactHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'workspace',
+    'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
+    'contentHash' => $previewHash,
+    'size' => strlen($previewBody),
+    'preview' => $previewBody,
+    'previewTruncated' => false,
+], JSON_UNESCAPED_SLASHES));
+expect($artifactHttp->status === 200 && ($artifactHttp->payload['data']['contentHash'] ?? '') === $previewHash, 'worker can upload a hashed bounded plan preview');
+$previewed = $interactions->get((string) $pendingD['items'][0]['id']);
+expect(($previewed['schema']['artifact']['relativePath'] ?? '') === 'InteractionRepo/plans/native-plan.plan.md', 'plan preview stores the workspace-qualified artifact path');
+expect((int) ($previewed['revision'] ?? 0) === (int) ($pendingD['items'][0]['revision'] ?? -1), 'plan preview keeps the pending revision so an in-flight owner answer stays valid');
+expect(($previewed['schema']['preview'] ?? '') === $previewBody, 'plan preview keeps the stored artifact body, including the trailing newline');
+$escapeHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-escape-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'relativePath' => '../secret.plan.md',
+    'contentHash' => $previewHash,
+    'size' => strlen($previewBody),
+    'preview' => $previewBody,
+], JSON_UNESCAPED_SLASHES));
+expect($escapeHttp->status === 400 && ($escapeHttp->payload['error']['details']['reason'] ?? '') === 'path_escape', 'plan preview rejects path escape');
+$hashHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-hash-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
+    'contentHash' => str_repeat('b', 64),
+    'size' => strlen($previewBody),
+    'preview' => $previewBody,
+], JSON_UNESCAPED_SLASHES));
+expect($hashHttp->status === 400 && ($hashHttp->payload['error']['details']['reason'] ?? '') === 'hash_mismatch', 'plan preview rejects a hash mismatch');
+$oversizeHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-oversize-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
+    'contentHash' => $previewHash,
+    'size' => 300000,
+    'preview' => $previewBody,
+], JSON_UNESCAPED_SLASHES));
+expect($oversizeHttp->status === 400 && ($oversizeHttp->payload['error']['details']['reason'] ?? '') === 'oversize_artifact', 'plan preview rejects oversize artifacts');
+$cookieArtifact = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Idempotency-Key' => 'cookie-artifact-' . $suffix,
+    'Content-Type' => 'application/json',
+], '{}');
+expect($cookieArtifact->status === 401, 'browser cookies cannot upload worker plan previews');
+$pendingD = $interactions->list(['sessionId' => $sessionD['id'], 'state' => 'pending']);
 $kindMix = false;
 try {
     $interactions->answer((string) $pendingD['items'][0]['id'], [
@@ -517,6 +679,256 @@ $offlineAnswers = array_values(array_filter(
         && (($message['payload']['interactionId'] ?? '') === ($pendingD['items'][0]['id'] ?? '')),
 ));
 expect($offlineAnswers !== [] && (($offlineAnswers[0]['payload']['nativeSessionId'] ?? '') === 'native-d-' . $suffix), 'accepted answers stay queued for later worker control polling');
+$duplicatePlan = $interactions->answer((string) $pendingD['items'][0]['id'], [
+    'expectedRevision' => $pendingD['items'][0]['revision'],
+    'nativeRequestId' => '2',
+    'outcome' => 'abandoned',
+]);
+expect(($duplicatePlan['answer']['outcome'] ?? '') === 'abandoned', 'duplicate same plan answer returns the existing acceptance');
+$planConflict = false;
+try {
+    $interactions->answer((string) $pendingD['items'][0]['id'], [
+        'expectedRevision' => $abandoned['revision'],
+        'nativeRequestId' => '2',
+        'outcome' => 'approved',
+    ]);
+} catch (RuntimeException $error) {
+    $planConflict = $error->getMessage() === 'conflict';
+}
+expect($planConflict, 'a conflicting second plan answer is rejected');
+$latePreview = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-late-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
+    'contentHash' => $previewHash,
+    'size' => strlen($previewBody),
+    'preview' => $previewBody,
+], JSON_UNESCAPED_SLASHES));
+expect($latePreview->status === 409, 'a late plan preview cannot change an answered review');
+
+$sessionF = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction F ' . $suffix]);
+$send($sessionF, 'stale plan review', 'ix-f-' . $suffix);
+$sessionF = $sessions->get($sessionF['id']) ?? $sessionF;
+$claimedF = $queue->claim($workerId, (int) $worker['epoch'], 4);
+$commandF = null;
+foreach ($claimedF as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $sessionF['id']) {
+        $commandF = $command;
+    }
+}
+expect(is_array($commandF), 'stale plan-review session is claimable');
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-req-f-' . $suffix,
+    'commandId' => $commandF['id'],
+    'fencingGeneration' => $commandF['fencingGeneration'],
+    'attempt' => $commandF['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'plan_review',
+    'nativeRequestId' => '4',
+    'nativeSessionId' => 'native-f-' . $suffix,
+    'method' => '_x.ai/exit_plan_mode',
+    'schema' => ['title' => 'Plan review', 'planContent' => 'Stale plan body.'],
+]);
+$pendingF = $interactions->list(['sessionId' => $sessionF['id'], 'state' => 'pending']);
+$truncatedPreview = str_repeat('P', 24000);
+$truncatedBody = $truncatedPreview . "\nfull-plan-tail";
+$truncatedHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-truncated-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandF['id'],
+    'fencingGeneration' => $commandF['fencingGeneration'],
+    'attempt' => $commandF['attempt'],
+    'nativeRequestId' => '4',
+    'nativeSessionId' => 'native-f-' . $suffix,
+    'relativePath' => 'InteractionRepo/plans/native-truncated.plan.md',
+    'contentHash' => hash('sha256', $truncatedBody),
+    'size' => strlen($truncatedBody),
+    'preview' => $truncatedPreview,
+    'previewTruncated' => true,
+], JSON_UNESCAPED_SLASHES));
+expect($truncatedHttp->status === 200 && ($truncatedHttp->payload['data']['previewTruncated'] ?? false) === true, 'truncated plan preview is accepted when the artifact is larger than the bound');
+$shortTruncated = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-short-truncated-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandF['id'],
+    'fencingGeneration' => $commandF['fencingGeneration'],
+    'attempt' => $commandF['attempt'],
+    'nativeRequestId' => '4',
+    'nativeSessionId' => 'native-f-' . $suffix,
+    'relativePath' => 'InteractionRepo/plans/native-truncated.plan.md',
+    'contentHash' => hash('sha256', $truncatedBody),
+    'size' => strlen($truncatedBody),
+    'preview' => 'too short',
+    'previewTruncated' => true,
+], JSON_UNESCAPED_SLASHES));
+expect($shortTruncated->status === 400 && ($shortTruncated->payload['error']['details']['reason'] ?? '') === 'preview_truncated_mismatch', 'a short truncated preview is rejected');
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-stale-f-' . $suffix,
+    'commandId' => $commandF['id'],
+    'fencingGeneration' => $commandF['fencingGeneration'],
+    'attempt' => $commandF['attempt'],
+    'status' => 'interaction_stale',
+    'nativeRequestId' => '4',
+    'nativeSessionId' => 'native-f-' . $suffix,
+]);
+$stalePlan = false;
+try {
+    $freshF = $interactions->get((string) $pendingF['items'][0]['id']);
+    $interactions->answer((string) $pendingF['items'][0]['id'], [
+        'expectedRevision' => $freshF['revision'] ?? 1,
+        'nativeRequestId' => '4',
+        'outcome' => 'approved',
+    ]);
+} catch (RuntimeException $error) {
+    $stalePlan = in_array($error->getMessage(), ['stale', 'conflict'], true);
+}
+expect($stalePlan, 'a stale plan review cannot be approved');
+$sessionLease = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction lease ' . $suffix]);
+$send($sessionLease, 'waiting lease plan', 'ix-lease-' . $suffix);
+$sessionLease = $sessions->get($sessionLease['id']) ?? $sessionLease;
+$claimedLeaseWait = $queue->claim($workerId, (int) $worker['epoch'], 4);
+$commandLease = null;
+foreach ($claimedLeaseWait as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $sessionLease['id']) {
+        $commandLease = $command;
+    }
+}
+expect(is_array($commandLease), 'waiting-lease plan session is claimable');
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-req-lease-' . $suffix,
+    'commandId' => $commandLease['id'],
+    'fencingGeneration' => $commandLease['fencingGeneration'],
+    'attempt' => $commandLease['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'plan_review',
+    'nativeRequestId' => '5',
+    'nativeSessionId' => 'native-lease-' . $suffix,
+    'method' => '_x.ai/exit_plan_mode',
+    'schema' => ['title' => 'Plan review', 'planContent' => 'Lease plan body.'],
+]);
+$pdo->prepare("UPDATE commands SET lease_expires_at = '2000-01-01 00:00:00' WHERE id = :id")->execute(['id' => $commandLease['id']]);
+$queue->expireLeases();
+$leaseInteraction = $interactions->list(['sessionId' => $sessionLease['id']]);
+$leaseSession = $sessions->get($sessionLease['id']);
+$leaseTurn = $pdo->prepare('SELECT status, error_summary FROM turns WHERE session_id = :id ORDER BY created_at DESC LIMIT 1');
+$leaseTurn->execute(['id' => $sessionLease['id']]);
+$leaseTurnRow = $leaseTurn->fetch();
+expect(($leaseInteraction['items'][0]['state'] ?? '') === 'stale', 'waiting lease expiry marks the plan review stale');
+expect(($leaseTurnRow['status'] ?? '') === 'uncertain' && ($leaseTurnRow['error_summary'] ?? '') === 'interaction_runtime_lost', 'waiting lease expiry marks the turn uncertain');
+expect(($leaseSession['state'] ?? '') === 'failed', 'waiting lease expiry leaves the session failed rather than awaiting review');
+$leaseApprove = false;
+try {
+    $interactions->answer((string) ($leaseInteraction['items'][0]['id'] ?? ''), [
+        'expectedRevision' => (int) ($leaseInteraction['items'][0]['revision'] ?? 1),
+        'nativeRequestId' => '5',
+        'outcome' => 'approved',
+    ]);
+} catch (RuntimeException $error) {
+    $leaseApprove = in_array($error->getMessage(), ['stale', 'conflict'], true);
+}
+expect($leaseApprove, 'a plan review lost with the waiting lease cannot be approved');
+
+$sessionG = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction G ' . $suffix]);
+$sessionH = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction H ' . $suffix]);
+$send($sessionG, 'plan g', 'ix-g-' . $suffix);
+$send($sessionH, 'plan h', 'ix-h-' . $suffix);
+$sessionG = $sessions->get($sessionG['id']) ?? $sessionG;
+$sessionH = $sessions->get($sessionH['id']) ?? $sessionH;
+$claimedGH = array_merge(
+    $queue->claim($workerId, (int) $worker['epoch'], 4),
+    $queue->claim($workerId, (int) $worker['epoch'], 4),
+);
+$commandG = null;
+$commandH = null;
+foreach ($claimedGH as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $sessionG['id']) {
+        $commandG = $command;
+    }
+    if (($command['payload']['sessionId'] ?? '') === $sessionH['id']) {
+        $commandH = $command;
+    }
+}
+expect(is_array($commandG) && is_array($commandH), 'two plan-review sessions are claimable');
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-req-g-' . $suffix,
+    'commandId' => $commandG['id'],
+    'fencingGeneration' => $commandG['fencingGeneration'],
+    'attempt' => $commandG['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'plan_review',
+    'nativeRequestId' => '5',
+    'nativeSessionId' => 'native-g-' . $suffix,
+    'method' => '_x.ai/exit_plan_mode',
+    'schema' => ['title' => 'Plan review', 'planContent' => 'Plan G'],
+]);
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-req-h-' . $suffix,
+    'commandId' => $commandH['id'],
+    'fencingGeneration' => $commandH['fencingGeneration'],
+    'attempt' => $commandH['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'plan_review',
+    'nativeRequestId' => '6',
+    'nativeSessionId' => 'native-h-' . $suffix,
+    'method' => '_x.ai/exit_plan_mode',
+    'schema' => ['title' => 'Plan review', 'planContent' => 'Plan H'],
+]);
+$pendingG = $interactions->list(['sessionId' => $sessionG['id'], 'state' => 'pending']);
+$pendingH = $interactions->list(['sessionId' => $sessionH['id'], 'state' => 'pending']);
+$answerBody = json_encode([
+    'expectedRevision' => $pendingG['items'][0]['revision'],
+    'nativeRequestId' => '5',
+    'outcome' => 'approved',
+], JSON_UNESCAPED_SLASHES);
+$firstHttp = $app->handle('POST', '/api/v1/interactions/' . $pendingG['items'][0]['id'] . '/answer', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $browser['csrf'],
+    'Idempotency-Key' => 'plan-answer-g-' . $suffix,
+    'Content-Type' => 'application/json',
+], $answerBody);
+$replayHttp = $app->handle('POST', '/api/v1/interactions/' . $pendingG['items'][0]['id'] . '/answer', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $browser['csrf'],
+    'Idempotency-Key' => 'plan-answer-g-' . $suffix,
+    'Content-Type' => 'application/json',
+], $answerBody);
+expect($firstHttp->status === 200 && $replayHttp->status === 200 && ($replayHttp->payload['data']['answer']['outcome'] ?? '') === 'approved', 'duplicate plan Idempotency-Key returns the accepted answer');
+$conflictHttp = $app->handle('POST', '/api/v1/interactions/' . $pendingG['items'][0]['id'] . '/answer', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $browser['csrf'],
+    'Idempotency-Key' => 'plan-answer-g-conflict-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'expectedRevision' => $pendingG['items'][0]['revision'],
+    'nativeRequestId' => '5',
+    'outcome' => 'abandoned',
+], JSON_UNESCAPED_SLASHES));
+expect($conflictHttp->status === 409, 'a conflicting second plan answer returns 409');
+$stillH = $interactions->list(['sessionId' => $sessionH['id'], 'state' => 'pending']);
+expect(($stillH['items'][0]['id'] ?? '') === ($pendingH['items'][0]['id'] ?? '') && ($stillH['items'][0]['state'] ?? '') === 'pending', 'answering one waiting plan review does not advance the other session');
 
 $sessionE = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction E ' . $suffix]);
 $send($sessionE, 'cancel wait', 'ix-e-' . $suffix);

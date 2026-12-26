@@ -296,6 +296,33 @@ test("interaction schema keeps native option ids and rejects unknown answers", (
   });
   assert.throws(() => validateWorkerAnswer("permission", sensitive, { optionId: "allow-once" }));
   validateWorkerAnswer("permission", sensitive, { optionId: "reject-once", decision: "deny" });
+  const plan = boundInteractionSchema("plan_review", {
+    planContent: "# Native plan\nKeep hello.txt unchanged.",
+    artifact: {
+      rootId: "workspace",
+      relativePath: "RepoA/plans/native.plan.md",
+      contentHash: "a".repeat(64),
+      size: 40,
+    },
+  });
+  assert.equal(plan.planContent.includes("Native plan"), true);
+  assert.equal(plan.artifact.relativePath, "RepoA/plans/native.plan.md");
+  const spaced = boundInteractionSchema("plan_review", { planContent: "  Native plan body\n" });
+  assert.equal(spaced.planContent, "  Native plan body\n");
+  assert.equal(boundInteractionSchema("plan_review", {
+    planContent: "Plan",
+    artifact: { relativePath: "../secret.plan.md", contentHash: "a".repeat(64), size: 4 },
+  }).artifact, null);
+  validateWorkerAnswer("plan_review", plan, { outcome: "approved" });
+  assert.throws(() => validateWorkerAnswer("plan_review", plan, { outcome: "request_changes" }));
+  validateWorkerAnswer("plan_review", plan, { outcome: "request_changes", feedback: "Add rollback." });
+  assert.deepEqual(nativeInteractionResult("plan_review", "_x.ai/exit_plan_mode", plan, { outcome: "approved" }), { outcome: "approved" });
+  assert.deepEqual(nativeInteractionResult("plan_review", "_x.ai/exit_plan_mode", plan, {
+    outcome: "request_changes",
+    feedback: "Add rollback.",
+  }), { outcome: "request_changes", feedback: "Add rollback." });
+  assert.deepEqual(nativeInteractionResult("plan_review", "_x.ai/exit_plan_mode", plan, { outcome: "abandoned" }), { outcome: "abandoned" });
+  assert.deepEqual(nativeInteractionResult("plan_review", "_x.ai/exit_plan_mode", plan, { outcome: "cancelled" }), { outcome: "abandoned" });
 });
 
 test("journal keeps pending interaction metadata and can mark it stale", () => {

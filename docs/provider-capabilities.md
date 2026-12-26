@@ -1,4 +1,4 @@
-# Provider capabilities — Steps 01–03, 09, and 10
+# Provider capabilities — Steps 01–03, 09, 10, and 13
 
 Captured: 2026-12-25. Matrix version: Step 03 sign-off, with Step 09 product-adapter evidence and Step 10 catalogue/Plan evidence appended below. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP and again on the production worker adapter.
 
@@ -203,7 +203,7 @@ Limitations that remain after Step 09:
 
 ## Step 10 catalogue, Plan artifacts, and global operations
 
-The composer now offers only the verified catalogue. Native Plan Mode is the provider mode, not a system-prompt approximation. Plan review UI remains Step 13. Native `_x.ai/exit_plan_mode` is persisted and is not auto-approved. After an explicit abandon or other API answer, `planContent` is copied to a workspace-qualified `.plan.md`. |
+The composer now offers only the verified catalogue. Native Plan Mode is the provider mode, not a system-prompt approximation. Native `_x.ai/exit_plan_mode` is persisted and is not auto-approved. After an explicit abandon or other API answer, `planContent` is copied to a workspace-qualified `.plan.md`. Step 13 added the plan-review UI on that same native contract.
 
 | Item | Evidence |
 |---|---|
@@ -222,10 +222,31 @@ The composer now offers only the verified catalogue. Native Plan Mode is the pro
 Limitations that remain after Step 10:
 
 - Durable remote interaction answering is recorded in Step 11.
-- Native plan review approve/request-changes/cancel UI is Step 13.
 - Speed and effort are not exposed, so they cannot be selected.
 - Dollar billed amount is still unknown.
 - Full attachment upload and private plan preview remain Step 30.
+
+## Step 13 native plan review and live interaction acceptance
+
+Product UI round-trips used the same pinned ACP adapter, CLI `2.0.21`, model `grok-4.7`, and native Plan or Agent mode. Native plan review remains `_x.ai/exit_plan_mode`. Approve sends `{outcome:"approved"}`. Request changes sends `{outcome:"request_changes", feedback}`. Cancel sends `{outcome:"abandoned"}`. The UI never maps cancel or deny to approve.
+
+| Item | Evidence |
+|---|---|
+| Plan clarification then review | Session `55f3ed95-eb72-4ca9-bfa5-84d90fca23dd`, native `2851266c-af17-4714-94fc-2cd2d119cad9`. Question `plan_note` answered `STEP13_A`. Same turn presented plan review with artifact `plans/native-55f3ed95.plan.md`. Control pass repeated this on session `22f7ceef-3469-4278-9c51-2345555ef017`. |
+| Approve | Interaction `b8b19740-0cd4-4c58-b12a-420d53400d68` acknowledged `approved`. Control pass approved revised review `7512a613-a139-484b-8de4-784823649add`. |
+| Request changes | Session `675b06f6-9bbc-4337-ad31-069026f77f61`. Interaction `6fc81d7f-b6e6-4b3c-af94-401e343f098e` acknowledged `request_changes`. Same native session then presented a revised plan mentioning `STEP13_REVISE`. Control pass repeated this on session `10c35188-d382-4ed9-9027-8e79f55145a4`. |
+| Cancel | Session `25d1b157-f7d6-4245-8bf1-82da3b37a246`. Interaction `cf0cdfe2-04b4-4588-a85d-d6be7c487a34` acknowledged `abandoned`. Assistant text said the plan was abandoned. `RepoA/hello.txt` stayed `hello`. Control pass cancelled mobile review `b59fe707-22ef-41fb-8fc8-dbf36dfe505c`. |
+| Permission allow/deny | Allow wrote `RepoA/step13-allow.txt`. Deny left `RepoA/step13-deny.txt` absent. Distinct Allow/Deny controls. |
+| Browser disconnect | Closing the browser while plan review `b8b19740-0cd4-4c58-b12a-420d53400d68` was pending left the request pending. Reopen showed the same card. Control pass left revised review `7512a613-a139-484b-8de4-784823649add` pending while the inbox was open. |
+| Two waiting sessions | Plan reviews on `675b06f6-…` and `25d1b157-…` waited together. Answering one did not advance the other. Control pass waited `79b4990c-…` and `695cac49-…` together. |
+
+Limitations that remain after Step 13:
+
+- Physical iPhone UI was not used. Mobile layout was verified in a 390×844 desktop-browser viewport.
+- Phone push delivery remains Step 29.
+- Worker restart still loses the live ACP callback. Crash recovery is Steps 24–25.
+- Dollar billed amount remains unknown.
+- Full private upload/plan-preview productization remains Step 30.
 
 ## Appendix A outstanding gates
 

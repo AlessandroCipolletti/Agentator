@@ -387,9 +387,11 @@ final class CommandQueue
                 if (!is_array($row)) {
                     continue;
                 }
-                $turnLookup = $this->pdo->prepare('SELECT turn_id FROM commands WHERE id = :id');
+                $turnLookup = $this->pdo->prepare('SELECT turn_id, session_id FROM commands WHERE id = :id');
                 $turnLookup->execute(['id' => $row['id']]);
-                $turnId = $turnLookup->fetchColumn();
+                $commandMeta = $turnLookup->fetch();
+                $turnId = is_array($commandMeta) ? ($commandMeta['turn_id'] ?? null) : null;
+                $sessionId = is_array($commandMeta) ? ($commandMeta['session_id'] ?? null) : null;
                 $turnStatus = '';
                 if (is_string($turnId) && $turnId !== '') {
                     $waiting = $this->pdo->prepare('SELECT status FROM turns WHERE id = :id');
@@ -404,7 +406,9 @@ final class CommandQueue
                          WHERE id = :id AND status IN ('claimed', 'running')"
                     );
                     $failCommand->execute(['id' => $row['id']]);
-                    if ($failCommand->rowCount() === 1) {
+                    $failed = $this->pdo->prepare('SELECT status FROM commands WHERE id = :id');
+                    $failed->execute(['id' => $row['id']]);
+                    if ($failed->fetchColumn() === 'failed') {
                         $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'failed');
                         $staleTurn = $this->pdo->prepare(
                             "UPDATE turns SET status = 'uncertain', error_summary = 'interaction_runtime_lost',
@@ -417,6 +421,21 @@ final class CommandQueue
                              WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
                         );
                         $staleInteractions->execute(['turn_id' => $turnId]);
+                        $ownerWait = $this->pdo->prepare(
+                            "UPDATE messages SET final_status = 'uncertain' WHERE turn_id = :turn_id AND role = 'owner'"
+                        );
+                        $ownerWait->execute(['turn_id' => $turnId]);
+                        if (is_string($sessionId) && $sessionId !== '') {
+                            $sessionUpdate = $this->pdo->prepare(
+                                "UPDATE sessions
+                                 SET state = 'failed', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                                 WHERE id = :id AND state IN ('awaiting_answer', 'awaiting_permission', 'awaiting_plan_review', 'running')"
+                            );
+                            $sessionUpdate->execute(['id' => $sessionId]);
+                            $sessionRevision = $this->pdo->prepare('SELECT revision FROM sessions WHERE id = :id');
+                            $sessionRevision->execute(['id' => $sessionId]);
+                            $this->changes->append('session', $sessionId, (int) $sessionRevision->fetchColumn(), 'failed');
+                        }
                     }
                     continue;
                 }

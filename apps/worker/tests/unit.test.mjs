@@ -13,7 +13,7 @@ import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
-import { capturePlanArtifact, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
+import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
 import { pinnedCatalogue, validateLocalSelection } from "../dist/provider/catalogue.js";
 import { resolveScopedPath } from "../dist/workspace/scope.js";
 import { parseScopeSnapshot, resolveSessionScope } from "../dist/provider/scope-guard.js";
@@ -401,6 +401,59 @@ test("native plan content is written to a bounded workspace file", () => {
   assert.equal(path.endsWith("plans/native-abcd1234.plan.md"), true);
   assert.equal(readFileSync(path, "utf8"), "# Native plan body\n");
   assert.throws(() => writeNativePlanContent(cwd, "   "), /plan_artifact_unreadable/);
+});
+
+test("waiting lease renew failures do not crash the worker process", () => {
+  const turn = readFileSync(new URL("../src/execution/turn.ts", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../src/runtime.ts", import.meta.url), "utf8");
+  assert.match(turn, /lease renew failed/);
+  assert.match(runtime, /lease renew failed/);
+});
+
+test("heartbeat stays independent of claim backoff", () => {
+  const runtime = readFileSync(new URL("../src/runtime.ts", import.meta.url), "utf8");
+  assert.match(runtime, /heartbeatTimer = setInterval/);
+  assert.match(runtime, /heartbeat failed/);
+  assert.match(runtime, /clearInterval\(heartbeatTimer\)/);
+});
+
+test("plan preview verifies ownership, hash, and workspace scope", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-preview-"));
+  const cwd = join(root, "RepoA");
+  mkdirSync(cwd);
+  const prepared = preparePlanPreview({
+    workspaceRoot: root,
+    cwd,
+    rootId: "workspace",
+    planContent: "# Native plan body",
+    planName: "native-preview.plan.md",
+  });
+  assert.equal(prepared.artifact.relativePath, "RepoA/plans/native-preview.plan.md");
+  assert.equal(prepared.artifact.contentHash.length, 64);
+  assert.equal(prepared.preview.includes("Native plan body"), true);
+  assert.equal(prepared.previewTruncated, false);
+  const longPlan = `${"Plan line\n".repeat(4000)}Keep hello.txt unchanged.`;
+  const truncated = preparePlanPreview({
+    workspaceRoot: root,
+    cwd,
+    rootId: "workspace",
+    planContent: longPlan,
+    planName: "native-long.plan.md",
+  });
+  assert.equal(truncated.artifact.size > 24000, true);
+  assert.equal(truncated.previewTruncated, true);
+  assert.equal(Buffer.byteLength(truncated.preview) <= 24000, true);
+  assert.equal(readFileSync(join(cwd, "plans", "native-long.plan.md"), "utf8").includes("Keep hello.txt unchanged."), true);
+  const outside = mkdtempSync(join(tmpdir(), "agentator-plan-out-"));
+  mkdirSync(join(cwd, "plans"), { recursive: true });
+  symlinkSync(outside, join(cwd, "escape-plans"));
+  assert.throws(() => preparePlanPreview({
+    workspaceRoot: root,
+    cwd: join(cwd, "escape-plans"),
+    rootId: "workspace",
+    planContent: "# Escaped",
+    planName: "escaped.plan.md",
+  }));
 });
 
 test("plan artifacts copy a changed home plan into the workspace", () => {

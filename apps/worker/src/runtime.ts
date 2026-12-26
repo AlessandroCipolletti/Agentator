@@ -85,6 +85,8 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     })();
   }, Math.max(250, Math.min(1000, config.pollIntervalMs || 2500)));
 
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
   try {
     const started = await client.heartbeat({
       start: true,
@@ -95,6 +97,19 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     journal.setInstallation(config.workerId, epoch, "started");
     applyHeartbeat(started);
     console.log(`worker start: epoch ${epoch}`);
+    heartbeatTimer = setInterval(() => {
+      if (stopping) return;
+      void client
+        .heartbeat({
+          start: false,
+          version: "0.0.0",
+          capabilities: config.fixtureAdapter ? ["heartbeat", "inventory", "fixture"] : ["heartbeat", "inventory", "acp"],
+        })
+        .then(applyHeartbeat)
+        .catch((error: unknown) => {
+          console.error(`heartbeat failed: ${error instanceof Error ? error.message : "unknown"}`);
+        });
+    }, 4000);
 
     await staleJournalInteractions(client, journal, epoch);
     await reconcile(client, journal, epoch);
@@ -195,6 +210,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     console.log("worker stop: checkpoint persisted");
   } finally {
     clearInterval(controlTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
     journal.close();
     releaseLock();
   }
@@ -321,7 +337,11 @@ async function runCommand(options: {
         journal: options.journal,
         cancelled: () => options.cancelledTurns.has(turnId),
         renew: async () => {
-          await options.client.renew(options.command.id, options.command.fencingGeneration);
+          try {
+            await options.client.renew(options.command.id, options.command.fencingGeneration);
+          } catch (error) {
+            console.error(`lease renew failed: ${error instanceof Error ? error.message : "unknown"}`);
+          }
         },
         bridge: {
           epoch: options.epoch,
@@ -331,6 +351,9 @@ async function runCommand(options: {
           postEvent: async (event) => {
             options.journal.enqueueEvent(String(event.eventId), event);
             await flushOutbox(options.client, options.journal, options.epoch);
+          },
+          postArtifact: async (artifact) => {
+            await options.client.artifacts(artifact);
           },
           takeAnswer: (nativeSessionId, nativeRequestId) => {
             const key = interactionAnswerKey(nativeSessionId, nativeRequestId);

@@ -395,6 +395,12 @@ export function SessionPage() {
                 }. The native turn is still held.`}
               </p>
             ) : null}
+            {waiting && reachability !== "online" ? (
+              <p>The request remains pending. There is no running animation while the worker is offline.</p>
+            ) : null}
+            {session.state === "awaiting_plan_review" ? (
+              <p>Plan Mode stays active until this native review is answered. An Agent-mode follow-up is not sent while the review is pending.</p>
+            ) : null}
             {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
             {showQueued ? <p>Work is queued. It has not started.</p> : null}
             {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}

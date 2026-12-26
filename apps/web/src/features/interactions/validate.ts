@@ -130,3 +130,32 @@ export function defaultOptionLabel(question: InteractionQuestion): string | null
   const match = question.options.find((option) => option.id === question.defaultOptionId);
   return match?.label ?? question.defaultOptionId;
 }
+
+export function planPreviewText(schema: InteractionRecord["schema"]): string {
+  const content = schema.planContent || schema.preview || "";
+  return displayText(content);
+}
+
+export function validatePlanDraft(outcome: string, feedback: string): string | null {
+  if (!["approved", "request_changes", "abandoned", "cancelled"].includes(outcome)) {
+    return "invalid_plan_outcome";
+  }
+  const notes = feedback.trim();
+  if (notes.length > 2000) return "feedback_too_large";
+  if (outcome === "request_changes" && notes === "") return "feedback_required";
+  if (outcome !== "request_changes" && notes !== "") return "feedback_not_allowed";
+  return null;
+}
+
+export function planAnswerBody(
+  interaction: InteractionRecord,
+  outcome: "approved" | "request_changes" | "abandoned",
+  feedback = "",
+): Record<string, unknown> {
+  return {
+    expectedRevision: interaction.revision,
+    nativeRequestId: interaction.nativeRequestId,
+    outcome,
+    feedback: outcome === "request_changes" ? feedback.trim() : undefined,
+  };
+}

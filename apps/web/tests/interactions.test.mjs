@@ -7,7 +7,10 @@ import {
   defaultDrafts,
   displayText,
   isSensitivePermission,
+  planAnswerBody,
+  planPreviewText,
   questionAnswerBody,
+  validatePlanDraft,
   validateQuestionDrafts,
   visiblePermissionOptions,
 } from "../src/features/interactions/validate.ts";
@@ -111,4 +114,30 @@ test("defaults, sanitizing, and permission policy helpers stay conservative", ()
     ]).map((option) => option.optionId),
     ["allow-once"],
   );
+});
+
+test("plan review cards show native preview and keep cancel distinct from approve", async () => {
+  const cards = await readFile(resolve(root, "src/features/interactions/InteractionCards.tsx"), "utf8");
+  assert.match(cards, /Approve plan/);
+  assert.match(cards, /Request changes/);
+  assert.match(cards, /Cancel plan/);
+  assert.match(cards, /plan-preview/);
+  assert.match(cards, /plan-actions/);
+  assert.match(cards, /Supported decisions: approve, request changes with notes, or cancel/);
+  assert.match(cards, /Opening this page does not approve the plan/);
+  assert.match(cards, /Native session: \{item.nativeSessionId\}/);
+  assert.match(cards, /This answer conflicted with the authoritative state/);
+  assert.match(cards, /key=\{item\.id\}/);
+  assert.equal(cards.includes("setError(null);\n  }, [item.id, item.revision, item.state]"), false);
+  assert.equal(cards.includes("Step 13 review card"), false);
+  assert.equal(validatePlanDraft("approved", ""), null);
+  assert.equal(validatePlanDraft("request_changes", ""), "feedback_required");
+  assert.equal(validatePlanDraft("request_changes", "Add rollback."), null);
+  assert.equal(validatePlanDraft("abandoned", ""), null);
+  assert.equal(validatePlanDraft("implement_now", ""), "invalid_plan_outcome");
+  assert.equal(planPreviewText({ planContent: "<b>Native</b> [plan](javascript:alert(1))" }), "Native plan");
+  const body = planAnswerBody({ revision: 2, nativeRequestId: "1" }, "request_changes", "  Add rollback.  ");
+  assert.equal(body.outcome, "request_changes");
+  assert.equal(body.feedback, "Add rollback.");
+  assert.equal(planAnswerBody({ revision: 2, nativeRequestId: "1" }, "abandoned").outcome, "abandoned");
 });

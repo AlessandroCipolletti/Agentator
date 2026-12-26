@@ -40,6 +40,62 @@ export function snapshotPlans(workspaceRoot: string, cwd: string): PlanSnapshot 
   return snapshot;
 }
 
+export const MAX_PLAN_PREVIEW = 24000;
+
+export type PlanPreview = {
+  artifact: PlanArtifactRef;
+  preview: string;
+  previewTruncated: boolean;
+};
+
+export function preparePlanPreview(options: {
+  workspaceRoot: string;
+  cwd: string;
+  rootId: string;
+  planContent: string;
+  planName?: string;
+}): PlanPreview {
+  const stored = writeNativePlanContent(options.cwd, options.planContent, options.planName ?? "native-plan.plan.md");
+  const workspace = canonicalizeExisting(options.workspaceRoot);
+  const canonical = canonicalizeExisting(stored);
+  if (!isInsideRoot(workspace, canonical)) {
+    throw new Error("plan_artifact_outside_root");
+  }
+  const stats = statSync(canonical);
+  if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_PLAN_BYTES) {
+    throw new Error("plan_artifact_unreadable");
+  }
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
+    throw new Error("plan_artifact_unowned");
+  }
+  const body = readFileSync(canonical);
+  const preview = clipUtf8(body.toString("utf8"), MAX_PLAN_PREVIEW);
+  return {
+    artifact: {
+      rootId: options.rootId,
+      relativePath: displayRelative(workspace, canonical),
+      contentHash: createHash("sha256").update(body).digest("hex"),
+      size: stats.size,
+    },
+    preview,
+    previewTruncated: body.length > Buffer.byteLength(preview),
+  };
+}
+
+function clipUtf8(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0) {
+    const slice = buf.subarray(0, end);
+    if (Buffer.from(slice.toString("utf8"), "utf8").equals(slice)) {
+      return slice.toString("utf8");
+    }
+    end -= 1;
+  }
+  return "";
+}
+
 export function writeNativePlanContent(cwd: string, content: string, name = "native-plan.plan.md"): string {
   const trimmed = content.trim();
   if (trimmed === "") {

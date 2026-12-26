@@ -12,7 +12,7 @@ import {
   type NormalizedAgentEvent,
 } from "../provider/types.js";
 import { resolveInsideRoot } from "../security/paths.js";
-import { capturePlanArtifact, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
+import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 
 export type ProductionTurnResult = {
   status: "succeeded" | "failed" | "cancelled" | "uncertain";
@@ -26,6 +26,7 @@ export type InteractionBridge = {
   fencingGeneration: number;
   commandId: string;
   postEvent: (event: Record<string, unknown>) => Promise<void>;
+  postArtifact?: (artifact: Record<string, unknown>) => Promise<void>;
   takeAnswer: (nativeSessionId: string, nativeRequestId: string) => Record<string, unknown> | undefined;
   markWaiting: (waiting: boolean) => void;
 };
@@ -67,7 +68,9 @@ export async function runProductionTurn(options: {
   let native: NativeSessionRef | null = null;
   const renewTimer = options.renew
     ? setInterval(() => {
-        void options.renew?.();
+        void options.renew?.().catch((error: unknown) => {
+          console.error(`lease renew failed: ${error instanceof Error ? error.message : "unknown"}`);
+        });
       }, 10000)
     : null;
   const cancelTimer = setInterval(() => {
@@ -140,6 +143,17 @@ export async function runProductionTurn(options: {
       if (event.type === "interaction_requested" && options.bridge && event.nativeRequestId) {
         pendingNative.add(event.nativeRequestId);
         options.bridge.markWaiting(true);
+        let schema = event.schema ?? {};
+        if (event.kind === "plan_review") {
+          schema = enrichPlanReviewSchema({
+            schema,
+            workspaceRoot: options.workspaceRoot,
+            cwd: scope.cwd,
+            rootId: snapshot.kind === "global" ? "workspace" : snapshot.primaryRootId,
+            sessionId,
+            nativePlanContent: adapter.planContentFor(sessionId),
+          });
+        }
         await options.bridge.postEvent({
           eventId: `${options.commandId}:interaction:${event.nativeRequestId}`,
           commandId: options.commandId,
@@ -150,8 +164,25 @@ export async function runProductionTurn(options: {
           nativeRequestId: event.nativeRequestId,
           nativeSessionId: event.nativeSessionId ?? native.nativeSessionId,
           method: event.method,
-          schema: event.schema ?? {},
+          schema,
         });
+        if (event.kind === "plan_review" && options.bridge.postArtifact && schema.artifact && typeof schema.artifact === "object") {
+          const artifact = schema.artifact as Record<string, unknown>;
+          await options.bridge.postArtifact({
+            commandId: options.commandId,
+            fencingGeneration: options.bridge.fencingGeneration,
+            attempt: options.bridge.attempt,
+            epoch: options.bridge.epoch,
+            nativeRequestId: event.nativeRequestId,
+            nativeSessionId: event.nativeSessionId ?? native.nativeSessionId,
+            rootId: artifact.rootId,
+            relativePath: artifact.relativePath,
+            contentHash: artifact.contentHash,
+            size: artifact.size,
+            preview: typeof schema.preview === "string" ? schema.preview : schema.planContent,
+            previewTruncated: schema.previewTruncated === true,
+          });
+        }
       }
       if (event.type === "interaction_requested" && event.nativeRequestId && native) {
         void deliverWhenAnswered({
@@ -269,6 +300,40 @@ export async function runProductionTurn(options: {
     if (native) {
       await adapter.closeSession(native);
     }
+  }
+}
+
+function enrichPlanReviewSchema(options: {
+  schema: Record<string, unknown>;
+  workspaceRoot: string;
+  cwd: string;
+  rootId: string;
+  sessionId: string;
+  nativePlanContent?: string | null;
+}): Record<string, unknown> {
+  const nativePlan = typeof options.nativePlanContent === "string" ? options.nativePlanContent : "";
+  const schemaPlan = typeof options.schema.planContent === "string" ? options.schema.planContent : "";
+  const planContent = nativePlan.trim() !== "" ? nativePlan : schemaPlan;
+  if (planContent.trim() === "") {
+    return options.schema;
+  }
+  try {
+    const prepared = preparePlanPreview({
+      workspaceRoot: options.workspaceRoot,
+      cwd: options.cwd,
+      rootId: options.rootId,
+      planContent,
+      planName: `native-${options.sessionId.slice(0, 8)}.plan.md`,
+    });
+    return {
+      ...options.schema,
+      planContent: prepared.preview,
+      preview: prepared.preview,
+      previewTruncated: prepared.previewTruncated,
+      artifact: prepared.artifact,
+    };
+  } catch {
+    return options.schema;
   }
 }
 

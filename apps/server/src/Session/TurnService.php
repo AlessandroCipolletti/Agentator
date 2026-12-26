@@ -62,6 +62,9 @@ final class TurnService
         $choice = CapabilityCatalogue::validateSelection($input, $catalogue, $this->workerAllowsFixture(is_string($workerId) ? $workerId : null));
         $mode = $choice['mode'];
         $modelId = $choice['modelId'];
+        if ($mode === 'agent' && $this->waitingInteractionKind((string) $session['id']) === 'awaiting_plan_review') {
+            throw new \InvalidArgumentException('plan_review_pending');
+        }
         $speed = $choice['speed'];
         $effort = $choice['effort'];
         $catalogueRevision = $choice['catalogueRevision'];
@@ -566,7 +569,11 @@ final class TurnService
             $state = $waiting;
             $session['state'] = $waiting;
         } elseif (in_array($state, ['awaiting_answer', 'awaiting_permission', 'awaiting_plan_review'], true)) {
-            $blocked = $state;
+            $blocked = $this->lastTurnFailed($sessionId) ? 'interaction_runtime_lost' : $state;
+            if ($blocked === 'interaction_runtime_lost') {
+                $state = 'failed';
+                $session['state'] = 'failed';
+            }
         } elseif ($state === 'failed') {
             $blocked = 'failed';
             $lastError = $this->pdo->prepare(
