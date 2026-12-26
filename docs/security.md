@@ -1,5 +1,7 @@
 # Security notes
 
+Step 23 keeps nested workflow authoring on the form builder. There is still no eval or user script. Unknown loop totals stay labeled unknown. A changed frozen plan hash pauses or fails the visible queue and does not substitute another file. Session GET exposes the attachment-ask decision so the owner can fail the run. Migrate and boot still insert no workflow definitions and no Auto Plan seed.
+
 Step 22 evaluates workflow expressions as a bounded AST. There is no eval, user script, shell template, or model scheduling call. Unknown variables, invalid types, modulo zero, and failed materialization pause the run visibly. Caps pause the run, and resume may apply an authorized cap adjustment. Secrets stay out of workflow variables. Attachment reread refreshes the same path only and records the revision plus the refreshed hash and size.
 
 Step 21 keeps file discovery on the worker. PHP never globs the Mac filesystem. Discovery stays inside the session scope roots, rejects `..` traversal and symlink escape, and freezes hashes at discovery. Attachment dispatch rechecks the frozen hash, size, format, and ownership and does not substitute another file. Secret environment files stay excluded. Missing or changed attachments fail by default, wait for an owner fail decision when the prompt asks, or reread the same path when the prompt sets that policy.

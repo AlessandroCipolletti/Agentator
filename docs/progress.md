@@ -2797,3 +2797,115 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 23 until the owner accepts this control-pass receipt.
 
+## Step 23 — Nested workflow UI and dynamic-loop end-to-end acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: nested builder forms for discovery, assignment, every-N, nested loops, item variables, and dynamic attachments; unknown-count preview; UI-created analogue workflows; fixture N=10 counts of 30 loop turns, reviews at 4 and 8, and totals 38 and 40; a small real Grok loop with generated plan refs; visible queue states; frozen versions; A15 zero items and changed-plan pause; empty fresh install.  
+Out of scope and not started: Step 24 crash journal and lease reconciliation; Step 25 overnight wait/retry; Auto Plan seeding; an exhaustive paid 38-turn native workflow.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| A13 custom workflow via UI, no preseeded Auto Plan | PASS | Workflows were created, edited, published, and duplicated through the form. Composer values stayed distinct (`native:agent` versus `workflow:<id>:<version>`). Live DB `Auto Plan` count is 0. A throwaway migrated database `agentator_step23_empty` had schema 15, 0 workflow definitions, 0 versions, 0 projects, and 0 sessions. The throwaway database was dropped afterward. |
+| Nested builder controls and unknown preview | PASS | The editor exposes discover root/glob/sort/saveAs/min/max, assignment, every-N, nested `for_each`, item variables, `lastN`/`slice`, and the variable picker including `relativePath`. Dry-run on `Step 23 nested check` labeled the loop length unknown and totals as estimates. Numeric `lastN` counts are stored as numbers. |
+| UI-only analogue workflow | PASS | `Step 23 nested check` (`686a1711-014d-4b66-b3c6-8a391ba618ba`) was configured in the UI with numbered test subplans, 3 prompts per item, and every-4 review. `Step 23 nested check copy` adds a commit after each batch review. Neither definition is a production seed. |
+| A14 fixture N=10 counts | PASS | Owner-workspace run `a8b623a0-1741-4937-b4e4-6383aec89054` completed with 30 loop prompts (`pImpl`/`pRev`/`pCommit` 10 each), batch reviews succeeded at frames `root.loop1.4` and `root.loop1.8`, and 38 succeeded turns. Copy run `b2f51de5-cdaa-405d-8e85-696bf222ec47` completed with the same 30 loop turns, reviews at 4 and 8, and 40 succeeded turns. Discovery and conditions added zero agent turns. Conversation `6c443ace-0d7d-4b13-a6f3-bde3a6034e6d` paginated the sequence as page 1 of 3 and showed 1-based iteration labels. |
+| Frozen version during edit | PASS | The N=10 run stayed pinned to version 1 while `Step 23 nested check` moved to published version 2. Duplicate created a new definition id. Run history lists status, pinned version, and Open conversation. |
+| Small real Grok loop | PASS | Session `74bd8526-52bd-4c20-92da-b69cbd95b3f0` run `ca5cbc48-be7f-4e6e-ac65-0fec829a3c68` used native session `efb54bd0-dc0c-4a56-937b-4cd551576983`. Grok wrote `plans/steps/01-live.plan.md` and `02-live.plan.md`. Discovery froze both refs. Loop iteration 1 attached `01-live.plan.md` and Grok replied `01-live.plan.md`. Iteration 2 attached `02-live.plan.md` and Grok replied `02-live.plan.md`. Three succeeded turns. The exhaustive paid 38-turn native run was not run. |
+| A15 nested loops, zero items, changed plan | PASS | The N=10 UI sequence showed skipped every-4 branches on non-matching iterations. Zero-items run `a11febe0-e386-4019-8add-fce7c6df5142` failed visibly with `empty_discovery`, 0 succeeded turns, and no loop prompts. Changed-plan run `17103e1e-e039-4717-9de9-03bd70428105` discovered two frozen hashes, waited on the approval, then paused `waiting_interaction` with `attachment_mismatch` after `02-live.plan.md` changed. The transcript kept the original `02-live.plan.md` attachment and did not substitute `01-live.plan.md`. Session GET now projects `pendingAttachmentAsk`, and Conversation showed **Fail run**. The owner fail decision ended the run. The plan file was restored to the original hash. |
+| Desktop and mobile builder | PASS | Desktop and a 390×844 viewport created, edited, published, duplicated, and selected `Step 23 mobile check`. Selects kept `appearance: none`, `padding-right: 40px`, and chevron inset. Physical iPhone was not used. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 59. PHP suite, smoke, auth e2e, worker e2e, turns e2e, and secret scan passed.
+- `pnpm build` — PASS
+- Browser checks on Workflows, the nested editor, composer, N=10 conversation, zero-items conversation, and the changed-plan conversation
+- Empty-install migrate on throwaway database `agentator_step23_empty`, then drop
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace` at epoch 52. Schema version is 15.
+
+### Limitations
+
+- Native transport still attaches one file. A last-N list of more than one ref pauses `attachment_unsupported`. Multiple ACP `resource_link` attachments remain unproven.
+- The small real Grok run used two generated plans and two serial attachments. It is not a 38-turn native proof.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Crash journal and fence recovery remain Step 24. Worker restart still loses the live ACP callback.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: dollar billed amount is unknown.
+- Auth e2e rotates local browser sessions.
+
+### Tests not run
+
+- Exhaustive paid 38-turn native Grok workflow (not authorized)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Crash journal, lease fencing, and dispatch reconciliation (Step 24)
+
+### Next
+
+Wait for the owner. Do not start Step 24 until the owner accepts this receipt.
+
+## Step 23 control pass — Nested workflow UI and dynamic-loop end-to-end acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 23 MUST gaps after the first-pass receipt. **Insert before** now uses the selected block type. Conversation keeps the current scroll position while poll reloads messages, unless the owner is already at the bottom. Queue next-page stops at the last page. The variable picker lists discovered loop item fields `relativePath`, `basename`, and `numericIndex`. A16 was re-checked: a new composer selection uses published version 2 while the existing N=10 run stays pinned to version 1.  
+Out of scope and not started: Step 24 crash journal and lease reconciliation; Step 25 overnight wait/retry; Auto Plan seeding; an exhaustive paid 38-turn native workflow.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Insert before uses the selected type | PASS | On `Step 23 nested check`, choosing `approval` in **Insert before type** and clicking **Insert before** inserted `approval · Approval` as the first block. The unsaved insert was discarded by reload. The published definition stayed at revision 5, version 2. |
+| Discovered loop item fields | PASS | The nested-check editor picker listed `step.relativePath`, `step.basename`, and `step.numericIndex`. Web tests assert the same fields for a `for_each` over a discover `saveAs`. |
+| Stable scroll and queue pagination | PASS | Conversation `6c443ace-0d7d-4b13-a6f3-bde3a6034e6d` stayed at scroll Y 420 across a poll interval. Sequence page 3 of 3 disabled **Next sequence page**. The completed run had an empty queue, so queue last-page disable was verified in source and web tests. |
+| A16 new invocation selects the published version | PASS | The same conversation still showed **Pinned version 1**. Composer mode offered `workflow:686a1711-014d-4b66-b3c6-8a391ba618ba:2` and selected that value. **Start workflow** stayed disabled because the session already had a run. |
+| Selects on desktop and 390px | PASS | **Insert before type** kept `appearance: none`, `padding-right: 40px`, and chevron inset on desktop and a 390×844 viewport. Physical iPhone was not used. |
+| A13 / A14 / A15 first-pass evidence | PASS | First-pass fixture N=10 counts, small real Grok loop, zero-items `empty_discovery`, changed-plan `attachment_mismatch` pause, empty throwaway install, and Auto Plan count 0 remain valid. Live DB schema is `20261226_0015_interaction_command_scope`. Auto Plan count is 0. Owner-created definitions remain. |
+| Exhaustive paid 38-turn native run | NOT APPLICABLE | Not authorized. Not run. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 59. PHP suite, smoke, auth e2e, worker e2e, turns e2e, and secret scan passed.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/686a1711-014d-4b66-b3c6-8a391ba618ba` and `http://localhost:5190/conversation/6c443ace-0d7d-4b13-a6f3-bde3a6034e6d`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace` at epoch 53.
+
+### Limitations
+
+- Native transport still attaches one file. A last-N list of more than one ref pauses `attachment_unsupported`. Multiple ACP `resource_link` attachments remain unproven.
+- The small real Grok run used two generated plans and two serial attachments. It is not a 38-turn native proof.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Crash journal and fence recovery remain Step 24. Worker restart still loses the live ACP callback.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: dollar billed amount is unknown.
+- Auth e2e rotates local browser sessions.
+
+### Tests not run
+
+- Exhaustive paid 38-turn native Grok workflow (not authorized)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Crash journal, lease fencing, and dispatch reconciliation (Step 24)
+
+### Next
+
+Wait for the owner. Do not start Step 24 until the owner accepts this control-pass receipt.
+

@@ -3162,6 +3162,168 @@ final class WorkflowRunService
         return $payload;
     }
 
+    private function iterationFromFrame(string $frame): ?int
+    {
+        if (preg_match_all('/\.(\d+)/', $frame, $matches) < 1) {
+            return null;
+        }
+        $last = $matches[1][count($matches[1]) - 1] ?? null;
+        return is_string($last) ? (int) $last : null;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $blocks
+     * @param array<string, array<string, mixed>> $blockRuns
+     * @param list<array<string, mixed>> $sequence
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed>|null $current
+     */
+    private function appendProgressBlocks(
+        string $runId,
+        array $blocks,
+        string $frame,
+        array $blockRuns,
+        array &$sequence,
+        bool &$unknownFuture,
+        int &$knownPrompts,
+        array $cursor,
+        ?array $current,
+    ): void {
+        foreach ($blocks as $block) {
+            if (!is_array($block)) {
+                continue;
+            }
+            $type = (string) ($block['type'] ?? '');
+            $blockId = (string) ($block['id'] ?? '');
+            $label = (string) ($block['label'] ?? $blockId);
+            $key = $this->executionKey($runId, $blockId, $frame);
+            $run = $blockRuns[$key] ?? null;
+            $iteration = $this->iterationFromFrame($frame);
+            $isCurrent = is_array($current) && ($current['id'] ?? '') === $blockId && $this->framePath($cursor) === $frame;
+            if ($type === 'for_each') {
+                $output = is_array($run) && is_array($run['output'] ?? null) ? $run['output'] : [];
+                $snapshot = isset($output['snapshot']) && is_array($output['snapshot']) && array_is_list($output['snapshot'])
+                    ? $output['snapshot']
+                    : null;
+                $status = is_array($run) ? (string) $run['status'] : ($isCurrent ? 'current' : 'pending');
+                $sequence[] = [
+                    'blockId' => $blockId,
+                    'type' => $type,
+                    'label' => $label,
+                    'status' => $snapshot === null && $status === 'pending' ? 'waiting_dynamic' : $status,
+                    'iteration' => $iteration,
+                    'known' => $snapshot !== null,
+                    'frame' => $frame,
+                ];
+                if ($snapshot === null) {
+                    $unknownFuture = true;
+                    $sequence[] = [
+                        'blockId' => $blockId . ':dynamic',
+                        'type' => 'for_each',
+                        'label' => 'Waiting for dynamic expansion',
+                        'status' => 'waiting_dynamic',
+                        'iteration' => $iteration,
+                        'known' => false,
+                        'frame' => $frame,
+                    ];
+                    continue;
+                }
+                $children = isset($block['blocks']) && is_array($block['blocks']) ? $block['blocks'] : [];
+                $total = count($snapshot);
+                for ($itemIndex = 1; $itemIndex <= $total; $itemIndex++) {
+                    $this->appendProgressBlocks(
+                        $runId,
+                        $children,
+                        $frame . '.' . $blockId . '.' . $itemIndex,
+                        $blockRuns,
+                        $sequence,
+                        $unknownFuture,
+                        $knownPrompts,
+                        $cursor,
+                        $current
+                    );
+                }
+                continue;
+            }
+            if ($type === 'if') {
+                $output = is_array($run) && is_array($run['output'] ?? null) ? $run['output'] : [];
+                $decision = array_key_exists('decision', $output) ? $output['decision'] : null;
+                $status = is_array($run) ? (string) $run['status'] : ($isCurrent ? 'current' : 'pending');
+                $sequence[] = [
+                    'blockId' => $blockId,
+                    'type' => $type,
+                    'label' => $label,
+                    'status' => $status,
+                    'iteration' => $iteration,
+                    'known' => is_bool($decision),
+                    'frame' => $frame,
+                    'decision' => $decision,
+                ];
+                $then = isset($block['then']) && is_array($block['then']) ? $block['then'] : [];
+                $else = isset($block['else']) && is_array($block['else']) ? $block['else'] : [];
+                if ($decision === true) {
+                    $this->appendProgressBlocks($runId, $then, $frame . '.' . $blockId . '.then', $blockRuns, $sequence, $unknownFuture, $knownPrompts, $cursor, $current);
+                    $this->appendSkippedBlocks($else, $frame . '.' . $blockId . '.else', $sequence, $iteration);
+                } elseif ($decision === false) {
+                    $this->appendSkippedBlocks($then, $frame . '.' . $blockId . '.then', $sequence, $iteration);
+                    $this->appendProgressBlocks($runId, $else, $frame . '.' . $blockId . '.else', $blockRuns, $sequence, $unknownFuture, $knownPrompts, $cursor, $current);
+                } else {
+                    $unknownFuture = true;
+                    $this->appendProgressBlocks($runId, $then, $frame . '.' . $blockId . '.then', $blockRuns, $sequence, $unknownFuture, $knownPrompts, $cursor, $current);
+                    $this->appendProgressBlocks($runId, $else, $frame . '.' . $blockId . '.else', $blockRuns, $sequence, $unknownFuture, $knownPrompts, $cursor, $current);
+                }
+                continue;
+            }
+            if ($type === 'prompt') {
+                $knownPrompts++;
+            }
+            $status = is_array($run) ? (string) $run['status'] : ($isCurrent ? 'current' : 'pending');
+            if ($status === 'waiting') {
+                $status = 'waiting';
+            } elseif ($isCurrent && !in_array($status, ['succeeded', 'skipped', 'failed', 'cancelled'], true)) {
+                $status = $status === 'pending' ? 'current' : $status;
+            }
+            $sequence[] = [
+                'blockId' => $blockId,
+                'type' => $type,
+                'label' => $label,
+                'status' => $status,
+                'iteration' => $iteration,
+                'known' => true,
+                'frame' => $frame,
+            ];
+        }
+    }
+
+    /**
+     * @param list<mixed> $blocks
+     * @param list<array<string, mixed>> $sequence
+     */
+    private function appendSkippedBlocks(array $blocks, string $frame, array &$sequence, ?int $iteration): void
+    {
+        foreach ($blocks as $block) {
+            if (!is_array($block)) {
+                continue;
+            }
+            $sequence[] = [
+                'blockId' => (string) ($block['id'] ?? ''),
+                'type' => (string) ($block['type'] ?? ''),
+                'label' => (string) ($block['label'] ?? ($block['id'] ?? '')),
+                'status' => 'skipped',
+                'iteration' => $iteration ?? $this->iterationFromFrame($frame),
+                'known' => true,
+                'frame' => $frame,
+            ];
+            if (($block['type'] ?? '') === 'for_each') {
+                $this->appendSkippedBlocks(isset($block['blocks']) && is_array($block['blocks']) ? $block['blocks'] : [], $frame, $sequence, $iteration);
+            }
+            if (($block['type'] ?? '') === 'if') {
+                $this->appendSkippedBlocks(isset($block['then']) && is_array($block['then']) ? $block['then'] : [], $frame, $sequence, $iteration);
+                $this->appendSkippedBlocks(isset($block['else']) && is_array($block['else']) ? $block['else'] : [], $frame, $sequence, $iteration);
+            }
+        }
+    }
+
     /**
      * @param array<string, mixed> $row
      * @param array<string, mixed> $cursor
@@ -3182,31 +3344,19 @@ final class WorkflowRunService
         $sequence = [];
         $blockRuns = [];
         foreach ($this->publicBlockRuns((string) $row['id']) as $blockRun) {
-            $blockRuns[(string) $blockRun['blockId']] = $blockRun;
+            $blockRuns[(string) $blockRun['executionKey']] = $blockRun;
         }
-        foreach ($blocks as $blockIndex => $block) {
-            if (!is_array($block)) {
-                continue;
-            }
-            $type = (string) ($block['type'] ?? '');
-            if (in_array($type, self::DEFERRED_BLOCKS, true)) {
-                $unknownFuture = true;
-            }
-            if ($type === 'prompt') {
-                $knownPrompts++;
-            }
-            $blockId = (string) ($block['id'] ?? '');
-            $run = $blockRuns[$blockId] ?? null;
-            $status = is_array($run) ? (string) $run['status'] : ($blockIndex < $index ? 'succeeded' : ($blockIndex === $index ? 'current' : 'pending'));
-            $sequence[] = [
-                'blockId' => $blockId,
-                'type' => $type,
-                'label' => (string) ($block['label'] ?? $blockId),
-                'status' => $status,
-                'iteration' => null,
-                'known' => $type !== 'for_each',
-            ];
-        }
+        $this->appendProgressBlocks(
+            (string) $row['id'],
+            $blocks,
+            self::FRAME,
+            $blockRuns,
+            $sequence,
+            $unknownFuture,
+            $knownPrompts,
+            $cursor,
+            $current
+        );
         $completedPrompts = 0;
         $waitingPrompts = 0;
         foreach ($sequence as $item) {
@@ -3220,8 +3370,13 @@ final class WorkflowRunService
             }
         }
         $future = [];
-        foreach ($sequence as $itemIndex => $item) {
-            if ($itemIndex > $index && ($item['type'] ?? '') === 'prompt') {
+        $seenCurrent = false;
+        foreach ($sequence as $item) {
+            if (($item['status'] ?? '') === 'current' || ($item['status'] ?? '') === 'waiting' || ($item['status'] ?? '') === 'running') {
+                $seenCurrent = true;
+                continue;
+            }
+            if ($seenCurrent && ($item['type'] ?? '') === 'prompt' && in_array($item['status'] ?? '', ['pending', 'queued', 'waiting_dynamic'], true)) {
                 $future[] = $item;
             }
         }

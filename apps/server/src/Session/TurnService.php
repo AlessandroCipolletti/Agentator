@@ -673,7 +673,8 @@ final class TurnService
         $session['currentModel'] = $session['model'];
         $session['workflowRun'] = $this->workflowRunSummary($sessionId);
         if (is_array($session['workflowRun']) && ($session['workflowRun']['status'] ?? '') === 'waiting_interaction') {
-            $session['blockedReason'] = 'workflow_approval';
+            $ask = $session['workflowRun']['pendingAttachmentAsk'] ?? null;
+            $session['blockedReason'] = is_array($ask) ? 'attachment_ask' : 'workflow_approval';
         }
         $session['workflowCompleted'] = is_array($session['workflowRun']) && (($session['workflowRun']['status'] ?? '') === 'completed');
         if (is_array($session['workflowRun']['progress'] ?? null)) {
@@ -1132,6 +1133,14 @@ final class TurnService
                     'blockId' => $waiting['blockId'] ?? null,
                     'decisions' => $waiting['decisions'] ?? [],
                     'template' => $waiting['template'] ?? null,
+                ]
+                : null,
+            'pendingAttachmentAsk' => ($row['status'] ?? '') === 'waiting_interaction' && (($waiting['kind'] ?? '') === 'attachment_ask')
+                ? [
+                    'kind' => 'attachment_ask',
+                    'blockId' => $waiting['blockId'] ?? null,
+                    'reason' => $waiting['reason'] ?? 'attachment_mismatch',
+                    'path' => $waiting['path'] ?? null,
                 ]
                 : null,
             'completedBadge' => (string) $row['status'] === 'completed',

@@ -370,7 +370,7 @@ export type WorkflowRunProgress = {
   promptCountKnown: boolean;
   futureKnownPrompts: Array<Record<string, unknown>>;
   dynamicPlaceholders: Array<Record<string, unknown>>;
-  iteration: string | null;
+  iteration: number | string | null;
   iterationKnown: boolean;
   progressPercent: number | null;
   currentMode: string;

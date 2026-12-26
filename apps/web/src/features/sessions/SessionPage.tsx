@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   decodeComposerSelection,
@@ -88,6 +88,12 @@ export function SessionPage() {
   const composerSessionRef = useRef<string | null>(null);
   const chooseSeqRef = useRef(0);
   const loadedTitleRef = useRef("");
+  const [sequencePage, setSequencePage] = useState(0);
+  const [queuePage, setQueuePage] = useState(0);
+  const [planPreview, setPlanPreview] = useState<{ path: string; size?: number; hash?: string } | null>(null);
+  const sequencePageSize = 20;
+  const stickToBottomRef = useRef(true);
+  const scrollYRef = useRef(0);
 
   const createProjectId = search.get("projectId");
 
@@ -208,6 +214,26 @@ export function SessionPage() {
       window.removeEventListener("focus", catchUp);
     };
   }, [sessionId, session?.state]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement;
+      stickToBottomRef.current = doc.scrollHeight - window.scrollY - window.innerHeight < 96;
+      scrollYRef.current = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (stickToBottomRef.current) {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      scrollYRef.current = window.scrollY;
+      return;
+    }
+    window.scrollTo(0, scrollYRef.current);
+  }, [messages, queue, runDetail, interactions]);
 
   useEffect(() => {
     if (sessionId || !createProjectId) {
@@ -728,13 +754,30 @@ export function SessionPage() {
                   )}
                   <p>Serial sequence</p>
                   <ol>
-                    {runDetail.progress.sequence.map((item) => (
-                      <li key={String(item.blockId)}>
+                    {runDetail.progress.sequence.slice(sequencePage * sequencePageSize, (sequencePage + 1) * sequencePageSize).map((item, itemIndex) => (
+                      <li key={`${String(item.frame ?? "")}:${String(item.blockId)}:${itemIndex}`}>
                         {String(item.type)} · {String(item.label ?? item.blockId)} · {String(item.status)}
                         {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
                       </li>
                     ))}
                   </ol>
+                  {runDetail.progress.sequence.length > sequencePageSize ? (
+                    <div className="row">
+                      <button type="button" disabled={sequencePage === 0} onClick={() => setSequencePage((page) => Math.max(0, page - 1))}>
+                        Previous sequence page
+                      </button>
+                      <p>
+                        Sequence page {sequencePage + 1} of {Math.ceil(runDetail.progress.sequence.length / sequencePageSize)}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={(sequencePage + 1) * sequencePageSize >= runDetail.progress.sequence.length}
+                        onClick={() => setSequencePage((page) => page + 1)}
+                      >
+                        Next sequence page
+                      </button>
+                    </div>
+                  ) : null}
                   {(runDetail.blockRuns ?? [])
                     .filter((item) => Array.isArray(item.refs) || (item.output && typeof item.output === "object" && Array.isArray((item.output as { files?: unknown }).files)))
                     .map((item) => {
@@ -754,13 +797,39 @@ export function SessionPage() {
                               const path = typeof record.relativePath === "string" ? record.relativePath : "unknown path";
                               const size = typeof record.size === "number" ? ` · ${record.size} bytes` : "";
                               const hash = typeof record.contentHash === "string" ? ` · ${record.contentHash.slice(0, 19)}` : "";
-                              return <li key={`${String(item.blockId)}-${fileIndex}`}>{path}{size}{hash}</li>;
+                              return (
+                                <li key={`${String(item.blockId)}-${fileIndex}`}>
+                                  {path}{size}{hash}
+                                  <button
+                                    type="button"
+                                    onClick={() => setPlanPreview({
+                                      path,
+                                      size: typeof record.size === "number" ? record.size : undefined,
+                                      hash: typeof record.contentHash === "string" ? record.contentHash : undefined,
+                                    })}
+                                  >
+                                    Open plan preview
+                                  </button>
+                                </li>
+                              );
                             })}
                           </ul>
                         </div>
                       );
                     })}
                 </>
+              ) : null}
+              {planPreview ? (
+                <section className="stack">
+                  <h3>Plan preview</h3>
+                  <p>{planPreview.path}</p>
+                  {planPreview.size != null ? <p>{planPreview.size} bytes</p> : null}
+                  {planPreview.hash ? <p>Hash {planPreview.hash.slice(0, 19)}</p> : null}
+                  <p>This bounded preview shows the frozen file identity. File contents stay on the Mac worker.</p>
+                  <button type="button" onClick={() => setPlanPreview(null)}>
+                    Close plan preview
+                  </button>
+                </section>
               ) : null}
               {session.workflowRun.completedBadge ? <p>Completed workflow</p> : null}
               {session.workflowRun.pendingAttachmentAsk ? (
@@ -906,6 +975,16 @@ export function SessionPage() {
                 {message.artifact?.relativePath ? (
                   <p>
                     Plan artifact: {message.artifact.relativePath} · {message.artifact.size} bytes · {message.artifact.contentHash.slice(0, 12)}
+                    <button
+                      type="button"
+                      onClick={() => setPlanPreview({
+                        path: message.artifact!.relativePath,
+                        size: message.artifact!.size,
+                        hash: message.artifact!.contentHash,
+                      })}
+                    >
+                      Open plan preview
+                    </button>
                   </p>
                 ) : null}
                 {message.errorSummary ? <p>Error: {message.errorSummary}</p> : null}
@@ -939,31 +1018,63 @@ export function SessionPage() {
             <p>No active turn.</p>
           )}
           <ol>
-            {(queue?.pending ?? []).map((item) => (
-              <li key={item.id}>
-                {item.status}: {item.origin === "workflow" || item.runId ? "generated" : "manual"} · {item.prompt}
-                {item.blockId ? ` · block ${item.blockId}` : ""}
-                <button type="button" onClick={() => void mutateControl("cancel-unsent", item.id)}>
-                  Cancel unsent
-                </button>
-              </li>
-            ))}
-            {(runDetail?.progress?.sequence ?? [])
-              .filter((item) => {
+            {(() => {
+              const pending = queue?.pending ?? [];
+              const generated = (runDetail?.progress?.sequence ?? []).filter((item) => {
                 const blockId = String(item.blockId ?? "");
                 const listed = new Set([
                   String(queue?.active?.blockId ?? ""),
-                  ...(queue?.pending ?? []).map((pending) => String(pending.blockId ?? "")),
+                  ...pending.map((entry) => String(entry.blockId ?? "")),
                 ]);
-                return ["queued", "pending", "waiting"].includes(String(item.status)) && blockId !== "" && !listed.has(blockId);
-              })
-              .map((item) => (
-                <li key={`generated-${String(item.blockId)}`}>
-                  {String(item.status)}: generated · {String(item.label ?? item.blockId)} · block {String(item.blockId)}
-                  {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
-                </li>
-              ))}
+                return ["queued", "pending", "waiting", "waiting_dynamic"].includes(String(item.status)) && blockId !== "" && !listed.has(blockId);
+              });
+              const rows = [
+                ...pending.map((item) => ({ kind: "pending" as const, item })),
+                ...generated.map((item) => ({ kind: "generated" as const, item })),
+              ];
+              return rows.slice(queuePage * sequencePageSize, (queuePage + 1) * sequencePageSize).map((row) => {
+                if (row.kind === "pending") {
+                  const item = row.item;
+                  return (
+                    <li key={item.id}>
+                      {item.status}: {item.origin === "workflow" || item.runId ? "generated" : "manual"} · {item.prompt}
+                      {item.blockId ? ` · block ${item.blockId}` : ""}
+                      <button type="button" onClick={() => void mutateControl("cancel-unsent", item.id)}>
+                        Cancel unsent
+                      </button>
+                    </li>
+                  );
+                }
+                const item = row.item;
+                return (
+                  <li key={`generated-${String(item.frame ?? "")}-${String(item.blockId)}`}>
+                    {String(item.status)}: generated · {String(item.label ?? item.blockId)} · block {String(item.blockId)}
+                    {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
+                  </li>
+                );
+              });
+            })()}
           </ol>
+          {((queue?.pending?.length ?? 0) + (runDetail?.progress?.sequence ?? []).filter((item) => ["queued", "pending", "waiting", "waiting_dynamic"].includes(String(item.status))).length) > sequencePageSize ? (
+            <div className="row">
+              <button type="button" disabled={queuePage === 0} onClick={() => setQueuePage((page) => Math.max(0, page - 1))}>
+                Previous queue page
+              </button>
+              <button
+                type="button"
+                disabled={
+                  (queuePage + 1) * sequencePageSize >=
+                  (queue?.pending?.length ?? 0) +
+                    (runDetail?.progress?.sequence ?? []).filter((item) =>
+                      ["queued", "pending", "waiting", "waiting_dynamic"].includes(String(item.status)),
+                    ).length
+                }
+                onClick={() => setQueuePage((page) => page + 1)}
+              >
+                Next queue page
+              </button>
+            </div>
+          ) : null}
           {(queue?.cancelledUnsent ?? []).length > 0 ? (
             <>
               <p>Cancelled unsent items remain visible and were not executed.</p>

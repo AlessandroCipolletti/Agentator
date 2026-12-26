@@ -1066,3 +1066,30 @@ $getOne = $app->handle('GET', '/api/v1/interactions/' . $pendingA['items'][0]['i
     'Origin' => $origin,
 ]);
 expect($getOne->status === 200 && ($getOne->payload['data']['id'] ?? '') === $pendingA['items'][0]['id'], 'authenticated GET /interactions/:id succeeds');
+
+$sessionReuse = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction reuse ' . $suffix]);
+$send($sessionReuse, 'reuse native request id', 'ix-reuse-' . $suffix);
+$claimedReuse = $queue->claim($workerId, (int) $worker['epoch'], 4);
+$commandReuse = null;
+foreach ($claimedReuse as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $sessionReuse['id']) {
+        $commandReuse = $command;
+    }
+}
+expect(is_array($commandReuse), 'later turn command can be claimed for native request reuse');
+$reuse = $interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'ix-reuse-' . $suffix,
+    'commandId' => $commandReuse['id'],
+    'fencingGeneration' => $commandReuse['fencingGeneration'],
+    'attempt' => $commandReuse['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'permission',
+    'nativeRequestId' => '0',
+    'nativeSessionId' => 'native-a-' . $suffix,
+    'method' => 'session/request_permission',
+    'schema' => $permissionSchema,
+]);
+expect(($reuse['accepted'] ?? false) === true, 'later command can reuse a native request id from an earlier turn');
+$pendingReuse = $interactions->list(['sessionId' => $sessionReuse['id'], 'state' => 'pending']);
+expect(count($pendingReuse['items']) === 1 && ($pendingReuse['items'][0]['nativeRequestId'] ?? '') === '0', 'reused native request id creates a new pending interaction');
+expect(($pendingReuse['items'][0]['id'] ?? '') !== ($pendingA['items'][0]['id'] ?? ''), 'reused native request id does not revive the earlier interaction');

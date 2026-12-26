@@ -71,7 +71,19 @@ test("nested loop and condition editors keep child blocks", () => {
   const loopVars = variablesAt(program, [{ key: "blocks", index: 0 }, { key: "blocks", index: 0 }]);
   assert.ok(loopVars.includes("item1"));
   assert.ok(loopVars.includes("item1.relativePath"));
+  assert.ok(loopVars.includes("currentItem.relativePath"));
   assert.equal(loopVars.includes("userPrompt.relativePath"), false);
+  const discovered = [
+    defaultBlock("discover_files", "d1"),
+    { ...defaultBlock("for_each", "l2"), items: { var: "files1" }, itemVar: "step", blocks: [defaultBlock("prompt", "p9")] },
+  ];
+  discovered[0].saveAs = "files1";
+  const discoveredProgram = asProgram({ schemaVersion: 1, name: "Discover loop", inputs: [], blocks: discovered }, "Discover loop");
+  const discoveredVars = variablesAt(discoveredProgram, [{ key: "blocks", index: 1 }, { key: "blocks", index: 0 }]);
+  assert.ok(discoveredVars.includes("step.relativePath"));
+  assert.ok(discoveredVars.includes("step.basename"));
+  assert.ok(discoveredVars.includes("step.numericIndex"));
+  assert.ok(discoveredVars.includes("currentItem.relativePath"));
 });
 
 test("workflow parameter form validates required types and defaults", () => {
@@ -165,6 +177,9 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /disabled=\{!\["queued", "running", "waiting_interaction"\]\.includes\(session\.workflowRun\.status\)\}/);
   assert.match(session, /disabled=\{session\.workflowRun\.status !== "paused_user"\}/);
   assert.match(session, /Application approval/);
+  assert.match(session, /File changed or missing/);
+  assert.match(session, /Fail run/);
+  assert.match(session, /will not substitute another file/);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "p1", type: "prompt" }] }), false);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "d1", type: "discover_files" }] }), false);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "s1", type: "set_variable", blocks: [{ id: "i1", type: "if" }] }] }), false);
@@ -194,4 +209,15 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(blocks, /\["present", "eq", "ne", "gt", "gte", "lt", "lte", "and", "or", "not"\]/);
   assert.match(blocks, /not currently advertised/);
   assert.match(blocks, /root-qualified variable refs/);
+  assert.match(blocks, /Every N completed iterations/);
+  assert.match(blocks, /Insert before type/);
+  assert.match(session, /stickToBottomRef/);
+  assert.match(session, /Next queue page/);
+  assert.match(session, /queuePage \+ 1\) \* sequencePageSize/);
+  assert.match(blocks, /Choose an array variable/);
+  assert.match(blocks, /label="End"/);
+  assert.match(blocks, /literal: 1/);
+  assert.match(session, /Open plan preview/);
+  assert.match(session, /Previous sequence page/);
+  assert.match(session, /waiting_dynamic/);
 });

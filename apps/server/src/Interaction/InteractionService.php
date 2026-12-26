@@ -426,6 +426,7 @@ final class InteractionService
                 'SELECT id FROM interactions
                  WHERE worker_id = :worker_id AND native_session_id = :native_session_id
                    AND native_request_id = :native_request_id AND epoch = :epoch AND attempt = :attempt
+                   AND command_id = :command_id
                  FOR UPDATE'
             );
             $existing->execute([
@@ -434,6 +435,7 @@ final class InteractionService
                 'native_request_id' => $nativeRequestId,
                 'epoch' => $epoch,
                 'attempt' => (int) $command['attempts'],
+                'command_id' => $command['id'],
             ]);
             if (is_string($existing->fetchColumn())) {
                 $this->pdo->commit();
@@ -521,7 +523,8 @@ final class InteractionService
     {
         $nativeRequestId = isset($event['nativeRequestId']) && is_string($event['nativeRequestId']) ? $event['nativeRequestId'] : '';
         $nativeSessionId = isset($event['nativeSessionId']) && is_string($event['nativeSessionId']) ? $event['nativeSessionId'] : '';
-        $row = $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch);
+        $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
+        $row = $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId);
         if ($row === null) {
             throw new \InvalidArgumentException('missing_interaction');
         }
@@ -656,20 +659,24 @@ final class InteractionService
     }
 
     /** @return array<string, mixed>|null */
-    private function findNative(string $workerId, string $nativeSessionId, string $nativeRequestId, int $epoch): ?array
+    private function findNative(string $workerId, string $nativeSessionId, string $nativeRequestId, int $epoch, string $commandId = ''): ?array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT * FROM interactions
+        $sql = 'SELECT * FROM interactions
              WHERE worker_id = :worker_id AND native_session_id = :native_session_id
-               AND native_request_id = :native_request_id AND epoch = :epoch
-             ORDER BY issued_at DESC LIMIT 1'
-        );
-        $statement->execute([
+               AND native_request_id = :native_request_id AND epoch = :epoch';
+        $params = [
             'worker_id' => $workerId,
             'native_session_id' => $nativeSessionId,
             'native_request_id' => $nativeRequestId,
             'epoch' => $epoch,
-        ]);
+        ];
+        if ($commandId !== '') {
+            $sql .= ' AND command_id = :command_id';
+            $params['command_id'] = $commandId;
+        }
+        $sql .= ' ORDER BY issued_at DESC LIMIT 1';
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($params);
         $row = $statement->fetch();
         return is_array($row) ? $row : null;
     }
@@ -686,7 +693,8 @@ final class InteractionService
         }
         $nativeRequestId = isset($event['nativeRequestId']) && is_string($event['nativeRequestId']) ? $event['nativeRequestId'] : '';
         $nativeSessionId = isset($event['nativeSessionId']) && is_string($event['nativeSessionId']) ? $event['nativeSessionId'] : '';
-        return $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch);
+        $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
+        return $this->findNative($workerId, $nativeSessionId, $nativeRequestId, $epoch, $commandId);
     }
 
     /**

@@ -2,7 +2,7 @@
 
 Workflows are user-created, database-backed programs of sequential blocks. There are zero preinstalled custom workflow definitions. Auto Plan is not a built-in workflow, seed record, reserved mode, hardcoded prompt chain, or special execution path. The owner will create Auto Plan through the generic builder after the editor exists. Tests may create temporary definitions. Production starts empty.
 
-Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Step 18 adds the durable interpreter and run creation. Step 19 resolves prompt templates and dispatches one native turn at a time. Step 20 adds run progress, pause, resume, cancel, approval inbox rows, and pinned-version isolation.
+Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Step 18 adds the durable interpreter and run creation. Step 19 resolves prompt templates and dispatches one native turn at a time. Step 20 adds run progress, pause, resume, cancel, approval inbox rows, and pinned-version isolation. Step 21 discovers generated plan files. Step 22 executes nested loops and conditions. Step 23 completes the nested builder forms, unknown-count preview, and in-progress queue.
 
 ## Schema version 1
 
@@ -69,7 +69,7 @@ There is no eval, user script, or template execution.
 
 `workflow_versions` stores immutable published program JSON, unique on `(definition_id, version)`. Foreign keys do not cascade-delete versions.
 
-`workflow_runs`, `workflow_block_runs`, and `workflow_variables` store frozen execution state. Schema version is 14 after workflow dispatch.
+`workflow_runs`, `workflow_block_runs`, and `workflow_variables` store frozen execution state. Schema version is 15 after interaction command-scope uniqueness.
 
 Publish copies the validated draft into the next version integer. Later draft edits do not mutate published JSON. Duplicate creates a new id, copies the draft only, and rewrites the draft name to the copied definition name. Archive keeps historical versions readable. Hard delete is allowed only when no version has been published.
 
@@ -102,19 +102,41 @@ Export returns versioned JSON for the current draft or a selected published vers
 
 ## Illustrative example
 
+The following analogue is documentation only. It is not a shipped template, seed, reserved mode, or runtime branch. The owner configures actual prompts through the UI. Tests may recreate a similar program as temporary data.
+
+```text
+Prompt: create a detailed implementation plan from {{userPrompt}}
+Prompt: expand the master plan
+Prompt: split the master plan into numbered implementation subplans
+Discover Files: run folder / numbered step plans -> subplans
+For Each step in subplans (numeric order):
+  Prompt: implement this subplan (attach step)
+  Prompt: review this step against its plan (attach step)
+  Prompt: commit the changes for this step
+  If completed iteration index is divisible by 4:
+    Prompt: review the most recent four completed subplans
+      attachments: slice(subplans, index-4, index)
+    [optional separate commit prompt for resulting review changes]
+Prompt: review the entire master plan
+Prompt: commit final improvements if there are changes
+Prompt: push the approved branches
+```
+
+For a fixture of 10 numbered test subplans, the loop dispatches 30 prompt turns. Three planning turns, two every-4 reviews at completed iterations 4 and 8, and three final turns make 38 when no extra review commit is configured. Adding a separate commit after each batch review makes 40. Discovery and conditions add zero agent turns. Native answer events are correlated interactions, not new workflow turns. The runtime does not hardcode those totals.
+
 The JSON in masterplan sections 9.6 and 9.7, plus fixtures `valid-example.json` and `valid-expressiveness.json`, are documentation and tests only. Migrate and boot do not insert them.
 
 Shared fixtures live under `packages/contracts/fixtures/workflows`. PHP and TypeScript validators must agree on every file listed in `index.json`.
 
 ## Editor usage
 
-Open **Workflows**. A fresh list is empty. Create a definition, then edit name, description, declared inputs, and the ordered block tree. Insert, insert before, delete, and move use buttons. Drag-and-drop is not required. After insert, delete, or move, focus returns to the affected block or the add-block control.
+Open **Workflows**. A fresh list is empty. Create a definition, then edit name, description, declared inputs, and the ordered block tree. Insert, insert before, delete, and move use buttons. **Insert before** uses the selected block type, including nested children. Drag-and-drop is not required. After insert, delete, or move, focus returns to the affected block or the add-block control.
 
 Required block kinds are `prompt`, `discover_files`, `set_variable`, `for_each`, `if`, and `approval`. Nested children of `for_each` and `if` use the same editor. Approval is an application gate and is labeled separately from native permission cards and native plan review.
 
 A prompt block has a multiline template, native mode (`inherit`, `agent`, `plan`, or another advertised mode), optional model override, result variable, a list of attachment expressions, expected artifacts, acceptance, wait/retry settings, and an automatic-progression flag that stays off unless enabled. Speed and effort stay inherited when the installed runtime does not expose those overrides. Retry stays 0 unless the owner sets it. Unsupported stored mode or model values remain visible as disabled options.
 
-`discover_files` can require contiguous numeric indexes, a run directory, master-plan exclusion, and exclude patterns. The run view shows discovered relative paths, item count, size, and a short hash. A prompt can fail, ask, or reread the same path when a frozen attachment is missing or changed. `for_each` can set a maximum item count and export variables. `set_variable` accepts a literal, a variable, or a bounded expression. Conditions use boolean operators. Modulo and length can be nested inside a comparison.
+`discover_files` can set root, glob, sort, saveAs, min/max, contiguous numeric indexes, a run directory, master-plan exclusion, and exclude patterns. The run view shows discovered relative paths, item count, size, and a short hash. A prompt can fail, ask, or reread the same path when a frozen attachment is missing or changed. `for_each` chooses an in-scope array variable, an item variable name, nested child blocks, a maximum item count, and export variables. Nested loops indent in the form tree. `set_variable` accepts a literal, a variable, or a bounded expression. Conditions use boolean operators, including an every-N form equivalent to `completedIterations % N == 0`. Attachment expressions can use the current item or `lastN` / `slice`. The variable picker lists built-ins, loop item fields, and discovered ref fields such as `relativePath`, `basename`, and `numericIndex`.
 
 The composer and editor catch up through the change cursor. If the selected workflow is disabled or archived, the composer returns to native Agent. A required input stays required even when a default was prefilled and later cleared.
 
@@ -122,10 +144,10 @@ The builder shows a contextual variable picker of in-scope names and file-ref pa
 
 Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows a conflict instead of overwriting. Each publish creates an immutable version. Version history opens a read-only block view of the published program. The draft summary shows block count, input count, and whether publish is currently allowed. Duplicate creates a new definition id. Disable hides a definition from the composer. Archive hides an unused definition from the default list. Hard delete is available only before the first publish. Export can download the current draft or a selected published version. Import requires an explicit review before a draft is written.
 
-The dry-run panel validates through `POST /workflows/validate` and shows the nested static sequence. Sample inputs and sample results may be entered. Unknown loop totals are labeled estimates. Preview does not start execution. Export downloads the current draft or a selected published version.
+The dry-run panel validates through `POST /workflows/validate` and shows the nested static sequence. Sample inputs and sample results may be entered. Unknown loop totals are labeled estimates or unknown. Preview does not start execution and does not invent a progress percentage. Export downloads the current draft or a selected published version.
 
-Conversation shows the current block, completed and waiting prompt counts, future known prompts, mode, model, errors, and any queued manual follow-up. Queue lists generated waiting blocks that are not yet materialized, and distinguishes them from a queued manual follow-up. Pause waits until the in-flight native turn finishes. Resume continues from the durable cursor. Cancel unsent prompts leaves an in-flight turn running, records its later outcome, and does not send later prompts. Cancel of the active turn requests native cancel and waits for that outcome. A failed run leaves the session failed. Application approvals appear in Conversation and Inbox. Workflow run history lists runs without rewriting historical versions.
+Conversation shows the current block, completed and waiting prompt counts, future known prompts, mode, model, errors, and any queued manual follow-up. The serial sequence lists completed, active, queued, waiting-for-dynamic-expansion, and skipped branches, with a 1-based loop index. After discovery, later known work is projected from the frozen list. Long sequences and queues paginate, and the next-page control stops at the last page. Conversation keeps the current scroll position while new final messages arrive, unless the owner is already at the bottom. The owner can copy a prompt or result, open a bounded plan preview, and navigate to the associated run. Queue lists generated waiting blocks that are not yet materialized, and distinguishes them from a queued manual follow-up. Pause waits until the in-flight native turn finishes. Resume continues from the durable cursor. Cancel unsent prompts leaves an in-flight turn running, records its later outcome, and does not send later prompts. Cancel of the active turn requests native cancel and waits for that outcome. A failed run leaves the session failed. Application approvals appear in Conversation and Inbox. A changed or missing frozen attachment with ask policy waits for **Fail run** and does not substitute another file. Workflow run history lists runs without rewriting historical versions.
 
 The composer lists genuine native modes and enabled published workflows. Selection values stay distinct: `native:agent` versus `workflow:<definitionId>:<version>`, even if labels collide. Selecting a workflow opens the declared inputs and defaults. Start pins the published version, stores the original user message once, and creates one durable run. Known serial prompt blocks are persisted as queued block runs, then resolved one at a time before dispatch. Each generated prompt appears as a distinct ordered message labeled with the block identity, resolved text, effective model, effective native mode, and any resolved attachment refs. Manual follow-ups receive sequence numbers after that reserved workflow segment. Timeout and retry settings are stored on the materialized job. Native waits stay indefinite, and an uncertain or failed turn is not retried automatically. `discover_files` is a durable worker command. The worker enumerates the approved root, applies the bounded glob, natural numeric order, min/max/contiguity, run directory, and master-plan exclusion, then returns frozen structured refs. PHP stores those refs on the block run and `saveAs` variable. Discovery does not increment the agent turn count. A later prompt attaches the frozen ref after the worker rechecks scope, format, ownership, hash, and size. Missing, stale, changed, symlink, or wrong-root files fail visibly. A prompt can set `attachmentChangePolicy` to `ask`, which waits for the owner, or `reread`, which refreshes the same path and records the revision. Neither policy substitutes another file.
 
-PHP executes nested `for_each` and `if` on persisted frames. A loop snapshots its items array at entry. Later mutations of the source variable do not change the in-flight list. Child prompts are generated only when reached, one at a time, with a stable traversal key of run id, block id, and frame path. `if` evaluates once, persists the branch decision, and records skipped blocks. `exportVars` copies chosen loop variables to the parent frame. Non-prompt blocks do not increment the agent turn count. Default caps are 200 generated prompt turns, 200 loop items, nesting depth 8, and 2000 run transitions. Discovery commands do not consume the generated-turn cap. Hitting a cap, an unknown variable, an invalid type, modulo zero, or a failed materialization pauses the run visibly. Resume accepts an optional authorized cap adjustment for `maxGeneratedTurns`, `maxLoopItems`, `maxLoopDepth`, and `maxRunTransitions`. Native send continues to work. Nested builder chrome and N=10 UI acceptance belong to Step 23. Native transport still attaches one file, so a last-N list of more than one ref pauses with `attachment_unsupported`.
+PHP executes nested `for_each` and `if` on persisted frames. A loop snapshots its items array at entry. Later mutations of the source variable do not change the in-flight list. Child prompts are generated only when reached, one at a time, with a stable traversal key of run id, block id, and frame path. `if` evaluates once, persists the branch decision, and records skipped blocks. `exportVars` copies chosen loop variables to the parent frame. Non-prompt blocks do not increment the agent turn count. Default caps are 200 generated prompt turns, 200 loop items, nesting depth 8, and 2000 run transitions. Discovery commands do not consume the generated-turn cap. Hitting a cap, an unknown variable, an invalid type, modulo zero, or a failed materialization pauses the run visibly. Resume accepts an optional authorized cap adjustment for `maxGeneratedTurns`, `maxLoopItems`, `maxLoopDepth`, and `maxRunTransitions`. Native send continues to work. Native transport still attaches one file, so a last-N list of more than one ref pauses with `attachment_unsupported`.

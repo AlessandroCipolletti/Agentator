@@ -312,7 +312,7 @@ export class WorkerJournal {
     fencingGeneration?: number;
     schema?: unknown;
   }): void {
-    const key = interactionJournalKey(input.nativeSessionId ?? "", input.nativeRequestId);
+    const key = interactionJournalKey(input.commandId ?? "", input.nativeSessionId ?? "", input.nativeRequestId);
     this.db.prepare(
       `INSERT INTO pending_interactions
         (native_request_id, kind, method, created_at, app_session_id, native_session_id, command_id, epoch, attempt, fencing_generation, schema_json, state)
@@ -360,7 +360,11 @@ export class WorkerJournal {
       "SELECT * FROM pending_interactions WHERE state IN ('pending', 'answered', 'delivering')",
     ).all() as Array<Record<string, unknown>>;
     return rows.map((row) => ({
-      nativeRequestId: String(row.native_request_id ?? ""),
+      nativeRequestId: rawNativeRequestId(
+        String(row.native_request_id ?? ""),
+        String(row.command_id ?? ""),
+        String(row.native_session_id ?? ""),
+      ),
       kind: String(row.kind ?? ""),
       method: String(row.method ?? ""),
       appSessionId: String(row.app_session_id ?? ""),
@@ -374,12 +378,19 @@ export class WorkerJournal {
     }));
   }
 
-  markInteractionState(nativeSessionId: string, nativeRequestId: string, state: string, receipt = ""): void {
+  markInteractionState(nativeSessionId: string, nativeRequestId: string, state: string, receipt = "", commandId = ""): void {
     this.db.prepare("UPDATE pending_interactions SET state = ?, delivery_receipt = ? WHERE native_request_id = ?").run(
       state,
       receipt,
-      interactionJournalKey(nativeSessionId, nativeRequestId),
+      interactionJournalKey(commandId, nativeSessionId, nativeRequestId),
     );
+    if (commandId !== "") {
+      this.db.prepare("UPDATE pending_interactions SET state = ?, delivery_receipt = ? WHERE native_request_id = ?").run(
+        state,
+        receipt,
+        `${nativeSessionId}:${nativeRequestId}`,
+      );
+    }
   }
 
   tryInsertRepoLock(input: {
@@ -526,8 +537,15 @@ export class WorkerJournal {
   }
 }
 
-function interactionJournalKey(nativeSessionId: string, nativeRequestId: string): string {
-  return `${nativeSessionId}:${nativeRequestId}`;
+function interactionJournalKey(commandId: string, nativeSessionId: string, nativeRequestId: string): string {
+  return commandId === "" ? `${nativeSessionId}:${nativeRequestId}` : `${commandId}|${nativeSessionId}|${nativeRequestId}`;
+}
+
+function rawNativeRequestId(stored: string, commandId: string, nativeSessionId: string): string {
+  const scoped = commandId !== "" && nativeSessionId !== "" ? `${commandId}|${nativeSessionId}|` : "";
+  if (scoped !== "" && stored.startsWith(scoped)) return stored.slice(scoped.length);
+  if (nativeSessionId !== "" && stored.startsWith(`${nativeSessionId}:`)) return stored.slice(nativeSessionId.length + 1);
+  return stored;
 }
 
 function parseJsonObject(value: unknown): Record<string, unknown> {

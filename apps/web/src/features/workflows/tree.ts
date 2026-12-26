@@ -209,6 +209,9 @@ export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, pat
           if (arrays.has(itemsVar) || itemsVar === "userAttachments") childRefs.push(block.itemVar, "currentItem");
         }
         childLoop.push(...WORKFLOW_LOOP_FIELDS);
+        if (childRefs.includes("currentItem") || childRefs.includes(typeof block.itemVar === "string" ? block.itemVar : "")) {
+          childRefs.push("currentItem");
+        }
         const childList = here.length === 0 ? [] : [...here.slice(0, -1), { key: "blocks" as const, index: here[here.length - 1]?.index ?? 0 }];
         if (walk(asBlocks(block.blocks), childList, childLoop, childRefs, "blocks")) return true;
       }
@@ -218,13 +221,56 @@ export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, pat
         if (walk(asBlocks(block.then), thenList, loopNames, loopRefs, "then")) return true;
         if (walk(asBlocks(block.else), elseList, loopNames, loopRefs, "else")) return true;
       }
-      if (block.type === "discover_files" && typeof block.saveAs === "string") arrays.add(block.saveAs);
+      if (block.type === "discover_files" && typeof block.saveAs === "string") {
+        arrays.add(block.saveAs);
+        refs.add(block.saveAs);
+      }
       for (const name of assignedNames(block)) names.add(name);
     }
     return false;
   };
   walk(asBlocks(program.blocks), [], [], [], "blocks");
   return pickerPaths(names, refs);
+}
+
+export function arrayVariablesAt(program: { inputs?: unknown; blocks?: unknown }, path: BlockPath): string[] {
+  const names = new Set<string>(["userAttachments"]);
+  if (Array.isArray(program.inputs)) {
+    for (const input of program.inputs) {
+      if (input && typeof input === "object" && (input as { type?: unknown }).type === "array" && typeof (input as { name?: unknown }).name === "string") {
+        names.add((input as { name: string }).name);
+      }
+    }
+  }
+  const walk = (blocks: WorkflowBlock[], listPath: BlockPath, branch: BranchKey) => {
+    for (let index = 0; index < blocks.length; index += 1) {
+      const here = [...listPath, { key: branch, index }];
+      const same = here.length === path.length && here.every((step, stepIndex) => step.key === path[stepIndex]?.key && step.index === path[stepIndex]?.index);
+      if (same) return true;
+      const block = blocks[index];
+      if (!block) continue;
+      if (block.type === "discover_files" && typeof block.saveAs === "string") names.add(block.saveAs);
+      if (block.type === "set_variable" && typeof block.name === "string") {
+        const value = block.value;
+        if (value && typeof value === "object" && Array.isArray((value as { literal?: unknown }).literal)) {
+          names.add(block.name);
+        }
+      }
+      if (block.type === "for_each") {
+        const childList = here.length === 0 ? [] : [...here.slice(0, -1), { key: "blocks" as const, index: here[here.length - 1]?.index ?? 0 }];
+        if (walk(asBlocks(block.blocks), childList, "blocks")) return true;
+      }
+      if (block.type === "if") {
+        const thenList = [...here.slice(0, -1), { key: "then" as const, index: here[here.length - 1]?.index ?? 0 }];
+        const elseList = [...here.slice(0, -1), { key: "else" as const, index: here[here.length - 1]?.index ?? 0 }];
+        if (walk(asBlocks(block.then), thenList, "then")) return true;
+        if (walk(asBlocks(block.else), elseList, "else")) return true;
+      }
+    }
+    return false;
+  };
+  walk(asBlocks(program.blocks), [], "blocks");
+  return [...names];
 }
 
 export function supportedBlockTypes(): readonly string[] {

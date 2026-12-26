@@ -84,6 +84,7 @@ final class PlanPreviewService
                 'SELECT * FROM interactions
                  WHERE worker_id = :worker_id AND native_session_id = :native_session_id
                    AND native_request_id = :native_request_id AND kind = :kind
+                   AND command_id = :command_id
                  ORDER BY issued_at DESC LIMIT 1 FOR UPDATE'
             );
             $lock->execute([
@@ -91,6 +92,7 @@ final class PlanPreviewService
                 'native_session_id' => $nativeSessionId,
                 'native_request_id' => $nativeRequestId,
                 'kind' => 'plan_review',
+                'command_id' => $commandId,
             ]);
             $row = $lock->fetch();
             if (!is_array($row)) {

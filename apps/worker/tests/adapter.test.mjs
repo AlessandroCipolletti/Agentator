@@ -357,8 +357,24 @@ test("journal keeps pending interaction metadata and can mark it stale", () => {
   assert.equal(pending[0].commandId, "cmd");
   assert.equal(pending[0].epoch, 2);
   assert.equal(pending[0].fencingGeneration, 3);
-  journal.markInteractionState("native", "0", "stale", "runtime_lost");
+  journal.markInteractionState("native", "0", "stale", "runtime_lost", "cmd");
   assert.equal(journal.pendingInteractions().length, 0);
+  journal.rememberInteraction({
+    nativeRequestId: "0",
+    kind: "permission",
+    method: "session/request_permission",
+    appSessionId: "app",
+    nativeSessionId: "native",
+    commandId: "cmd-later",
+    epoch: 2,
+    attempt: 1,
+    fencingGeneration: 3,
+    schema: { options: [] },
+  });
+  const later = journal.pendingInteractions();
+  assert.equal(later.length, 1);
+  assert.equal(later[0].commandId, "cmd-later");
+  assert.equal(later[0].nativeRequestId, "0");
   journal.close();
   rmSync(data, { recursive: true, force: true });
 });

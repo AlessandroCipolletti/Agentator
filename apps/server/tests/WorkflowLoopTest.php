@@ -44,7 +44,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261226_0014_workflow_dispatch', 'loop tests use the current schema');
+expect($migrator->currentVersion() === '20261226_0015_interaction_command_scope', 'loop tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow loop test worker', '0.0.0');
@@ -842,6 +842,14 @@ $iterDef = $publish('WFLOOP iter ' . $suffix, $loopProgram(2));
 $iterSession = $sessions->create($workspaceId, $workerId, ['title' => 'Loop iter ' . $suffix]);
 $iterStart = $runs->start($iterSession, $startInput($iterSession, $iterDef, 'iter', 'iter-' . $suffix));
 expect(($iterStart['run']['progress']['iterationKnown'] ?? false) === true && (int) ($iterStart['run']['progress']['iteration'] ?? 0) === 1, 'run progress reports the current 1-based loop iteration');
+$iterSequence = $iterStart['run']['progress']['sequence'] ?? [];
+$iterPrompt = false;
+foreach ($iterSequence as $item) {
+    if (is_array($item) && ($item['type'] ?? '') === 'prompt' && (int) ($item['iteration'] ?? 0) === 1) {
+        $iterPrompt = true;
+    }
+}
+expect($iterPrompt, 'nested sequence lists the current loop prompt with its 1-based iteration');
 $runs->cancel((string) ($iterStart['run']['id'] ?? ''), ['expectedRevision' => ($iterStart['run']['revision'] ?? 0)]);
 
 $beforeDef = $publish('WFLOOP before ' . $suffix, [

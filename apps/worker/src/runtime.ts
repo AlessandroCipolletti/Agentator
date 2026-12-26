@@ -572,9 +572,7 @@ async function staleJournalInteractions(
   epoch: number,
 ): Promise<void> {
   for (const pending of journal.pendingInteractions()) {
-    journal.markInteractionState(pending.nativeSessionId, pending.nativeRequestId.includes(":")
-      ? pending.nativeRequestId.slice(pending.nativeRequestId.indexOf(":") + 1)
-      : pending.nativeRequestId, "stale");
+    journal.markInteractionState(pending.nativeSessionId, pending.nativeRequestId, "stale", "", pending.commandId);
     if (pending.commandId === "") continue;
     const event = {
       eventId: `${pending.commandId}:stale:${pending.nativeRequestId}`,
@@ -582,9 +580,7 @@ async function staleJournalInteractions(
       fencingGeneration: pending.fencingGeneration,
       attempt: pending.attempt,
       status: "interaction_stale",
-      nativeRequestId: pending.nativeRequestId.includes(":")
-        ? pending.nativeRequestId.slice(pending.nativeRequestId.indexOf(":") + 1)
-        : pending.nativeRequestId,
+      nativeRequestId: pending.nativeRequestId,
       nativeSessionId: pending.nativeSessionId,
     };
     journal.enqueueEvent(String(event.eventId), event);

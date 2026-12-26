@@ -10,6 +10,7 @@ import {
   moveBlock,
   supportedBlockTypes,
   updateBlock,
+  arrayVariablesAt,
   variablesAt,
   type BlockPath,
   type BranchKey,
@@ -27,6 +28,47 @@ type ExprValue = Record<string, unknown>;
 function asExpr(value: unknown): ExprValue {
   if (value && typeof value === "object" && !Array.isArray(value)) return value as ExprValue;
   return { literal: "" };
+}
+
+function numericOperand(value: ExprValue): ExprValue {
+  if (typeof value.literal === "string") {
+    const parsed = parseLiteral(value.literal);
+    if (typeof parsed === "number") return { literal: parsed };
+  }
+  return value;
+}
+
+function parseLiteral(raw: string): unknown {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  if (raw === "null") return null;
+  if (/^-?\d+$/.test(raw)) return Number(raw);
+  if (/^-?\d+\.\d+$/.test(raw)) return Number(raw);
+  if ((raw.startsWith("[") && raw.endsWith("]")) || (raw.startsWith("{") && raw.endsWith("}"))) {
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+function literalText(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  return JSON.stringify(value ?? "");
+}
+
+function everyNValue(condition: unknown): string {
+  const expr = asExpr(condition);
+  if (expr.op !== "eq") return "";
+  const left = asExpr(expr.left);
+  const right = asExpr(expr.right);
+  if (left.op !== "mod" || asExpr(left.left).var !== "completedIterations") return "";
+  const n = asExpr(left.right).literal;
+  if (right.literal !== 0 && right.literal !== "0") return "";
+  return typeof n === "number" || typeof n === "string" ? String(n) : "";
 }
 
 function exprMode(expr: ExprValue): "literal" | "var" | "expr" {
@@ -78,8 +120,8 @@ function OperandField({
         <label>
           Literal
           <input
-            value={typeof expr.literal === "string" || typeof expr.literal === "number" ? String(expr.literal) : JSON.stringify(expr.literal ?? "")}
-            onChange={(event) => onChange({ literal: event.target.value })}
+            value={literalText(expr.literal)}
+            onChange={(event) => onChange({ literal: parseLiteral(event.target.value) })}
           />
         </label>
       )}
@@ -102,7 +144,7 @@ function ExprField({
   const mode = exprMode(expr);
   const op = typeof expr.op === "string" ? expr.op : "add";
   const left = asExpr(expr.left ?? expr.value ?? expr.array ?? { var: variables[0] ?? "userPrompt" });
-  const right = asExpr(expr.right ?? expr.n ?? expr.start ?? { literal: "1" });
+  const right = asExpr(expr.right ?? expr.n ?? expr.start ?? { literal: 1 });
   return (
     <fieldset className="workflow-fieldset">
       <legend>{label}</legend>
@@ -138,8 +180,8 @@ function ExprField({
         <label>
           Literal
           <input
-            value={typeof expr.literal === "string" || typeof expr.literal === "number" ? String(expr.literal) : JSON.stringify(expr.literal ?? "")}
-            onChange={(event) => onChange({ literal: event.target.value })}
+            value={literalText(expr.literal)}
+            onChange={(event) => onChange({ literal: parseLiteral(event.target.value) })}
           />
         </label>
       ) : null}
@@ -153,8 +195,8 @@ function ExprField({
                 const nextOp = event.target.value;
                 if (nextOp === "length" || nextOp === "present") onChange({ op: nextOp, value: left });
                 else if (nextOp === "not") onChange({ op: "not", arg: left });
-                else if (nextOp === "lastN") onChange({ op: "lastN", array: left, n: right });
-                else if (nextOp === "slice") onChange({ op: "slice", array: left, start: right });
+                else if (nextOp === "lastN") onChange({ op: "lastN", array: left, n: numericOperand(right) });
+                else if (nextOp === "slice") onChange({ op: "slice", array: left, start: numericOperand(right), end: numericOperand(asExpr(expr.end ?? { literal: 1 })) });
                 else onChange({ op: nextOp, left, right });
               }}
             >
@@ -173,7 +215,7 @@ function ExprField({
               if (op === "length" || op === "present") onChange({ op, value: next });
               else if (op === "not") onChange({ op: "not", arg: next });
               else if (op === "lastN") onChange({ op: "lastN", array: next, n: right });
-              else if (op === "slice") onChange({ op: "slice", array: next, start: right });
+              else if (op === "slice") onChange({ op: "slice", array: next, start: right, end: asExpr(expr.end ?? { literal: 1 }) });
               else onChange({ op, left: next, right });
             }}
           />
@@ -184,9 +226,17 @@ function ExprField({
               variables={variables}
               onChange={(next) => {
                 if (op === "lastN") onChange({ op: "lastN", array: left, n: next });
-                else if (op === "slice") onChange({ op: "slice", array: left, start: next });
+                else if (op === "slice") onChange({ op: "slice", array: left, start: next, end: asExpr(expr.end ?? { literal: 1 }) });
                 else onChange({ op, left, right: next });
               }}
+            />
+          ) : null}
+          {op === "slice" ? (
+            <OperandField
+              label="End"
+              value={asExpr(expr.end ?? { literal: 1 })}
+              variables={variables}
+              onChange={(next) => onChange({ op: "slice", array: left, start: right, end: next })}
             />
           ) : null}
         </>
@@ -212,6 +262,24 @@ function ConditionField({
     <fieldset className="workflow-fieldset">
       <legend>Condition</legend>
       <p>Conditions must be boolean. Nest modulo or length inside a comparison when needed.</p>
+      <label>
+        Every N completed iterations
+        <input
+          type="number"
+          min={1}
+          value={everyNValue(value)}
+          onChange={(event) => {
+            const n = Number(event.target.value);
+            if (!Number.isInteger(n) || n < 1) return;
+            onChange({
+              op: "eq",
+              left: { op: "mod", left: { var: "completedIterations" }, right: { literal: n } },
+              right: { literal: 0 },
+            });
+          }}
+        />
+      </label>
+      <p>Every-N writes completedIterations % N == 0. Place this check after the successful blocks of the current item.</p>
       <label>
         Operator
         <select
@@ -526,11 +594,13 @@ function BlockCard({
   onFocus: (id: string) => void;
 }) {
   const variables = variablesAt(program, path);
+  const arrayVariables = arrayVariablesAt(program, path);
   const index = path[path.length - 1]?.index ?? 0;
   const parentPath = path.slice(0, -1);
   const patch = (next: Record<string, unknown>) => onBlocks(updateBlock(blocks, path, next));
   const exportVars = Array.isArray(block.exportVars) ? block.exportVars.filter((item): item is string => typeof item === "string") : [];
   const blockErrors = issuesForBlock(errors, path) as WorkflowIssue[];
+  const [insertBeforeType, setInsertBeforeType] = useState("prompt");
   return (
     <article className="workflow-block" data-block-id={block.id} style={{ marginLeft: `${Math.max(0, path.length - 1) * 16}px` }}>
       <details open>
@@ -645,7 +715,21 @@ function BlockCard({
           ) : null}
           {block.type === "for_each" ? (
             <>
-              <ExprField label="Items" value={block.items} variables={variables} onChange={(next) => patch({ items: next })} />
+              <label>
+                Items
+                <select
+                  value={block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string" ? (block.items as { var: string }).var : ""}
+                  onChange={(event) => patch({ items: { var: event.target.value } })}
+                >
+                  <option value="">Choose an array variable</option>
+                  {arrayVariables.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>Loop items must be an in-scope array variable, such as a discovered file list.</p>
               <label>
                 Item variable
                 <input value={typeof block.itemVar === "string" ? block.itemVar : ""} onChange={(event) => patch({ itemVar: event.target.value })} />
@@ -704,11 +788,21 @@ function BlockCard({
             </>
           ) : null}
           <div className="row">
+            <label>
+              Insert before type
+              <select value={insertBeforeType} onChange={(event) => setInsertBeforeType(event.target.value)}>
+                {supportedBlockTypes().map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               onClick={() => {
-                const id = allocateBlockId(blocks, "prompt");
-                onBlocks(insertBlock(blocks, parentPath, index, defaultBlock("prompt", id)));
+                const id = allocateBlockId(blocks, insertBeforeType);
+                onBlocks(insertBlock(blocks, parentPath, index, defaultBlock(insertBeforeType, id)));
                 onFocus(id);
               }}
             >

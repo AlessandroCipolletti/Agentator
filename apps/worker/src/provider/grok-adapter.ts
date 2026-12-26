@@ -265,7 +265,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     const answered = live.client.answerInteraction(input.nativeRequestId, result);
     if (answered) {
       live.pendingRequests.delete(input.nativeRequestId);
-      this.journal.markInteractionState(live.nativeSessionId, input.nativeRequestId, "acknowledged", "runtime_accepted");
+      this.journal.markInteractionState(live.nativeSessionId, input.nativeRequestId, "acknowledged", "runtime_accepted", live.commandId || live.dispatchId || "");
     }
     return answered ? { accepted: true, reason: "answered" } : { accepted: false, reason: "stale_or_missing" };
   }
@@ -276,7 +276,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     live.cancelled = true;
     for (const [requestId, pending] of live.pendingRequests) {
       live.client.answerInteraction(requestId, failClosedNative(pending.kind));
-      this.journal.markInteractionState(live.nativeSessionId, requestId, "cancelled");
+      this.journal.markInteractionState(live.nativeSessionId, requestId, "cancelled", "", live.commandId || live.dispatchId || "");
     }
     live.pendingRequests.clear();
     try {
@@ -371,6 +371,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
             nativeRequestId,
             live?.cancelled ? "cancelled" : "stale",
             live?.cancelled ? "cancelled" : "runtime_lost",
+            live?.commandId || live?.dispatchId || "",
           );
           if (live && !live.cancelled) {
             live.pendingEvents.push({
@@ -391,7 +392,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
             outcome: interactionOutcome(result),
           });
         }
-        this.journal.markInteractionState(live?.nativeSessionId ?? "", nativeRequestId, "acknowledged", "runtime_accepted");
+        this.journal.markInteractionState(live?.nativeSessionId ?? "", nativeRequestId, "acknowledged", "runtime_accepted", live?.commandId || live?.dispatchId || "");
         return result;
       },
     });
