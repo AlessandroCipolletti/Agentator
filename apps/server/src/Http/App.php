@@ -14,6 +14,7 @@ use Agentator\Server\Auth\Password;
 use Agentator\Server\Auth\SessionService;
 use Agentator\Server\Auth\Throttle;
 use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Interaction\InteractionService;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
@@ -107,6 +108,7 @@ final class App
         $conversations = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
         $turns = new TurnService($pdo, $changes);
         $capabilities = new CapabilityCatalogue($pdo, $changes);
+        $interactions = new InteractionService($pdo, $changes);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -128,7 +130,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -168,7 +170,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -262,6 +264,7 @@ final class App
         AuditLog $audit,
         TurnService $turns,
         CapabilityCatalogue $capabilities,
+        InteractionService $interactions,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -344,6 +347,7 @@ final class App
         if ($method === 'GET' && $path === '/api/v1/worker/control') {
             $cursor = isset($query['cursor']) ? (int) $query['cursor'] : 0;
             $messages = $turns->controlSince($workerId, $cursor);
+            $interactions->markDeliveringForControl($workerId, $messages);
             $nextCursor = $cursor;
             foreach ($messages as $message) {
                 $nextCursor = max($nextCursor, (int) ($message['cursor'] ?? $nextCursor));
@@ -368,9 +372,22 @@ final class App
                     $results[] = ['accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
                     continue;
                 }
-                $accepted = $queue->acceptEvent($workerId, $epoch, $event);
-                if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false) {
+                $accepted = $interactions->isInteractionEvent($event)
+                    ? $interactions->acceptWorkerEvent($workerId, $epoch, $event)
+                    : $queue->acceptEvent($workerId, $epoch, $event);
+                if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false && !$interactions->isInteractionEvent($event)) {
                     $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
+                    if (in_array((string) ($event['status'] ?? ''), ['cancelled', 'failed', 'rejected'], true)) {
+                        $commandId = (string) ($event['commandId'] ?? '');
+                        $command = $queue->find($commandId);
+                        if (is_array($command) && is_string($command['turn_id'] ?? null)) {
+                            if ((string) ($event['status'] ?? '') === 'cancelled') {
+                                $interactions->cancelOpenForTurn((string) $command['turn_id']);
+                            } else {
+                                $interactions->staleOpenForTurn((string) $command['turn_id']);
+                            }
+                        }
+                    }
                 }
                 if (($accepted['reason'] ?? '') === 'stale_epoch' || ($accepted['reason'] ?? '') === 'stale_fence') {
                     $audit->record('worker_event', 'worker', 'rejected', 'command', (string) ($event['commandId'] ?? ''), [
@@ -428,6 +445,7 @@ final class App
         AuditLog $audit,
         TurnService $turns,
         CapabilityCatalogue $capabilities,
+        InteractionService $interactions,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -574,6 +592,39 @@ final class App
         if ($method === 'GET' && $path === '/api/v1/changes') {
             $after = isset($query['after']) ? (int) $query['after'] : 0;
             return new ApiResult(Envelope::success($changes->since($after), $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/interactions') {
+            try {
+                return new ApiResult(Envelope::success($interactions->list($query), $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException) {
+                return Envelope::failure('invalid', 'Interaction list filter is invalid', false, $requestId);
+            }
+        }
+
+        if ($method === 'POST' && preg_match('#^/api/v1/interactions/([0-9a-fA-F-]{36})/answer$#', $path, $matches) === 1) {
+            try {
+                $accepted = $interactions->answer($matches[1], $parsed);
+                $audit->record('interaction_answer', 'owner', 'accepted', 'interaction', $matches[1], [
+                    'kind' => $accepted['kind'] ?? null,
+                    'state' => $accepted['state'] ?? null,
+                ]);
+                return new ApiResult(Envelope::success($accepted, $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                return Envelope::failure('invalid', 'Interaction answer is invalid', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Interaction not found', false, $requestId);
+                }
+                if ($error->getMessage() === 'stale') {
+                    return Envelope::failure('conflict', 'Interaction is stale', false, $requestId, ['reason' => 'stale']);
+                }
+                return Envelope::failure('conflict', 'Interaction answer conflicted', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            }
         }
 
         $workspace = $this->requireWorkspace($workers, $queue, $inventory, $requestId);

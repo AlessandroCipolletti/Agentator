@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { authorizedCredentialRef, resolveGrokExecutable, sanitizeAgentEnv } from "../security/env.js";
 import type { WorkerJournal } from "../journal/sqlite.js";
 import { AcpClient, grokAgentArgs, interactionKind } from "./acp-client.js";
+import { boundInteractionSchema, interactionOutcome, nativeInteractionResult } from "./interaction.js";
 import { boundDiagnostic, classifyStopReason, collectAssistantText, extractUsage } from "./normalize.js";
 import { permissionLaunchArgs, writeSandboxProfile } from "./scope-guard.js";
 import {
@@ -30,11 +31,16 @@ type LiveSession = {
   client: AcpClient;
   nativeSessionId: string;
   dispatchId: string | null;
+  commandId: string;
+  epoch: number;
+  attempt: number;
+  fencingGeneration: number;
   cancelled: boolean;
   interaction: boolean;
   waitForAnswers: boolean;
   pendingEvents: NormalizedAgentEvent[];
   planContent: string | null;
+  pendingRequests: Map<string, { kind: string; method: string; schema: Record<string, unknown> }>;
 };
 
 type ClientFlags = {
@@ -94,11 +100,16 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         client,
         nativeSessionId: created.sessionId,
         dispatchId: null,
+        commandId: "",
+        epoch: 0,
+        attempt: 0,
+        fencingGeneration: 0,
         cancelled: false,
         interaction: false,
         waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
         planContent: null,
+        pendingRequests: new Map(),
       });
       return ref;
     } catch (error) {
@@ -134,11 +145,16 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         client,
         nativeSessionId: ref.nativeSessionId,
         dispatchId: null,
+        commandId: "",
+        epoch: 0,
+        attempt: 0,
+        fencingGeneration: 0,
         cancelled: false,
         interaction: false,
         waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
         planContent: null,
+        pendingRequests: new Map(),
       });
       this.journal.rememberNativeSession(ref);
       return ref;
@@ -155,6 +171,10 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       return;
     }
     live.dispatchId = input.dispatchId;
+    live.commandId = input.commandId ?? input.dispatchId;
+    live.epoch = input.epoch ?? 0;
+    live.attempt = input.attempt ?? 0;
+    live.fencingGeneration = input.fencingGeneration ?? 0;
     live.cancelled = false;
     live.interaction = false;
     live.pendingEvents = [];
@@ -166,7 +186,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       await this.applyMode(live.client, ref.nativeSessionId, input.mode);
       promptSent = true;
       let promptDone = false;
-      const promptPromise = live.client.prompt(ref.nativeSessionId, input.prompt, 180000, input.nativeFileRef).finally(() => {
+      const promptPromise = live.client.prompt(ref.nativeSessionId, input.prompt, 86_400_000, input.nativeFileRef).finally(() => {
         promptDone = true;
       });
       while (!promptDone) {
@@ -186,7 +206,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       yield { type: "usage_reported", usage };
       const status = classifyStopReason(stopReason, {
         cancelled: live.cancelled,
-        interaction: live.interaction && !live.waitForAnswers,
+        interaction: live.pendingRequests.size > 0,
       });
       if (status === "cancelled") yield { type: "turn_cancelled", stopReason };
       else if (status === "uncertain") {
@@ -235,11 +255,23 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
   async respondToInteraction(ref: NativeSessionRef, input: NativeInteractionResponse): Promise<InteractionReceipt> {
     const live = this.live.get(ref.appSessionId);
     if (!live) return { accepted: false, reason: "interaction_bridge_pending" };
-    const result =
-      input.outcome === "allow_once"
+    const pending = live.pendingRequests.get(input.nativeRequestId);
+    const result = input.result !== undefined
+      ? input.result
+      : input.outcome === "allow_once"
         ? { outcome: { outcome: "selected", optionId: "allow-once" } }
-        : { outcome: { outcome: "cancelled" } };
+        : pending
+          ? nativeInteractionResult(pending.kind, pending.method, pending.schema, {
+              optionId: input.outcome === "deny" ? "reject-once" : "",
+              decision: input.outcome === "deny" ? "deny" : "allow",
+              outcome: input.outcome === "cancel" ? "abandoned" : undefined,
+            })
+          : { outcome: { outcome: "cancelled" } };
     const answered = live.client.answerInteraction(input.nativeRequestId, result);
+    if (answered) {
+      live.pendingRequests.delete(input.nativeRequestId);
+      this.journal.markInteractionState(live.nativeSessionId, input.nativeRequestId, "acknowledged", "runtime_accepted");
+    }
     return answered ? { accepted: true, reason: "answered" } : { accepted: false, reason: "stale_or_missing" };
   }
 
@@ -247,6 +279,11 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     const live = this.live.get(ref.appSessionId);
     if (!live) return { status: "uncertain", evidence: "no_live_process" };
     live.cancelled = true;
+    for (const [requestId, pending] of live.pendingRequests) {
+      live.client.answerInteraction(requestId, failClosedNative(pending.kind));
+      this.journal.markInteractionState(live.nativeSessionId, requestId, "cancelled");
+    }
+    live.pendingRequests.clear();
     try {
       await live.client.cancel(ref.nativeSessionId);
       return { status: "cancelled", evidence: "session_cancel" };
@@ -279,23 +316,6 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     return this.live.get(appSessionId)?.planContent ?? null;
   }
 
-  private readLocalAnswer(requestId: string): unknown {
-    if (!this.answerDir) return undefined;
-    const path = `${this.answerDir}/${requestId}.json`;
-    try {
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as { outcome?: string };
-      if (parsed.outcome === "allow_once") {
-        return { outcome: { outcome: "selected", optionId: "allow-once" } };
-      }
-      if (parsed.outcome === "deny" || parsed.outcome === "cancel") {
-        return { outcome: { outcome: "cancelled" } };
-      }
-    } catch {
-      return undefined;
-    }
-    return undefined;
-  }
-
   private spawn(scope: ResolvedScope, model: string, mode: NativeMode): AcpClient {
     const command = resolveGrokExecutable(this.hostEnv);
     const env = sanitizeAgentEnv(this.hostEnv);
@@ -312,59 +332,72 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       env,
       onRequest: async (message): Promise<unknown> => {
         const kind = interactionKind(message.method);
-        if (!kind) return undefined;
+        if (!kind || kind === "elicitation") return undefined;
         const current = holder.client;
         if (!current) return undefined;
         const state = this.flags.get(current);
         if (state) state.interaction = true;
         const live = [...this.live.values()].find((item) => item.client === current);
         if (live) live.interaction = true;
+        const schema = boundInteractionSchema(kind, message.params);
+        const nativeRequestId = String(message.id);
         this.journal.rememberInteraction({
-          nativeRequestId: String(message.id),
+          nativeRequestId,
           kind,
           method: message.method,
+          appSessionId: live ? [...this.live.entries()].find(([, item]) => item === live)?.[0] : "",
+          nativeSessionId: live?.nativeSessionId ?? "",
+          commandId: live?.commandId || live?.dispatchId || "",
+          epoch: live?.epoch ?? 0,
+          attempt: live?.attempt ?? 0,
+          fencingGeneration: live?.fencingGeneration ?? 0,
+          schema,
         });
-        live?.pendingEvents.push({
-          type: "interaction_requested",
-          kind,
-          nativeRequestId: String(message.id),
-        });
+        live?.pendingRequests.set(nativeRequestId, { kind, method: message.method, schema });
+        if (live) {
+          live.pendingEvents.push({
+            type: "interaction_requested",
+            kind,
+            nativeRequestId,
+            nativeSessionId: live.nativeSessionId,
+            method: message.method,
+            schema,
+          });
+        }
         if (kind === "plan_review" && live) {
           const content = typeof message.params?.planContent === "string" ? message.params.planContent : "";
           live.planContent = content.slice(0, 262144);
         }
-        if (this.answerDir) {
-          mkdirSync(this.answerDir, { recursive: true, mode: 0o700 });
-          writeFileSync(join(this.answerDir, "pending.json"), JSON.stringify({ nativeRequestId: String(message.id), kind }) + "\n", {
-            mode: 0o600,
-          });
+        const result = await current.waitForInteraction(nativeRequestId, 0);
+        live?.pendingRequests.delete(nativeRequestId);
+        if (result === undefined) {
+          this.journal.markInteractionState(
+            live?.nativeSessionId ?? "",
+            nativeRequestId,
+            live?.cancelled ? "cancelled" : "stale",
+            live?.cancelled ? "cancelled" : "runtime_lost",
+          );
+          if (live && !live.cancelled) {
+            live.pendingEvents.push({
+              type: "interaction_stale",
+              kind,
+              nativeRequestId,
+              nativeSessionId: live.nativeSessionId,
+            });
+          }
+          return failClosedNative(kind);
         }
-        if (this.waitForAnswers) {
-          const answered = this.readLocalAnswer(String(message.id));
-          if (answered !== undefined) {
-            live?.pendingEvents.push({ type: "interaction_acknowledged", kind, outcome: interactionOutcome(answered) });
-            return answered;
-          }
-          const pending = current.waitForInteraction(String(message.id), 15000);
-          const started = Date.now();
-          while (Date.now() - started < 15000) {
-            const local = this.readLocalAnswer(String(message.id));
-            if (local !== undefined) {
-              current.answerInteraction(String(message.id), local);
-              break;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-          const result = await pending;
-          live?.pendingEvents.push({
+        if (live) {
+          live.pendingEvents.push({
             type: "interaction_acknowledged",
             kind,
-            outcome: result === undefined ? "cancelled" : interactionOutcome(result),
+            nativeRequestId,
+            nativeSessionId: live.nativeSessionId,
+            outcome: interactionOutcome(result),
           });
-          return result;
         }
-        live?.pendingEvents.push({ type: "interaction_acknowledged", kind, outcome: "cancelled" });
-        return undefined;
+        this.journal.markInteractionState(live?.nativeSessionId ?? "", nativeRequestId, "acknowledged", "runtime_accepted");
+        return result;
       },
     });
     holder.client = client;
@@ -405,11 +438,10 @@ function readGrokVersion(command: string, hostEnv: NodeJS.ProcessEnv): string {
   }).trim();
 }
 
-function interactionOutcome(result: unknown): "allowed" | "denied" | "cancelled" {
-  const encoded = JSON.stringify(result ?? {});
-  if (encoded.includes("allow")) return "allowed";
-  if (encoded.includes("cancel")) return "cancelled";
-  return "denied";
+function failClosedNative(kind: string): unknown {
+  if (kind === "plan_review") return { outcome: "abandoned" };
+  if (kind === "question") return { outcome: "cancelled" };
+  return { outcome: { outcome: "cancelled" } };
 }
 
 function blocked(reason: string, version: string): CapabilityReport {

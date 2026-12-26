@@ -379,6 +379,39 @@ final class CommandQueue
                 if (!is_array($row)) {
                     continue;
                 }
+                $turnLookup = $this->pdo->prepare('SELECT turn_id FROM commands WHERE id = :id');
+                $turnLookup->execute(['id' => $row['id']]);
+                $turnId = $turnLookup->fetchColumn();
+                $turnStatus = '';
+                if (is_string($turnId) && $turnId !== '') {
+                    $waiting = $this->pdo->prepare('SELECT status FROM turns WHERE id = :id');
+                    $waiting->execute(['id' => $turnId]);
+                    $turnStatus = (string) $waiting->fetchColumn();
+                }
+                if ($turnStatus === 'waiting_interaction') {
+                    $failCommand = $this->pdo->prepare(
+                        "UPDATE commands
+                         SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL,
+                             revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                         WHERE id = :id AND status IN ('claimed', 'running')"
+                    );
+                    $failCommand->execute(['id' => $row['id']]);
+                    if ($failCommand->rowCount() === 1) {
+                        $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'failed');
+                        $staleTurn = $this->pdo->prepare(
+                            "UPDATE turns SET status = 'uncertain', error_summary = 'interaction_runtime_lost',
+                                 finished_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                             WHERE id = :id AND status = 'waiting_interaction'"
+                        );
+                        $staleTurn->execute(['id' => $turnId]);
+                        $staleInteractions = $this->pdo->prepare(
+                            "UPDATE interactions SET state = 'stale', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                             WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
+                        );
+                        $staleInteractions->execute(['turn_id' => $turnId]);
+                    }
+                    continue;
+                }
                 $update = $this->pdo->prepare(
                     "UPDATE commands
                      SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL,
@@ -388,9 +421,6 @@ final class CommandQueue
                 $update->execute(['id' => $row['id']]);
                 if ($update->rowCount() === 1) {
                     $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'lease_expired');
-                    $turnLookup = $this->pdo->prepare('SELECT turn_id FROM commands WHERE id = :id');
-                    $turnLookup->execute(['id' => $row['id']]);
-                    $turnId = $turnLookup->fetchColumn();
                     if (is_string($turnId) && $turnId !== '') {
                         $turnReset = $this->pdo->prepare(
                             "UPDATE turns SET status = 'queued', revision = revision + 1, updated_at = UTC_TIMESTAMP()

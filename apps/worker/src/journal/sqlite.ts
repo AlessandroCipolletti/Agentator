@@ -68,6 +68,23 @@ export class WorkerJournal {
         created_at TEXT NOT NULL
       );
     `);
+    for (const statement of [
+      "ALTER TABLE pending_interactions ADD COLUMN app_session_id TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE pending_interactions ADD COLUMN native_session_id TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE pending_interactions ADD COLUMN command_id TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE pending_interactions ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE pending_interactions ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE pending_interactions ADD COLUMN schema_json TEXT NOT NULL DEFAULT '{}'",
+      "ALTER TABLE pending_interactions ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'",
+      "ALTER TABLE pending_interactions ADD COLUMN fencing_generation INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE pending_interactions ADD COLUMN delivery_receipt TEXT NOT NULL DEFAULT ''",
+    ]) {
+      try {
+        this.db.exec(statement);
+      } catch {
+        // column already present
+      }
+    }
     try {
       this.db.exec("ALTER TABLE dispatch_journal ADD COLUMN scope TEXT NOT NULL DEFAULT ''");
     } catch {
@@ -255,14 +272,103 @@ export class WorkerJournal {
     return row?.native_session_id ?? null;
   }
 
-  rememberInteraction(input: { nativeRequestId: string; kind: string; method: string }): void {
+  rememberInteraction(input: {
+    nativeRequestId: string;
+    kind: string;
+    method: string;
+    appSessionId?: string;
+    nativeSessionId?: string;
+    commandId?: string;
+    epoch?: number;
+    attempt?: number;
+    fencingGeneration?: number;
+    schema?: unknown;
+  }): void {
+    const key = interactionJournalKey(input.nativeSessionId ?? "", input.nativeRequestId);
     this.db.prepare(
-      `INSERT INTO pending_interactions (native_request_id, kind, method, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(native_request_id) DO NOTHING`,
-    ).run(input.nativeRequestId, input.kind, input.method, new Date().toISOString());
+      `INSERT INTO pending_interactions
+        (native_request_id, kind, method, created_at, app_session_id, native_session_id, command_id, epoch, attempt, fencing_generation, schema_json, state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+       ON CONFLICT(native_request_id) DO UPDATE SET
+         kind = excluded.kind,
+         method = excluded.method,
+         app_session_id = excluded.app_session_id,
+         native_session_id = excluded.native_session_id,
+         command_id = excluded.command_id,
+         epoch = excluded.epoch,
+         attempt = excluded.attempt,
+         fencing_generation = excluded.fencing_generation,
+         schema_json = excluded.schema_json,
+         state = 'pending'`,
+    ).run(
+      key,
+      input.kind,
+      input.method,
+      new Date().toISOString(),
+      input.appSessionId ?? "",
+      input.nativeSessionId ?? "",
+      input.commandId ?? "",
+      input.epoch ?? 0,
+      input.attempt ?? 0,
+      input.fencingGeneration ?? 0,
+      JSON.stringify(input.schema ?? {}),
+    );
+  }
+
+  pendingInteractions(): Array<{
+    nativeRequestId: string;
+    kind: string;
+    method: string;
+    appSessionId: string;
+    nativeSessionId: string;
+    commandId: string;
+    epoch: number;
+    attempt: number;
+    fencingGeneration: number;
+    schema: Record<string, unknown>;
+    state: string;
+  }> {
+    const rows = this.db.prepare(
+      "SELECT * FROM pending_interactions WHERE state IN ('pending', 'answered', 'delivering')",
+    ).all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      nativeRequestId: String(row.native_request_id ?? ""),
+      kind: String(row.kind ?? ""),
+      method: String(row.method ?? ""),
+      appSessionId: String(row.app_session_id ?? ""),
+      nativeSessionId: String(row.native_session_id ?? ""),
+      commandId: String(row.command_id ?? ""),
+      epoch: Number(row.epoch ?? 0),
+      attempt: Number(row.attempt ?? 0),
+      fencingGeneration: Number(row.fencing_generation ?? 0),
+      schema: parseJsonObject(row.schema_json),
+      state: String(row.state ?? "pending"),
+    }));
+  }
+
+  markInteractionState(nativeSessionId: string, nativeRequestId: string, state: string, receipt = ""): void {
+    this.db.prepare("UPDATE pending_interactions SET state = ?, delivery_receipt = ? WHERE native_request_id = ?").run(
+      state,
+      receipt,
+      interactionJournalKey(nativeSessionId, nativeRequestId),
+    );
   }
 
   close(): void {
     this.db.close();
+  }
+}
+
+function interactionJournalKey(nativeSessionId: string, nativeRequestId: string): string {
+  return `${nativeSessionId}:${nativeRequestId}`;
+}
+
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string" || value === "") return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
   }
 }

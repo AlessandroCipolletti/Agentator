@@ -196,7 +196,7 @@ The production worker now launches the signed-off ACP stdio transport. Fixture r
 
 Limitations that remain after Step 09:
 
-- Durable remote interaction answering is Step 11. This step persists pending permission requests and fail-closes unless an explicit local answer file is supplied.
+- Durable remote interaction answering is recorded in Step 11.
 - macOS child network still escaped the sandbox (`PY_NET_OK`). Linux Docker production-adapter deny/allow was re-run and matched the Step 03 network result.
 - Dollar billed amount is still unknown.
 - Plan/Agent catalogue completeness and Plan artifacts are recorded in Step 10.
@@ -221,7 +221,7 @@ The composer now offers only the verified catalogue. Native Plan Mode is the pro
 
 Limitations that remain after Step 10:
 
-- Durable remote interaction answering is Step 11.
+- Durable remote interaction answering is recorded in Step 11.
 - Native plan review approve/request-changes/cancel UI is Step 13.
 - Speed and effort are not exposed, so they cannot be selected.
 - Dollar billed amount is still unknown.

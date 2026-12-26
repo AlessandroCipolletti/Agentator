@@ -1,7 +1,7 @@
-import { mkdirSync } from "node:fs";
 import type { WorkerJournal } from "../journal/sqlite.js";
 import { validateLocalSelection } from "../provider/catalogue.js";
 import { GrokAcpAdapter } from "../provider/grok-adapter.js";
+import { nativeInteractionResult, validateWorkerAnswer } from "../provider/interaction.js";
 import { outcomeFromEvents } from "../provider/normalize.js";
 import { parseScopeSnapshot, resolveSessionScope } from "../provider/scope-guard.js";
 import {
@@ -20,6 +20,16 @@ export type ProductionTurnResult = {
   receipt: Record<string, unknown>;
 };
 
+export type InteractionBridge = {
+  epoch: number;
+  attempt: number;
+  fencingGeneration: number;
+  commandId: string;
+  postEvent: (event: Record<string, unknown>) => Promise<void>;
+  takeAnswer: (nativeSessionId: string, nativeRequestId: string) => Record<string, unknown> | undefined;
+  markWaiting: (waiting: boolean) => void;
+};
+
 export async function runProductionTurn(options: {
   commandId: string;
   turnId: string;
@@ -29,6 +39,7 @@ export async function runProductionTurn(options: {
   journal: WorkerJournal;
   cancelled: () => boolean;
   renew?: () => Promise<void>;
+  bridge?: InteractionBridge;
 }): Promise<ProductionTurnResult> {
   const started = Date.now();
   const sessionId = typeof options.payload.sessionId === "string" ? options.payload.sessionId : "";
@@ -52,9 +63,7 @@ export async function runProductionTurn(options: {
     return fail(options, started, error instanceof Error ? error.message : "unsupported_capability", false);
   }
 
-  const answerDir = `${options.agentDataDir}/answers`;
-  mkdirSync(answerDir, { recursive: true, mode: 0o700 });
-  const adapter = new GrokAcpAdapter(options.journal, process.env, true, answerDir);
+  const adapter = new GrokAcpAdapter(options.journal, process.env, true, null);
   let native: NativeSessionRef | null = null;
   const renewTimer = options.renew
     ? setInterval(() => {
@@ -66,6 +75,8 @@ export async function runProductionTurn(options: {
       void adapter.cancelTurn(native);
     }
   }, 400);
+  const delivered = new Set<string>();
+  const pendingNative = new Set<string>();
 
   try {
     const snapshot = parseScopeSnapshot(options.payload.scope);
@@ -120,26 +131,81 @@ export async function runProductionTurn(options: {
       credentialRef: AUTH_IDENTITY_REF,
       permissionPolicy: "deny-by-default",
       nativeFileRef,
+      commandId: options.commandId,
+      epoch: options.bridge?.epoch,
+      attempt: options.bridge?.attempt,
+      fencingGeneration: options.bridge?.fencingGeneration,
     })) {
       events.push(event);
+      if (event.type === "interaction_requested" && options.bridge && event.nativeRequestId) {
+        pendingNative.add(event.nativeRequestId);
+        options.bridge.markWaiting(true);
+        await options.bridge.postEvent({
+          eventId: `${options.commandId}:interaction:${event.nativeRequestId}`,
+          commandId: options.commandId,
+          fencingGeneration: options.bridge.fencingGeneration,
+          attempt: options.bridge.attempt,
+          status: "interaction_requested",
+          kind: event.kind,
+          nativeRequestId: event.nativeRequestId,
+          nativeSessionId: event.nativeSessionId ?? native.nativeSessionId,
+          method: event.method,
+          schema: event.schema ?? {},
+        });
+      }
+      if (event.type === "interaction_requested" && event.nativeRequestId && native) {
+        void deliverWhenAnswered({
+          adapter,
+          native,
+          nativeRequestId: event.nativeRequestId,
+          kind: event.kind ?? "",
+          method: event.method ?? "",
+          schema: event.schema ?? {},
+          bridge: options.bridge,
+          delivered,
+          cancelled: options.cancelled,
+        });
+      }
+      if (event.type === "interaction_acknowledged") {
+        if (event.nativeRequestId) pendingNative.delete(event.nativeRequestId);
+        options.bridge?.markWaiting(pendingNative.size > 0);
+        if (options.bridge && event.nativeRequestId) {
+          await options.bridge.postEvent({
+            eventId: `${options.commandId}:ack:${event.nativeRequestId}`,
+            commandId: options.commandId,
+            fencingGeneration: options.bridge.fencingGeneration,
+            attempt: options.bridge.attempt,
+            status: "interaction_acknowledged",
+            kind: event.kind,
+            nativeRequestId: event.nativeRequestId,
+            nativeSessionId: event.nativeSessionId ?? native.nativeSessionId,
+          });
+        }
+      }
+      if (event.type === "interaction_stale") {
+        if (event.nativeRequestId) pendingNative.delete(event.nativeRequestId);
+        options.bridge?.markWaiting(pendingNative.size > 0);
+        if (options.bridge && event.nativeRequestId) {
+          await options.bridge.postEvent({
+            eventId: `${options.commandId}:stale:${event.nativeRequestId}`,
+            commandId: options.commandId,
+            fencingGeneration: options.bridge.fencingGeneration,
+            attempt: options.bridge.attempt,
+            status: "interaction_stale",
+            kind: event.kind,
+            nativeRequestId: event.nativeRequestId,
+            nativeSessionId: event.nativeSessionId ?? native.nativeSessionId,
+          });
+        }
+      }
     }
     const outcome = outcomeFromEvents(events, {
       diagnostic: adapter.diagnosticFor(sessionId),
       nativeSessionId: native.nativeSessionId,
     });
-    const unansweredPlanReview = mode === "plan" && Boolean(adapter.planContentFor(sessionId));
-    if (
-      adapter.interactionSeen(sessionId) &&
-      outcome.status !== "succeeded" &&
-      outcome.status !== "cancelled" &&
-      !unansweredPlanReview
-    ) {
+    if (adapter.interactionSeen(sessionId) && outcome.status !== "succeeded" && outcome.status !== "cancelled") {
       outcome.status = "uncertain";
       outcome.error = outcome.error ?? "interaction_unanswered";
-    }
-    if (unansweredPlanReview && outcome.status !== "cancelled") {
-      outcome.status = "succeeded";
-      outcome.error = null;
     }
     let artifact: PlanArtifactRef | null = null;
     if (mode === "plan" && planBefore) {
@@ -197,11 +263,72 @@ export async function runProductionTurn(options: {
     }
     return fail(options, started, message, retryable, native?.nativeSessionId ?? null);
   } finally {
+    options.bridge?.markWaiting(false);
     if (renewTimer) clearInterval(renewTimer);
     clearInterval(cancelTimer);
     if (native) {
       await adapter.closeSession(native);
     }
+  }
+}
+
+async function deliverWhenAnswered(options: {
+  adapter: GrokAcpAdapter;
+  native: NativeSessionRef;
+  nativeRequestId: string;
+  kind: string;
+  method: string;
+  schema: Record<string, unknown>;
+  bridge?: InteractionBridge;
+  delivered: Set<string>;
+  cancelled: () => boolean;
+}): Promise<void> {
+  if (!options.bridge) return;
+  while (!options.cancelled()) {
+    const answer = options.bridge.takeAnswer(options.native.nativeSessionId, options.nativeRequestId);
+    if (answer) {
+      if (options.delivered.has(options.nativeRequestId)) return;
+      const answerKind = typeof answer.kind === "string" ? answer.kind : options.kind;
+      if (answerKind !== "" && answerKind !== options.kind) {
+        await options.bridge.postEvent({
+          eventId: `${options.bridge.commandId}:stale:${options.nativeRequestId}`,
+          commandId: options.bridge.commandId,
+          fencingGeneration: options.bridge.fencingGeneration,
+          attempt: options.bridge.attempt,
+          status: "interaction_stale",
+          kind: options.kind,
+          nativeRequestId: options.nativeRequestId,
+          nativeSessionId: options.native.nativeSessionId,
+        });
+        return;
+      }
+      try {
+        validateWorkerAnswer(options.kind, options.schema, answer);
+        const result = nativeInteractionResult(options.kind, options.method, options.schema, answer);
+        const receipt = await options.adapter.respondToInteraction(options.native, {
+          nativeRequestId: options.nativeRequestId,
+          result,
+        });
+        if (receipt.accepted) {
+          options.delivered.add(options.nativeRequestId);
+          return;
+        }
+        await options.bridge.postEvent({
+          eventId: `${options.bridge.commandId}:stale:${options.nativeRequestId}`,
+          commandId: options.bridge.commandId,
+          fencingGeneration: options.bridge.fencingGeneration,
+          attempt: options.bridge.attempt,
+          status: "interaction_stale",
+          kind: options.kind,
+          nativeRequestId: options.nativeRequestId,
+          nativeSessionId: options.native.nativeSessionId,
+        });
+        return;
+      } catch {
+        // invalid answers stay pending; PHP already rejected them
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
 }
 

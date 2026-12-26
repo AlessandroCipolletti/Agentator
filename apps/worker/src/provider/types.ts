@@ -65,6 +65,10 @@ export type TurnInput = {
   credentialRef: string;
   permissionPolicy: "deny-by-default";
   nativeFileRef?: string | null;
+  commandId?: string;
+  epoch?: number;
+  attempt?: number;
+  fencingGeneration?: number;
 };
 
 export type UsageReport = {
@@ -81,8 +85,16 @@ export type UsageReport = {
 
 export type NormalizedAgentEvent =
   | { type: "turn_started"; dispatchId: string; nativeSessionId: string }
-  | { type: "interaction_requested"; kind: string; nativeRequestId: string | null }
-  | { type: "interaction_acknowledged"; kind: string; outcome: "allowed" | "denied" | "cancelled" }
+  | {
+      type: "interaction_requested";
+      kind: string;
+      nativeRequestId: string | null;
+      nativeSessionId?: string;
+      method?: string;
+      schema?: Record<string, unknown>;
+    }
+  | { type: "interaction_acknowledged"; kind: string; outcome: "allowed" | "denied" | "cancelled"; nativeRequestId?: string | null; nativeSessionId?: string }
+  | { type: "interaction_stale"; kind: string; nativeRequestId?: string | null; nativeSessionId?: string }
   | { type: "final_response"; text: string | null; stopReason: string | null }
   | { type: "usage_reported"; usage: UsageReport | null }
   | { type: "turn_succeeded"; stopReason: string | null }
@@ -98,7 +110,8 @@ export type ReconcileResult = {
 
 export type NativeInteractionResponse = {
   nativeRequestId: string;
-  outcome: "deny" | "cancel" | "allow_once";
+  outcome?: "deny" | "cancel" | "allow_once";
+  result?: unknown;
 };
 
 export type InteractionReceipt = {

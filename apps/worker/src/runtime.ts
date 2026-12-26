@@ -50,6 +50,8 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
   let lastInventoryAt = 0;
   let suggestedPollMs = config.pollIntervalMs || 2500;
   const cancelledTurns = new Set<string>();
+  const acceptedAnswers = new Map<string, Record<string, unknown>>();
+  const inFlight = new Map<string, { waiting: boolean; done: Promise<void> }>();
 
   const stop = () => {
     stopping = true;
@@ -76,7 +78,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
-        rememberControl(control, cancelledTurns);
+        rememberControl(control, cancelledTurns, acceptedAnswers);
       } catch {
         // the main loop records poll failures
       }
@@ -94,6 +96,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     applyHeartbeat(started);
     console.log(`worker start: epoch ${epoch}`);
 
+    await staleJournalInteractions(client, journal, epoch);
     await reconcile(client, journal, epoch);
     await flushOutbox(client, journal, epoch);
     await client.inventory(scanWorkspace(workspaceRoot, journal));
@@ -114,40 +117,63 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
-        rememberControl(control, cancelledTurns);
+        rememberControl(control, cancelledTurns, acceptedAnswers);
         await flushOutbox(client, journal, epoch);
         if (config.fixtureAdapter || fixtureAdapterEnabled()) {
           const liveControl = await client.control(controlCursor);
           controlCursor = Number(liveControl.nextCursor ?? controlCursor);
-          rememberControl(liveControl, cancelledTurns);
+          rememberControl(liveControl, cancelledTurns, acceptedAnswers);
         }
         if (Date.now() - lastInventoryAt >= 30000) {
           await client.inventory(scanWorkspace(workspaceRoot, journal));
           lastInventoryAt = Date.now();
         }
-        const claimed = await client.claim(epoch, Math.max(1, config.maxConcurrentSessions || 1));
+        const occupying = [...inFlight.values()].filter((item) => !item.waiting).length;
+        const available = Math.max(0, (config.maxConcurrentSessions || 1) - occupying);
+        const claimed = available > 0
+          ? await client.claim(epoch, available)
+          : { commands: [], nextPollIntervalMs: suggestedPollMs };
         if (typeof claimed.nextPollIntervalMs === "number") {
           suggestedPollMs = claimed.nextPollIntervalMs;
         }
         const commands = Array.isArray(claimed.commands) ? (claimed.commands as ClaimedCommand[]) : [];
         if (commands.length > 0) {
           idle = false;
-          await Promise.all(
-            commands.map((command) =>
-              runCommand({
-                command,
-                client,
-                journal,
-                epoch,
-                workspaceRoot,
-                agentDataDir: config.agentDataDir,
-                fixtureAdapter: config.fixtureAdapter || fixtureAdapterEnabled(),
-                grokAdapter: config.grokAdapter,
-                cancelledTurns,
-              }),
-            ),
-          );
+          for (const command of commands) {
+            let settle: () => void = () => undefined;
+            const done = new Promise<void>((resolve) => {
+              settle = resolve;
+            });
+            if (command.type === "session.turn") {
+              inFlight.set(command.id, { waiting: false, done });
+            }
+            const running = runCommand({
+              command,
+              client,
+              journal,
+              epoch,
+              workspaceRoot,
+              agentDataDir: config.agentDataDir,
+              fixtureAdapter: config.fixtureAdapter || fixtureAdapterEnabled(),
+              grokAdapter: config.grokAdapter,
+              cancelledTurns,
+              acceptedAnswers,
+              markWaiting: (waiting) => {
+                const current = inFlight.get(command.id);
+                if (current) current.waiting = waiting;
+              },
+            }).finally(() => {
+              inFlight.delete(command.id);
+              settle();
+            });
+            if (command.type === "session.turn") {
+              void running;
+            } else {
+              await running;
+            }
+          }
         }
+        if (inFlight.size > 0) idle = false;
         failures = 0;
       } catch (error) {
         failures += 1;
@@ -163,6 +189,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
       await sleep(delay, () => stopping);
     }
 
+    await Promise.allSettled([...inFlight.values()].map((item) => item.done));
     await flushOutbox(client, journal, epoch);
     journal.setInstallation(config.workerId, epoch, "stopped");
     console.log("worker stop: checkpoint persisted");
@@ -183,6 +210,8 @@ async function runCommand(options: {
   fixtureAdapter: boolean;
   grokAdapter: string;
   cancelledTurns: Set<string>;
+  acceptedAnswers: Map<string, Record<string, unknown>>;
+  markWaiting: (waiting: boolean) => void;
 }): Promise<void> {
   const existing = options.journal.getDispatch(options.command.id);
   if (existing?.state === "succeeded" || existing?.state === "failed" || existing?.state === "rejected" || existing?.state === "cancelled" || existing?.state === "uncertain") {
@@ -227,7 +256,7 @@ async function runCommand(options: {
     const turnId = typeof options.command.payload.turnId === "string" ? options.command.payload.turnId : options.command.id;
     try {
       const liveControl = await options.client.control(0);
-      rememberControl(liveControl, options.cancelledTurns);
+      rememberControl(liveControl, options.cancelledTurns, options.acceptedAnswers);
     } catch {
       // cancel can still arrive from the control timer
     }
@@ -293,6 +322,35 @@ async function runCommand(options: {
         cancelled: () => options.cancelledTurns.has(turnId),
         renew: async () => {
           await options.client.renew(options.command.id, options.command.fencingGeneration);
+        },
+        bridge: {
+          epoch: options.epoch,
+          attempt: options.command.attempt,
+          fencingGeneration: options.command.fencingGeneration,
+          commandId: options.command.id,
+          postEvent: async (event) => {
+            options.journal.enqueueEvent(String(event.eventId), event);
+            await flushOutbox(options.client, options.journal, options.epoch);
+          },
+          takeAnswer: (nativeSessionId, nativeRequestId) => {
+            const key = interactionAnswerKey(nativeSessionId, nativeRequestId);
+            const stored = options.acceptedAnswers.get(key);
+            if (!stored) return undefined;
+            const epoch = typeof stored.epoch === "number" ? stored.epoch : 0;
+            const attempt = typeof stored.attempt === "number" ? stored.attempt : 0;
+            if ((epoch !== 0 && epoch !== options.epoch) || (attempt !== 0 && attempt !== options.command.attempt)) {
+              return undefined;
+            }
+            options.acceptedAnswers.delete(key);
+            const answer = stored.answer && typeof stored.answer === "object"
+              ? stored.answer as Record<string, unknown>
+              : stored;
+            return {
+              ...answer,
+              kind: typeof stored.kind === "string" ? stored.kind : undefined,
+            };
+          },
+          markWaiting: options.markWaiting,
         },
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
@@ -379,15 +437,70 @@ async function reconcile(client: ControlPlaneClient, journal: WorkerJournal, epo
   await flushOutbox(client, journal, epoch);
 }
 
-function rememberControl(control: Record<string, unknown>, cancelledTurns: Set<string>): void {
+function rememberControl(
+  control: Record<string, unknown>,
+  cancelledTurns: Set<string>,
+  acceptedAnswers: Map<string, Record<string, unknown>>,
+): void {
   const messages = Array.isArray(control.messages) ? control.messages : [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
-    const item = message as { kind?: unknown; turnId?: unknown };
+    const item = message as { kind?: unknown; turnId?: unknown; payload?: unknown };
     if (item.kind === "cancel" && typeof item.turnId === "string") {
       cancelledTurns.add(item.turnId);
     }
+    if (item.kind === "interaction_answer" && item.payload && typeof item.payload === "object") {
+      const payload = item.payload as {
+        nativeRequestId?: unknown;
+        nativeSessionId?: unknown;
+        epoch?: unknown;
+        attempt?: unknown;
+        kind?: unknown;
+        answer?: unknown;
+      };
+      if (typeof payload.nativeRequestId === "string" && payload.answer && typeof payload.answer === "object") {
+        const nativeSessionId = typeof payload.nativeSessionId === "string" ? payload.nativeSessionId : "";
+        acceptedAnswers.set(interactionAnswerKey(nativeSessionId, payload.nativeRequestId), {
+          nativeRequestId: payload.nativeRequestId,
+          nativeSessionId,
+          epoch: typeof payload.epoch === "number" ? payload.epoch : 0,
+          attempt: typeof payload.attempt === "number" ? payload.attempt : 0,
+          kind: typeof payload.kind === "string" ? payload.kind : "",
+          answer: payload.answer as Record<string, unknown>,
+        });
+      }
+    }
   }
+}
+
+async function staleJournalInteractions(
+  client: ControlPlaneClient,
+  journal: WorkerJournal,
+  epoch: number,
+): Promise<void> {
+  for (const pending of journal.pendingInteractions()) {
+    journal.markInteractionState(pending.nativeSessionId, pending.nativeRequestId.includes(":")
+      ? pending.nativeRequestId.slice(pending.nativeRequestId.indexOf(":") + 1)
+      : pending.nativeRequestId, "stale");
+    if (pending.commandId === "") continue;
+    const event = {
+      eventId: `${pending.commandId}:stale:${pending.nativeRequestId}`,
+      commandId: pending.commandId,
+      fencingGeneration: pending.fencingGeneration,
+      attempt: pending.attempt,
+      status: "interaction_stale",
+      nativeRequestId: pending.nativeRequestId.includes(":")
+        ? pending.nativeRequestId.slice(pending.nativeRequestId.indexOf(":") + 1)
+        : pending.nativeRequestId,
+      nativeSessionId: pending.nativeSessionId,
+    };
+    journal.enqueueEvent(String(event.eventId), event);
+  }
+  await flushOutbox(client, journal, epoch);
+}
+
+function interactionAnswerKey(nativeSessionId: string, nativeRequestId: string): string {
+  return `${nativeSessionId}:${nativeRequestId}`;
 }
 
 function sleep(ms: number, stopped: () => boolean): Promise<void> {

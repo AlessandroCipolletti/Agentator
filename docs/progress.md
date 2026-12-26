@@ -1249,3 +1249,82 @@ The first Step 10 receipt was not complete. This pass closed these gaps:
 Re-verified after those changes: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, secret scan, real `node tests/e2e/grok-step10.mjs`, and desktop/mobile browser checks.
 
 Wait for the owner. Do not start Step 11 until the owner accepts this receipt.
+
+## Step 11 — Durable native interaction bridge
+
+**Result: PASS**
+
+Date: 2026-12-25  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: persist native question, permission, and plan-review requests before UI publish; durable answer, delivery, and acknowledgement; exact option-id and cardinality validation; duplicate/conflict/stale/deny handling; waiting without auto-approval; notification outbox records.  
+Out of scope and not started: Step 12 clarification/permission cards and inbox, Step 13 plan-review UI acceptance, Step 29 Web Push delivery.
+
+PASS here means a real native interaction was trapped durably and answered through the API to the same turn. Fake adapter interactions were not treated as proof.
+
+### Migration
+
+```bash
+php apps/server/bin/migrate.php
+```
+
+Applied `20261225_0009_interactions` and `20261225_0010_interaction_run`. Schema version is 10. Tables: `interactions`, `notifications`, `notification_outbox`. Unique native correlation is `(worker_id, native_session_id, native_request_id, epoch, attempt)`. `interactions.run_id` is stored when a turn already has a workflow run.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+node tests/e2e/grok-step11.mjs
+node tests/e2e/grok-step10.mjs
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 31 passed, including native option-id mapping, custom-text annotations, denial response shape, sensitive-command allow rejection, and journal stale-on-restart metadata with epoch and fence.
+- PHP tests passed, including persist-before-publish, same-transaction change cursor, notification outbox, invalid option rejection, duplicate acceptance, conflicting 409, stale rejection, denial storage, concurrent waiting sessions, plan-review persistence, kind separation, cancel of a waiting turn, offline accepted-answer queueing, stale epoch rejection, pagination, sensitive force-push default deny, and auth separation.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Real provider e2e `node tests/e2e/grok-step11.mjs` passed, including two concurrent waiting sessions.
+- Real `node tests/e2e/grok-step10.mjs` passed after plan review now waits for an API answer instead of auto-abandoning.
+
+A later control pass closed remaining in-scope gaps: answers are correlated by native session, request id, epoch, and attempt; restart stale events keep the original fence; a waiting prompt is not cut off by the previous 30-minute ACP timeout; custom-text answers include native annotations; sensitive force-push, destructive, and access-change allows are denied by local policy.
+
+### Real provider evidence
+
+| Test | Result | Evidence |
+|---|---|---|
+| Native question trapped and answered | PASS | Session `d99734eb-254a-49b8-9ce7-5a20fa05b0ea`, native ref `69e49693-61cc-4bc6-bb80-bc1ed9cbad21`. Question interaction `1da808ec-1229-4434-b4bb-4ff83f8e4171`, native request `0`, method `_x.ai/ask_user_question`. API answer `STEP11_A`. Same turn continued and finished `succeeded`. Final interaction state `acknowledged`. |
+| Invalid / duplicate / conflict | PASS | Unknown option id returned 400. Duplicate same answer returned the existing acceptance. Conflicting second answer returned 409. A later conflicting answer against the acknowledged question returned 409. |
+| No auto-approval while waiting | PASS | Interaction stayed pending for 3s with no browser answer. `RepoA/hello.txt` stayed `hello`. |
+| Two waiting sessions | PASS | Second session `64bf1bc9-39a0-42e0-a8b3-ce922e0b2b77`, native ref `d9efcd93-a85f-4d09-836d-754621513f0d`, question interaction `eb20ac0c-dcd4-4369-9002-a9bfe8c73650` stayed pending while the first callback remained live. Each answer was delivered to its own native session. |
+| Plan review trapped, not auto-approved | PASS | Interaction `842c5d29-f3ae-4868-a072-99fc7f588645`, native request `1`, method `_x.ai/exit_plan_mode`. Answered `abandoned` through the API. Turn finished without writing files. |
+| Permission denial delivered | PASS | Session `e732331c-6aaf-4f8a-849c-741fcf4e4d05`, native ref `532faa4d-7bab-49ac-af23-5b6f0d66263f`. Interaction `70b7e792-b761-46de-9a1d-0c0ab6695a16`, native request `0`. Answer stored deny. `RepoA/step11-deny.txt` was absent. State `acknowledged`. The native runtime then ended that turn as `cancelled`. |
+| Notification records | PASS | Safe text only: `A question is waiting`, `A permission request is waiting`, `A plan review is waiting`. Outbox rows written. Phone delivery was not run. |
+| Billing | PASS | Cached Ultra login. `payAsYouGo.usedCents: 0`. `usedPercent` `26.608899720191353`. This Cursor session shares the same pool. Dollar billed amount remains unknown. |
+
+### Remaining limitations
+
+- Clarification and permission cards, cross-project inbox, and two-device layout are Step 12.
+- Native plan review preview and approve/request-changes/cancel UI acceptance are Step 13. This step persists the request and accepts an API answer, including abandon.
+- Web Push delivery is Step 29. Notification and outbox rows are written now.
+- Worker restart still loses the live ACP callback. Journal metadata is marked stale rather than auto-approved. Overnight crash recovery completeness is Step 25.
+- After a faithful permission denial, the native runtime may end that turn as `cancelled`. The denial itself is delivered and acknowledged, and the denied file stays absent.
+- Dollar billed amount remains unknown.
+
+### Tests not run
+
+- Phone notification delivery
+- Clarification/permission card UI
+- Two-device inbox
+- Plan-review approve/request-changes/cancel UI
+- Overnight crash recovery
+- Production host checks
+- Physical iPhone UI
+
+### Next
+
+Wait for the owner. Do not start Step 12 until the owner accepts this receipt.
+

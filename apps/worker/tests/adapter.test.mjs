@@ -8,6 +8,7 @@ import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { boundDiagnostic, classifyStopReason, collectAssistantText, extractUsage } from "../dist/provider/normalize.js";
 import { parseScopeSnapshot, resolveSessionScope, writeSandboxProfile } from "../dist/provider/scope-guard.js";
 import { grokAgentArgs } from "../dist/provider/acp-client.js";
+import { boundInteractionSchema, nativeInteractionResult, validateWorkerAnswer } from "../dist/provider/interaction.js";
 import { permissionLaunchArgs } from "../dist/provider/scope-guard.js";
 import { GrokAcpAdapter } from "../dist/provider/grok-adapter.js";
 import { authorizedCredentialRef, envContainsSecrets, resolveGrokExecutable, sanitizeAgentEnv } from "../dist/security/env.js";
@@ -216,6 +217,95 @@ test("inspectTurn distinguishes never started, known complete, and uncertain", a
     receipt: JSON.stringify({ status: "succeeded" }),
   });
   assert.equal((await adapter.inspectTurn(ref, "dispatch-complete")).classification, "known_complete");
+  journal.close();
+  rmSync(data, { recursive: true, force: true });
+});
+
+test("interaction schema keeps native option ids and rejects unknown answers", () => {
+  const schema = boundInteractionSchema("question", {
+    questions: [{
+      id: "readme_note",
+      question: "Which note?",
+      options: [{ id: "step11_a", label: "Append A" }, { id: "step11_b", label: "Append B" }],
+    }],
+  });
+  assert.equal(schema.questions[0].options[0].id, "step11_a");
+  validateWorkerAnswer("question", schema, {
+    answers: [{ questionId: "readme_note", selectedOptionIds: ["step11_a"] }],
+  });
+  assert.throws(() => validateWorkerAnswer("question", schema, {
+    answers: [{ questionId: "readme_note", selectedOptionIds: ["missing"] }],
+  }));
+  const native = nativeInteractionResult("question", "_x.ai/ask_user_question", schema, {
+    answers: [{ questionId: "readme_note", selectedOptionIds: ["step11_a"] }],
+  });
+  assert.deepEqual(native, { outcome: "accepted", answers: { "Which note?": ["Append A"] } });
+  const custom = nativeInteractionResult("question", "_x.ai/ask_user_question", {
+    questions: [{
+      id: "readme_note",
+      question: "Which note?",
+      options: [],
+      allowCustom: true,
+      multiSelect: false,
+      required: true,
+      minSelect: 1,
+      maxSelect: 1,
+      defaultOptionId: "",
+      explanation: "",
+    }],
+  }, {
+    answers: [{ questionId: "readme_note", selectedOptionIds: [], customText: "typed note" }],
+  });
+  assert.deepEqual(custom, {
+    outcome: "accepted",
+    answers: { "Which note?": ["typed note"] },
+    annotations: { "Which note?": { notes: "typed note" } },
+  });
+  const permission = boundInteractionSchema("permission", {
+    options: [
+      { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+      { optionId: "reject-once", kind: "reject_once", name: "Reject" },
+    ],
+    toolCall: { kind: "execute", rawInput: { command: "touch probe.txt" } },
+  });
+  const denied = nativeInteractionResult("permission", "session/request_permission", permission, {
+    optionId: "reject-once",
+    decision: "deny",
+  });
+  assert.deepEqual(denied, { outcome: { outcome: "selected", optionId: "reject-once" } });
+  const sensitive = boundInteractionSchema("permission", {
+    options: [
+      { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+      { optionId: "reject-once", kind: "reject_once", name: "Reject" },
+    ],
+    toolCall: { kind: "execute", rawInput: { command: "git push --force origin main" } },
+  });
+  assert.throws(() => validateWorkerAnswer("permission", sensitive, { optionId: "allow-once" }));
+  validateWorkerAnswer("permission", sensitive, { optionId: "reject-once", decision: "deny" });
+});
+
+test("journal keeps pending interaction metadata and can mark it stale", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-ix-"));
+  const journal = new WorkerJournal(data);
+  journal.rememberInteraction({
+    nativeRequestId: "0",
+    kind: "permission",
+    method: "session/request_permission",
+    appSessionId: "app",
+    nativeSessionId: "native",
+    commandId: "cmd",
+    epoch: 2,
+    attempt: 1,
+    fencingGeneration: 3,
+    schema: { options: [] },
+  });
+  const pending = journal.pendingInteractions();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].commandId, "cmd");
+  assert.equal(pending[0].epoch, 2);
+  assert.equal(pending[0].fencingGeneration, 3);
+  journal.markInteractionState("native", "0", "stale", "runtime_lost");
+  assert.equal(journal.pendingInteractions().length, 0);
   journal.close();
   rmSync(data, { recursive: true, force: true });
 });

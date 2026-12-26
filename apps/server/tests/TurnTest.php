@@ -238,12 +238,23 @@ $queue->enqueue($workerId, 'inventory.refresh', ['reason' => 'turn-test'], 'inve
 $parallel = $queue->claim($workerId, (int) $worker['epoch'], 2);
 $parallelSessions = [];
 $claimedInventory = false;
+$parallelCommands = [];
 foreach ($parallel as $command) {
     if (($command['type'] ?? '') === 'session.turn') {
         $parallelSessions[] = $command['payload']['sessionId'] ?? '';
+        $parallelCommands[(string) ($command['payload']['sessionId'] ?? '')] = $command;
     }
     if (($command['type'] ?? '') === 'inventory.refresh') {
         $claimedInventory = true;
+        $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+            'eventId' => 'evt-inventory-' . $suffix,
+            'commandId' => $command['id'],
+            'fencingGeneration' => $command['fencingGeneration'],
+            'attempt' => $command['attempt'],
+            'status' => 'succeeded',
+            'result' => ['ok' => true],
+            'receipt' => ['executed' => true],
+        ]);
     }
 }
 expect(count(array_unique($parallelSessions)) === 2, 'two independent sessions can be claimed together');
@@ -261,11 +272,40 @@ foreach ($control as $message) {
     }
 }
 expect($cancelControl, 'cancel-active posts a worker control message');
+$cancelCommand = $parallelCommands[$sessionB['id']] ?? null;
+if (is_array($cancelCommand)) {
+    $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+        'eventId' => 'evt-cancel-b-' . $suffix,
+        'commandId' => $cancelCommand['id'],
+        'fencingGeneration' => $cancelCommand['fencingGeneration'],
+        'attempt' => $cancelCommand['attempt'],
+        'status' => 'cancelled',
+        'result' => ['text' => null, 'error' => 'cancelled', 'terminal' => 'cancelled', 'durationMs' => 12],
+        'receipt' => ['executed' => true],
+    ]);
+}
 $turns->applyAcceptedEvent((string) ($activeB['active']['commandId'] ?? ''), [
     'status' => 'cancelled',
     'result' => ['text' => null, 'error' => 'cancelled', 'terminal' => 'cancelled', 'durationMs' => 12],
     'eventId' => 'evt-cancel-b-' . $suffix,
 ]);
+$parallelC = $parallelCommands[$sessionC['id']] ?? null;
+if (is_array($parallelC)) {
+    $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+        'eventId' => 'evt-c-' . $suffix,
+        'commandId' => $parallelC['id'],
+        'fencingGeneration' => $parallelC['fencingGeneration'],
+        'attempt' => $parallelC['attempt'],
+        'status' => 'succeeded',
+        'result' => ['text' => 'Fixture reply: parallel-c', 'terminal' => 'succeeded', 'durationMs' => 8],
+        'receipt' => ['executed' => true, 'adapter' => 'fixture'],
+    ]);
+    $turns->applyAcceptedEvent((string) $parallelC['id'], [
+        'status' => 'succeeded',
+        'result' => ['text' => 'Fixture reply: parallel-c', 'terminal' => 'succeeded', 'durationMs' => 8],
+        'eventId' => 'evt-c-' . $suffix,
+    ]);
+}
 $cancelledTranscript = $turns->messages($sessionB['id'], ['limit' => 20]);
 $cancelledAssistant = false;
 foreach ($cancelledTranscript['items'] as $item) {

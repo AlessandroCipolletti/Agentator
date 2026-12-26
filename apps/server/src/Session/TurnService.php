@@ -441,6 +441,14 @@ final class TurnService
                 'final_status' => $turnStatus,
             ]);
             $this->changes->append('turn', (string) $turn['id'], (int) $turn['revision'] + 1, $turnStatus);
+            $openInteractions = $this->pdo->prepare(
+                "UPDATE interactions SET state = :state, revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
+            );
+            $openInteractions->execute([
+                'state' => $turnStatus === 'cancelled' ? 'cancelled' : 'stale',
+                'turn_id' => $turn['id'],
+            ]);
             $this->refreshSessionState((string) $turn['session_id']);
             $this->pdo->commit();
         } catch (\Throwable $error) {
@@ -652,7 +660,10 @@ final class TurnService
             return;
         }
         $next = 'idle';
-        if ($this->hasActiveTurn($sessionId)) {
+        $waiting = $this->waitingInteractionKind($sessionId);
+        if ($waiting !== null) {
+            $next = $waiting;
+        } elseif ($this->hasActiveTurn($sessionId)) {
             $next = 'running';
         } elseif ($this->hasQueuedTurn($sessionId)) {
             $next = 'queued';
@@ -697,6 +708,25 @@ final class TurnService
             'kind' => $kind,
             'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
         ]);
+    }
+
+    private function waitingInteractionKind(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT kind FROM interactions WHERE session_id = :session_id AND state IN ('pending', 'answered', 'delivering')
+             ORDER BY issued_at DESC LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $kind = $statement->fetchColumn();
+        if (!is_string($kind) || $kind === '') {
+            return null;
+        }
+        return match ($kind) {
+            'question' => 'awaiting_answer',
+            'permission' => 'awaiting_permission',
+            'plan_review' => 'awaiting_plan_review',
+            default => 'running',
+        };
     }
 
     private function hasActiveTurn(string $sessionId): bool

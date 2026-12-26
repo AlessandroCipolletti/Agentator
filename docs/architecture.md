@@ -9,6 +9,8 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
+Step 11 persists native question, permission, and plan-review requests before any change-cursor publish. The worker journals the live callback first, holds it while the browser is closed, and delivers exactly one validated API answer back to the same native turn. Answers are correlated by native session, request id, epoch, and attempt so a stale decision cannot approve a later command. Duplicate answers return the existing acceptance. Conflicting or stale answers cannot approve. Sensitive force-push, destructive, and access-change allows are denied by local policy. There is no auto-approval. Waiting sessions keep their queue and native process, yield the worker scheduling slot, and write safe notification outbox rows. Phone delivery remains Step 29. Schema version 10 stores `interactions.run_id` with `notifications` and `notification_outbox`.
+
 Step 09 runs production turns through the local ACP stdio adapter on Grok Build CLI `2.0.21`. The worker journals the native session mapping and `cached-grok-login` identity locally, stores the native session ref remotely without secrets, and sends only the new owner prompt. Native context is not reconstructed from the remote transcript. After a completed turn the ACP process is closed; the next prompt uses `session/load`. Schema version 7 already stored `native_session_ref`, usage, and turn status, so Step 09 added no remote migration. The fixture adapter runs only when `FIXTURE_ADAPTER=1`. Production config cannot select it.
 
 Step 08 stores durable messages and turns. A manual send creates one owner message, one turn, and one `session.turn` command in the same transaction. Per-session FIFO keeps follow-ups queued behind the active turn. Pause waits for a safe turn boundary. Stop/cancel is a separate action and does not roll back completed work. `MAX_CONCURRENT_SESSIONS` limits claimed session turns; inventory and fixture echo commands do not consume that session budget. The conversation UI shows a reduced transcript: owner text, final assistant text, status, duration, compact errors, and nullable usage. Diffs, terminal output, tool logs, deltas, and thinking are not stored.
@@ -35,7 +37,9 @@ Step 07 stores projects, project roots, and session scope snapshots. A project s
 
 Created through Step 08: auth_sessions, workers, idempotency_records, audit_events, login_throttle, auth_meta, workspaces, folder_inventory, commands, changes, execution_receipts, worker_events, projects, project_roots, sessions, messages, turns, control_messages.
 
-Still later: workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, interactions, attachments, credentials_metadata, usage_records, push_subscriptions, notifications, notification_outbox.
+Created through Step 11: interactions, notifications, notification_outbox.
+
+Still later: workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, attachments, credentials_metadata, usage_records, push_subscriptions.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

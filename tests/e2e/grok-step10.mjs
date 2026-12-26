@@ -204,6 +204,28 @@ try {
   );
   assert.equal(planSend.response.status, 200, JSON.stringify(planSend.payload));
   const planReply = await waitFor(async () => {
+    const pending = await api(`/api/v1/interactions?sessionId=${session.id}&state=pending`, { cookie: owner.cookie });
+    for (const item of pending.payload.data?.items ?? []) {
+      const body = item.kind === "plan_review"
+        ? { expectedRevision: item.revision, nativeRequestId: item.nativeRequestId, outcome: "abandoned" }
+        : item.kind === "permission"
+          ? { expectedRevision: item.revision, nativeRequestId: item.nativeRequestId, decision: "deny" }
+          : {
+              expectedRevision: item.revision,
+              nativeRequestId: item.nativeRequestId,
+              answers: (item.schema?.questions ?? []).map((question) => ({
+                questionId: question.id,
+                selectedOptionIds: question.options?.[0]?.id ? [question.options[0].id] : [],
+                customText: question.options?.[0]?.id ? undefined : "STEP10",
+              })),
+            };
+      await api(`/api/v1/interactions/${item.id}/answer`, {
+        method: "POST",
+        body,
+        cookie: owner.cookie,
+        csrf: owner.csrf,
+      });
+    }
     const messages = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: owner.cookie });
     return messages.payload.data.items.find((item) => item.role === "assistant") ?? null;
   }, 180, 1000);
@@ -229,6 +251,28 @@ try {
   );
   assert.equal(agentSend.response.status, 200, JSON.stringify(agentSend.payload));
   const agentReply = await waitFor(async () => {
+    const pending = await api(`/api/v1/interactions?sessionId=${session.id}&state=pending`, { cookie: owner.cookie });
+    for (const item of pending.payload.data?.items ?? []) {
+      const body = item.kind === "permission"
+        ? { expectedRevision: item.revision, nativeRequestId: item.nativeRequestId, decision: "deny" }
+        : item.kind === "plan_review"
+          ? { expectedRevision: item.revision, nativeRequestId: item.nativeRequestId, outcome: "abandoned" }
+          : {
+              expectedRevision: item.revision,
+              nativeRequestId: item.nativeRequestId,
+              answers: (item.schema?.questions ?? []).map((question) => ({
+                questionId: question.id,
+                selectedOptionIds: question.options?.[0]?.id ? [question.options[0].id] : [],
+                customText: question.options?.[0]?.id ? undefined : "STEP10",
+              })),
+            };
+      await api(`/api/v1/interactions/${item.id}/answer`, {
+        method: "POST",
+        body,
+        cookie: owner.cookie,
+        csrf: owner.csrf,
+      });
+    }
     const messages = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: owner.cookie });
     return messages.payload.data.items.find((item) => item.role === "assistant" && String(item.content).includes("STEP10_AGENT_OK")) ?? null;
   }, 180, 1000);
