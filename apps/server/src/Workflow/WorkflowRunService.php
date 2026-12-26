@@ -777,13 +777,22 @@ final class WorkflowRunService
                     continue;
                 }
             }
+            if ((string) ($row['status'] ?? '') === 'recovering') {
+                continue;
+            }
             if ($waiting !== null && ($waiting['kind'] ?? '') === 'prompt') {
                 $turnId = isset($waiting['turnId']) && is_string($waiting['turnId']) ? $waiting['turnId'] : '';
                 $turnStatus = '';
+                $turnError = '';
                 if ($turnId !== '') {
-                    $turn = $this->pdo->prepare('SELECT status FROM turns WHERE id = :id');
+                    $turn = $this->pdo->prepare('SELECT status, error_summary FROM turns WHERE id = :id');
                     $turn->execute(['id' => $turnId]);
-                    $turnStatus = (string) $turn->fetchColumn();
+                    $turnRow = $turn->fetch();
+                    $turnStatus = is_array($turnRow) ? (string) ($turnRow['status'] ?? '') : '';
+                    $turnError = is_array($turnRow) ? (string) ($turnRow['error_summary'] ?? '') : '';
+                }
+                if ($turnStatus === 'uncertain' && $turnError === 'needs_recovery') {
+                    continue;
                 }
                 if (!in_array($turnStatus, self::TERMINAL_TURN_STATES, true)) {
                     continue;
@@ -978,7 +987,7 @@ final class WorkflowRunService
     {
         $run = $this->lockRun($runId);
         $status = (string) $run['status'];
-        if (in_array($status, self::TERMINAL, true) || in_array($status, ['paused_quota', 'paused_worker', 'waiting_interaction'], true)) {
+        if (in_array($status, self::TERMINAL, true) || in_array($status, ['paused_quota', 'paused_worker', 'waiting_interaction', 'recovering'], true)) {
             if (in_array($status, self::TERMINAL, true)) {
                 $this->recordTerminalWaitingPrompt($run);
                 $this->settleTerminalRun($runId);
@@ -1709,6 +1718,9 @@ final class WorkflowRunService
         if (!is_array($turnRow) || !in_array((string) $turnRow['status'], self::TERMINAL_TURN_STATES, true)) {
             return 'waiting';
         }
+        if ((string) $turnRow['status'] === 'uncertain' && (string) ($turnRow['error_summary'] ?? '') === 'needs_recovery') {
+            return 'waiting';
+        }
         $this->applyTurnOutcome($run, $cursor, $turnRow);
         return 'advanced';
     }
@@ -1729,6 +1741,11 @@ final class WorkflowRunService
         $counts = $this->decode((string) $run['counts_json']);
         $status = (string) $turn['status'];
         $block = $this->currentBlock($run, $cursor);
+        if ($status === 'uncertain' && (string) ($turn['error_summary'] ?? '') === 'needs_recovery') {
+            $this->storeRun($run, 'recovering', $cursor, 'needs_recovery', $counts);
+            $this->setSessionState((string) $run['session_id'], 'recovering');
+            return;
+        }
         if ($status === 'succeeded') {
             $assertion = $this->assertPromptOutcome($run, $block, $turn, (string) ($waiting['commandId'] ?? ''));
             if ($assertion !== null) {
@@ -3396,6 +3413,25 @@ final class WorkflowRunService
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
+    /** @return array<string, mixed>|null */
+    private function runRecovery(string $status, string $sessionId): ?array
+    {
+        if ($status !== 'recovering') {
+            return null;
+        }
+        $statement = $this->pdo->prepare(
+            "SELECT recovery_class FROM commands WHERE session_id = :session_id AND status = 'recovering' ORDER BY sequence ASC LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $classification = $statement->fetchColumn();
+        $class = is_string($classification) && $classification !== '' ? $classification : 'uncertain';
+        return [
+            'classification' => $class,
+            'exactlyOnce' => false,
+            'reason' => 'needs_recovery',
+        ];
+    }
+
     private function publicRun(array $row, bool $detail): array
     {
         $cursor = $this->decode((string) $row['cursor_json']);
@@ -3434,6 +3470,7 @@ final class WorkflowRunService
             'previewPending' => is_array($cursor['previewPending'] ?? null) ? $cursor['previewPending'] : null,
             'previewError' => isset($cursor['previewError']) && is_string($cursor['previewError']) ? $cursor['previewError'] : null,
             'pauseAndInsert' => is_array($cursor['pauseAndInsert'] ?? null) ? $cursor['pauseAndInsert'] : null,
+            'recovery' => $this->runRecovery((string) $row['status'], (string) $row['session_id']),
             'schemaVersion' => 1,
         ];
         if ($detail) {

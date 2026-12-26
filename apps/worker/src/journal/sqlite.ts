@@ -10,6 +10,10 @@ export type JournalCommand = {
   scope: string;
   state: string;
   receipt: string | null;
+  nativeId?: string | null;
+  startMarker?: string | null;
+  sessionId?: string | null;
+  classification?: string | null;
 };
 
 export class WorkerJournal {
@@ -118,6 +122,19 @@ export class WorkerJournal {
     } catch {
       // column already present
     }
+    for (const statement of [
+      "ALTER TABLE dispatch_journal ADD COLUMN native_id TEXT",
+      "ALTER TABLE dispatch_journal ADD COLUMN start_marker TEXT",
+      "ALTER TABLE dispatch_journal ADD COLUMN session_id TEXT",
+      "ALTER TABLE dispatch_journal ADD COLUMN classification TEXT",
+      "ALTER TABLE git_receipts ADD COLUMN acked INTEGER NOT NULL DEFAULT 0",
+    ]) {
+      try {
+        this.db.exec(statement);
+      } catch {
+        // column already present
+      }
+    }
   }
 
   setInstallation(id: string, epoch: number, checkpoint: string): void {
@@ -163,11 +180,27 @@ export class WorkerJournal {
 
   startDispatch(command: JournalCommand): void {
     this.db.prepare(
-      `INSERT INTO dispatch_journal (command_id, dispatch_id, attempt, fence, scope, state, receipt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO dispatch_journal (command_id, dispatch_id, attempt, fence, scope, state, receipt, native_id, start_marker, session_id, classification)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(command_id) DO UPDATE SET dispatch_id = excluded.dispatch_id, attempt = excluded.attempt,
-         fence = excluded.fence, scope = excluded.scope, state = excluded.state, receipt = excluded.receipt`,
-    ).run(command.commandId, command.dispatchId, command.attempt, command.fence, command.scope, command.state, command.receipt);
+         fence = excluded.fence, scope = excluded.scope, state = excluded.state, receipt = excluded.receipt,
+         native_id = COALESCE(excluded.native_id, dispatch_journal.native_id),
+         start_marker = COALESCE(excluded.start_marker, dispatch_journal.start_marker),
+         session_id = COALESCE(excluded.session_id, dispatch_journal.session_id),
+         classification = COALESCE(excluded.classification, dispatch_journal.classification)`,
+    ).run(
+      command.commandId,
+      command.dispatchId,
+      command.attempt,
+      command.fence,
+      command.scope,
+      command.state,
+      command.receipt,
+      command.nativeId ?? null,
+      command.startMarker ?? null,
+      command.sessionId ?? null,
+      command.classification ?? null,
+    );
     this.db.prepare(
       `INSERT INTO lease_state (command_id, fence, expires_at) VALUES (?, ?, ?)
        ON CONFLICT(command_id) DO UPDATE SET fence = excluded.fence, expires_at = excluded.expires_at`,
@@ -184,18 +217,14 @@ export class WorkerJournal {
           scope: string;
           state: string;
           receipt: string | null;
+          native_id?: string | null;
+          start_marker?: string | null;
+          session_id?: string | null;
+          classification?: string | null;
         }
       | undefined;
     if (!row) return null;
-    return {
-      commandId: row.command_id,
-      dispatchId: row.dispatch_id,
-      attempt: row.attempt,
-      fence: row.fence,
-      scope: row.scope ?? "",
-      state: row.state,
-      receipt: row.receipt,
-    };
+    return this.asJournalCommand(row);
   }
 
   getDispatch(commandId: string): JournalCommand | null {
@@ -208,26 +237,40 @@ export class WorkerJournal {
           scope: string;
           state: string;
           receipt: string | null;
+          native_id?: string | null;
+          start_marker?: string | null;
+          session_id?: string | null;
+          classification?: string | null;
         }
       | undefined;
     if (!row) return null;
-    return {
-      commandId: row.command_id,
-      dispatchId: row.dispatch_id,
-      attempt: row.attempt,
-      fence: row.fence,
-      scope: row.scope ?? "",
-      state: row.state,
-      receipt: row.receipt,
-    };
+    return this.asJournalCommand(row);
+  }
+
+  openDispatches(): JournalCommand[] {
+    const rows = this.db.prepare(
+      "SELECT * FROM dispatch_journal WHERE state IN ('intent', 'started', 'dispatched')",
+    ).all() as Array<Record<string, unknown>>;
+    return rows.map((row) => this.asJournalCommand(row));
+  }
+
+  markDispatchState(commandId: string, state: string, extras: { nativeId?: string; classification?: string; startMarker?: string } = {}): void {
+    this.db.prepare(
+      `UPDATE dispatch_journal
+       SET state = ?, native_id = COALESCE(?, native_id), classification = COALESCE(?, classification),
+           start_marker = COALESCE(?, start_marker)
+       WHERE command_id = ?`,
+    ).run(state, extras.nativeId ?? null, extras.classification ?? null, extras.startMarker ?? null, commandId);
   }
 
   completedReceipts(): Array<Record<string, unknown>> {
     const rows = this.db.prepare(
-      "SELECT command_id, receipt FROM dispatch_journal WHERE state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'uncertain') AND receipt IS NOT NULL",
-    ).all() as Array<{ command_id: string; receipt: string }>;
+      "SELECT command_id, dispatch_id, receipt FROM dispatch_journal WHERE state IN ('succeeded', 'failed', 'rejected', 'cancelled', 'uncertain') AND receipt IS NOT NULL",
+    ).all() as Array<{ command_id: string; dispatch_id: string; receipt: string }>;
     return rows.map((row) => ({
       commandId: row.command_id,
+      dispatchId: row.dispatch_id,
+      classification: "known_complete",
       event: JSON.parse(row.receipt) as unknown,
     }));
   }
@@ -268,6 +311,10 @@ export class WorkerJournal {
          adapter_version = excluded.adapter_version, auth_identity_ref = excluded.auth_identity_ref,
          updated_at = excluded.updated_at`,
     ).run(ref.appSessionId, ref.nativeSessionId, ref.adapterVersion, ref.authIdentityRef, new Date().toISOString());
+  }
+
+  forgetNativeSession(appSessionId: string): void {
+    this.db.prepare("DELETE FROM native_sessions WHERE app_session_id = ?").run(appSessionId);
   }
 
   nativeSession(appSessionId: string): {
@@ -376,6 +423,20 @@ export class WorkerJournal {
       schema: parseJsonObject(row.schema_json),
       state: String(row.state ?? "pending"),
     }));
+  }
+
+  interactionIsStale(commandId: string, nativeSessionId: string, nativeRequestId: string): boolean {
+    const keys = [
+      interactionJournalKey(commandId, nativeSessionId, nativeRequestId),
+      interactionJournalKey("", nativeSessionId, nativeRequestId),
+    ];
+    for (const key of keys) {
+      const row = this.db.prepare("SELECT state FROM pending_interactions WHERE native_request_id = ?").get(key) as
+        | { state?: string }
+        | undefined;
+      if (row?.state === "stale") return true;
+    }
+    return false;
   }
 
   markInteractionState(nativeSessionId: string, nativeRequestId: string, state: string, receipt = "", commandId = ""): void {
@@ -510,6 +571,20 @@ export class WorkerJournal {
     ).run(receipt.commandId, receipt.identity, JSON.stringify(receipt), new Date().toISOString());
   }
 
+  listGitReceipts(): Array<{ commandId: string; identity: string; receipt: Record<string, unknown>; acked: boolean }> {
+    const rows = this.db.prepare("SELECT command_id, identity, receipt_json, acked FROM git_receipts").all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      commandId: String(row.command_id ?? ""),
+      identity: String(row.identity ?? ""),
+      receipt: parseJsonObject(row.receipt_json),
+      acked: Number(row.acked ?? 0) === 1,
+    }));
+  }
+
+  markGitReceiptAcked(commandId: string): void {
+    this.db.prepare("UPDATE git_receipts SET acked = 1 WHERE command_id = ?").run(commandId);
+  }
+
   getGitReceipt(commandId: string, identity: string): Record<string, unknown> | null {
     const row = this.db.prepare("SELECT receipt_json FROM git_receipts WHERE command_id = ? AND identity = ?").get(commandId, identity) as
       | { receipt_json: string }
@@ -534,6 +609,34 @@ export class WorkerJournal {
 
   close(): void {
     this.db.close();
+  }
+
+  private asJournalCommand(row: Record<string, unknown> | {
+    command_id: string;
+    dispatch_id: string;
+    attempt: number;
+    fence: number;
+    scope: string;
+    state: string;
+    receipt: string | null;
+    native_id?: string | null;
+    start_marker?: string | null;
+    session_id?: string | null;
+    classification?: string | null;
+  }): JournalCommand {
+    return {
+      commandId: String(row.command_id ?? ""),
+      dispatchId: String(row.dispatch_id ?? ""),
+      attempt: Number(row.attempt ?? 0),
+      fence: Number(row.fence ?? 0),
+      scope: String(row.scope ?? ""),
+      state: String(row.state ?? ""),
+      receipt: typeof row.receipt === "string" ? row.receipt : null,
+      nativeId: typeof row.native_id === "string" ? row.native_id : null,
+      startMarker: typeof row.start_marker === "string" ? row.start_marker : null,
+      sessionId: typeof row.session_id === "string" ? row.session_id : null,
+      classification: typeof row.classification === "string" ? row.classification : null,
+    };
   }
 }
 

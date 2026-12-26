@@ -358,6 +358,19 @@ export type SessionRecord = {
   gitSummary?: GitTurnSummary | null;
   workflowRun?: WorkflowRunSummary | null;
   workflowCompleted?: boolean;
+  recovery?: SessionRecovery | null;
+};
+
+export type SessionRecovery = {
+  commandId: string;
+  turnId: string | null;
+  classification: string;
+  dispatchId: string | null;
+  reason: string;
+  actions: string[];
+  contextLoss: boolean;
+  exactlyOnce: boolean;
+  handoff?: boolean;
 };
 
 export type WorkflowRunProgress = {
@@ -542,6 +555,7 @@ export type TurnRecord = {
 export type SessionQueue = {
   active: TurnRecord | null;
   pending: TurnRecord[];
+  recovering?: TurnRecord[];
   cancelledUnsent: TurnRecord[];
   schemaVersion: number;
 };

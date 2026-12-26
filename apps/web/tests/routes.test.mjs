@@ -76,6 +76,13 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /unsupported_capability/);
   assert.equal(session.includes('value="fixture"'), false);
   assert.match(session, /Work is queued/);
+  assert.match(session, /Recovery needed/);
+  assert.match(session, /Exactly-once external side effects are not guaranteed/);
+  assert.match(session, /Fresh-session handoff/);
+  assert.match(session, /Retry verified never started/);
+  assert.match(session, /Skip with audit/);
+  assert.match(session, /Recovering:/);
+  assert.match(session, /not identical/);
   assert.match(session, /awaiting_answer/);
   assert.match(session, /Waiting for an owner/);
   assert.match(session, /permission decision/);

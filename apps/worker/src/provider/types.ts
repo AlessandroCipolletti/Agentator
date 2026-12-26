@@ -103,7 +103,7 @@ export type NormalizedAgentEvent =
   | { type: "turn_cancelled"; stopReason: string | null };
 
 export type ReconcileResult = {
-  classification: "never_started" | "active" | "known_complete" | "uncertain";
+  classification: "never_started" | "active" | "known_complete" | "interrupted" | "uncertain";
   nativeSessionId: string | null;
   receipt: Record<string, unknown> | null;
 };

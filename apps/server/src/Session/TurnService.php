@@ -276,6 +276,7 @@ final class TurnService
         $statement->execute(['session_id' => $sessionId]);
         $active = null;
         $pending = [];
+        $recovering = [];
         $cancelled = [];
         foreach ($statement->fetchAll() as $row) {
             if (!is_array($row)) {
@@ -285,6 +286,8 @@ final class TurnService
             $status = (string) $row['status'];
             if (in_array($status, self::ACTIVE_TURN_STATES, true)) {
                 $active = $item;
+            } elseif ($status === 'uncertain' && (string) ($row['error_summary'] ?? '') === 'needs_recovery') {
+                $recovering[] = $item;
             } elseif ($status === 'queued') {
                 $pending[] = $item;
             } elseif ($status === 'cancelled' && ($row['started_at'] ?? null) === null) {
@@ -294,6 +297,7 @@ final class TurnService
         return [
             'active' => $active,
             'pending' => $pending,
+            'recovering' => $recovering,
             'cancelledUnsent' => $cancelled,
             'schemaVersion' => 1,
         ];
@@ -420,7 +424,10 @@ final class TurnService
             return;
         }
         $turn = $this->turnRow((string) $row['turn_id']);
-        if ($turn === null || in_array((string) $turn['status'], self::TERMINAL_TURN_STATES, true)) {
+        $needsRecovery = is_array($turn)
+            && (string) $turn['status'] === 'uncertain'
+            && (string) ($turn['error_summary'] ?? '') === 'needs_recovery';
+        if ($turn === null || (in_array((string) $turn['status'], self::TERMINAL_TURN_STATES, true) && !$needsRecovery)) {
             return;
         }
         $result = isset($event['result']) && is_array($event['result']) ? $this->redactResult($event['result']) : [];
@@ -677,6 +684,11 @@ final class TurnService
             $session['blockedReason'] = is_array($ask) ? 'attachment_ask' : 'workflow_approval';
         }
         $session['workflowCompleted'] = is_array($session['workflowRun']) && (($session['workflowRun']['status'] ?? '') === 'completed');
+        $session['recovery'] = $this->recoveryProjection($sessionId);
+        if (is_array($session['recovery'])) {
+            $session['blockedReason'] = 'needs_recovery';
+            $session['state'] = 'recovering';
+        }
         if (is_array($session['workflowRun']['progress'] ?? null)) {
             $progress = $session['workflowRun']['progress'];
             $session['promptCountKnown'] = ($progress['promptCountKnown'] ?? true) === true;
@@ -702,6 +714,16 @@ final class TurnService
     {
         $session = $this->sessionRow($sessionId);
         if ($session === null || (string) $session['state'] === 'paused') {
+            return;
+        }
+        if ($this->recoveryProjection($sessionId) !== null) {
+            if ((string) $session['state'] !== 'recovering') {
+                $update = $this->pdo->prepare(
+                    'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+                );
+                $update->execute(['state' => 'recovering', 'id' => $sessionId]);
+                $this->changes->append('session', $sessionId, (int) $session['revision'] + 1, 'recovering');
+            }
             return;
         }
         $next = $this->computedSessionState($sessionId);
@@ -799,6 +821,9 @@ final class TurnService
         }
         if ((string) $session['state'] === 'paused') {
             $this->changes->append('session', $sessionId, (int) $session['revision'], 'queue');
+            return;
+        }
+        if ($this->recoveryProjection($sessionId) !== null) {
             return;
         }
         $next = $this->computedSessionState($sessionId);
@@ -901,6 +926,9 @@ final class TurnService
 
     private function computedSessionState(string $sessionId): string
     {
+        if ($this->recoveryProjection($sessionId) !== null) {
+            return 'recovering';
+        }
         $waiting = $this->waitingInteractionKind($sessionId);
         if ($waiting !== null) {
             return $waiting;
@@ -949,7 +977,52 @@ final class TurnService
         $statement = $this->pdo->prepare('SELECT status FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1');
         $statement->execute(['session_id' => $sessionId]);
         $status = $statement->fetchColumn();
+        if ($status === 'uncertain') {
+            $summary = $this->pdo->prepare(
+                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $summary->execute(['session_id' => $sessionId]);
+            if ($summary->fetchColumn() === 'needs_recovery') {
+                return false;
+            }
+        }
         return is_string($status) && in_array($status, ['failed_retryable', 'failed_permanent', 'uncertain'], true);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function recoveryProjection(string $sessionId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT id, turn_id, recovery_class, dispatch_id FROM commands
+             WHERE session_id = :session_id AND status = 'recovering'
+             ORDER BY sequence ASC LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $command = $statement->fetch();
+        if (!is_array($command)) {
+            return null;
+        }
+        $classification = is_string($command['recovery_class'] ?? null) && $command['recovery_class'] !== ''
+            ? (string) $command['recovery_class']
+            : 'uncertain';
+        $actions = ['reconcile', 'cancel', 'skip'];
+        if ($classification === 'never_started') {
+            array_unshift($actions, 'retry');
+        }
+        if (in_array($classification, ['interrupted', 'uncertain'], true)) {
+            $actions[] = 'handoff';
+        }
+        return [
+            'commandId' => (string) $command['id'],
+            'turnId' => is_string($command['turn_id'] ?? null) ? (string) $command['turn_id'] : null,
+            'classification' => $classification,
+            'dispatchId' => is_string($command['dispatch_id'] ?? null) ? (string) $command['dispatch_id'] : null,
+            'reason' => 'needs_recovery',
+            'actions' => $actions,
+            'contextLoss' => in_array($classification, ['interrupted', 'uncertain', 'handoff'], true),
+            'exactlyOnce' => false,
+            'handoff' => $classification === 'handoff',
+        ];
     }
 
     private function latestWorkflowRunFailed(string $sessionId): bool

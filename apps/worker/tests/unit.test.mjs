@@ -242,6 +242,12 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.match(runtime, /FIXTURE_ADAPTER|fixtureAdapter/);
   assert.match(runtime, /workflow\.prompt/);
   assert.match(runtime, /getDispatch\(options\.command\.id\)/);
+  assert.match(runtime, /recoverOpenDispatches/);
+  assert.match(runtime, /reconcileRequested/);
+  assert.match(runtime, /forgetNativeSession/);
+  assert.match(runtime, /before_dispatch/);
+  assert.match(runtime, /before_ack/);
+  assert.match(runtime, /after_commit/);
 });
 
 test("fixture adapter is deterministic and test-only", async () => {

@@ -217,7 +217,7 @@ test("global scope uses the workspace root and does not deny sibling folders", (
   rmSync(data, { recursive: true, force: true });
 });
 
-test("inspectTurn distinguishes never started, known complete, and uncertain", async () => {
+test("inspectTurn distinguishes never started, known complete, interrupted, and uncertain", async () => {
   const data = mkdtempSync(join(tmpdir(), "agentator-inspect-"));
   const journal = new WorkerJournal(data);
   const adapter = new GrokAcpAdapter(journal);
@@ -240,6 +240,17 @@ test("inspectTurn distinguishes never started, known complete, and uncertain", a
     receipt: JSON.stringify({ status: "succeeded" }),
   });
   assert.equal((await adapter.inspectTurn(ref, "dispatch-complete")).classification, "known_complete");
+  journal.startDispatch({
+    commandId: "cmd-interrupted",
+    dispatchId: "dispatch-interrupted",
+    attempt: 1,
+    fence: 1,
+    scope: "workspace",
+    state: "dispatched",
+    receipt: null,
+  });
+  journal.rememberDispatchNative("dispatch-interrupted", "native-inspect");
+  assert.equal((await adapter.inspectTurn(ref, "dispatch-interrupted")).classification, "interrupted");
   journal.close();
   rmSync(data, { recursive: true, force: true });
 });

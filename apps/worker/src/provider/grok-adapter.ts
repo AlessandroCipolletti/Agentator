@@ -229,7 +229,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       return { classification: "active", nativeSessionId: ref.nativeSessionId, receipt: null };
     }
     const journaled = this.journal.getDispatchByDispatchId(dispatchId) ?? this.journal.getDispatch(dispatchId);
-    if (journaled && ["succeeded", "failed", "cancelled", "rejected"].includes(journaled.state) && journaled.receipt) {
+    if (journaled && ["succeeded", "failed", "cancelled", "rejected", "uncertain"].includes(journaled.state) && journaled.receipt) {
       return {
         classification: "known_complete",
         nativeSessionId: ref.nativeSessionId,
@@ -237,6 +237,19 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       };
     }
     const mapped = this.journal.dispatchNative(dispatchId);
+    if (!journaled && !mapped) {
+      return { classification: "never_started", nativeSessionId: ref.nativeSessionId, receipt: null };
+    }
+    if (journaled?.state === "intent" && !mapped) {
+      return { classification: "never_started", nativeSessionId: ref.nativeSessionId, receipt: null };
+    }
+    if (journaled && ["started", "dispatched"].includes(journaled.state)) {
+      return {
+        classification: "interrupted",
+        nativeSessionId: mapped ?? journaled.nativeId ?? ref.nativeSessionId,
+        receipt: { dispatchId, startMarker: journaled.startMarker ?? null },
+      };
+    }
     if (!mapped) {
       return { classification: "never_started", nativeSessionId: ref.nativeSessionId, receipt: null };
     }

@@ -31,6 +31,7 @@ import {
   patchSession,
   approveDirtyBaseline,
   pauseSession,
+  recoverSession,
   resumeSession,
   sendMessage,
   answerWorkflowRun,
@@ -346,6 +347,18 @@ export function SessionPage() {
     }
   }
 
+  async function recover(action: string) {
+    if (!session) return;
+    try {
+      const updated = await recoverSession(session.id, action, session.revision);
+      setSession(updated);
+      setError(null);
+    } catch (caught) {
+      const reason = (caught as Error & { reason?: string }).reason;
+      setError(reason ? `Recovery was rejected (${reason}).` : "Recovery was rejected.");
+    }
+  }
+
   const selected = decodeComposerSelection(modeChoice);
   const workflowSelected = selected?.kind === "workflow";
   const paramIssues = workflowSelected ? validateWorkflowParams(workflowInputs, workflowParams) : [];
@@ -643,6 +656,47 @@ export function SessionPage() {
                     </li>
                   ))}
                 </ul>
+              </div>
+            ) : null}
+            {session.recovery ? (
+              <div className="recovery-banner">
+                <p>
+                  Recovery needed: {session.recovery.classification}. The native or Git outcome is not safe to retry automatically.
+                  Exactly-once external side effects are not guaranteed.
+                </p>
+                {session.recovery.contextLoss ? (
+                  <p>A fresh native session would lose hidden context and cached tokens. The restored conversation is not identical.</p>
+                ) : null}
+                {session.recovery.handoff ? (
+                  <p>Fresh-session handoff was recorded. Send a new prompt only after reviewing the lost native context.</p>
+                ) : null}
+                <div className="row">
+                  {session.recovery.actions.includes("retry") ? (
+                    <button type="button" onClick={() => void recover("retry")}>
+                      Retry verified never started
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("reconcile") ? (
+                    <button type="button" onClick={() => void recover("reconcile")}>
+                      Reconcile
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("cancel") ? (
+                    <button type="button" onClick={() => void recover("cancel")}>
+                      Cancel recovery
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("skip") ? (
+                    <button type="button" onClick={() => void recover("skip")}>
+                      Skip with audit
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("handoff") ? (
+                    <button type="button" onClick={() => void recover("handoff")}>
+                      Fresh-session handoff
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
             {session.blockedReason === "dirty_baseline" ? (
@@ -1097,6 +1151,11 @@ export function SessionPage() {
           ) : null}
 
           <h2>Queue</h2>
+          {(queue?.recovering ?? []).map((item) => (
+            <p key={item.id} className="queue-item">
+              Recovering: {item.status} · {item.prompt ?? "pending prompt"} · {item.errorSummary ?? "needs recovery"}
+            </p>
+          ))}
           {queue?.active ? (
             <p className="queue-item">
               Active: {queue.active.status} · {queue.active.origin === "workflow" || queue.active.runId ? "generated" : "manual"} · {queue.active.prompt}

@@ -247,7 +247,7 @@ final class CommandQueue
         if ($recovery && ((int) $command['fencing_generation'] < $fence || (int) $command['attempts'] < $attempt)) {
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
         }
-        if (!in_array((string) $command['status'], ['claimed', 'running', 'queued'], true)) {
+        if (!in_array((string) $command['status'], ['claimed', 'running', 'queued', 'recovering'], true)) {
             if (in_array((string) $command['status'], ['succeeded', 'failed', 'rejected', 'cancelled'], true)) {
                 return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => true];
             }
@@ -408,11 +408,12 @@ final class CommandQueue
                 if (!is_array($row)) {
                     continue;
                 }
-                $turnLookup = $this->pdo->prepare('SELECT turn_id, session_id FROM commands WHERE id = :id');
+                $turnLookup = $this->pdo->prepare('SELECT turn_id, session_id, type FROM commands WHERE id = :id');
                 $turnLookup->execute(['id' => $row['id']]);
                 $commandMeta = $turnLookup->fetch();
                 $turnId = is_array($commandMeta) ? ($commandMeta['turn_id'] ?? null) : null;
                 $sessionId = is_array($commandMeta) ? ($commandMeta['session_id'] ?? null) : null;
+                $commandType = is_array($commandMeta) ? (string) ($commandMeta['type'] ?? '') : '';
                 $turnStatus = '';
                 if (is_string($turnId) && $turnId !== '') {
                     $waiting = $this->pdo->prepare('SELECT status FROM turns WHERE id = :id');
@@ -460,6 +461,36 @@ final class CommandQueue
                     }
                     continue;
                 }
+                if ($this->isNativeTurnType($commandType)) {
+                    $recover = $this->pdo->prepare(
+                        "UPDATE commands
+                         SET status = 'recovering', recovery_class = 'uncertain', lease_owner = NULL, lease_expires_at = NULL,
+                             revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                         WHERE id = :id AND status IN ('claimed', 'running')"
+                    );
+                    $recover->execute(['id' => $row['id']]);
+                    if ($recover->rowCount() === 1) {
+                        $this->changes->append('command', (string) $row['id'], (int) $row['revision'] + 1, 'recovering');
+                        if (is_string($turnId) && $turnId !== '') {
+                            $this->pdo->prepare(
+                                "UPDATE turns SET status = 'uncertain', error_summary = 'needs_recovery',
+                                     revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                                 WHERE id = :id AND status IN ('claimed', 'dispatching', 'running')"
+                            )->execute(['id' => $turnId]);
+                        }
+                        if (is_string($sessionId) && $sessionId !== '') {
+                            $this->pdo->prepare(
+                                "UPDATE sessions SET state = 'recovering', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                                 WHERE id = :id AND state <> 'paused'"
+                            )->execute(['id' => $sessionId]);
+                            $this->pdo->prepare(
+                                "UPDATE workflow_runs SET status = 'recovering', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                                 WHERE session_id = :session_id AND status IN ('queued', 'running', 'waiting_interaction', 'paused_user', 'recovering')"
+                            )->execute(['session_id' => $sessionId]);
+                        }
+                    }
+                    continue;
+                }
                 $update = $this->pdo->prepare(
                     "UPDATE commands
                      SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL,
@@ -502,7 +533,7 @@ final class CommandQueue
         }
         $active = $this->pdo->prepare(
             "SELECT 1 FROM commands
-             WHERE session_id = :session_id AND type IN ('session.turn', 'workflow.prompt') AND status IN ('claimed', 'running')
+             WHERE session_id = :session_id AND type IN ('session.turn', 'workflow.prompt') AND status IN ('claimed', 'running', 'recovering')
              LIMIT 1"
         );
         $active->execute(['session_id' => $sessionId]);
@@ -525,7 +556,7 @@ final class CommandQueue
         );
         $statement->execute(['id' => $turnId]);
         $status = $statement->fetchColumn();
-        return is_string($status) && in_array($status, ['queued', 'running', 'recovering'], true);
+        return is_string($status) && in_array($status, ['queued', 'running'], true);
     }
 
     /** @param array<string, mixed> $command */

@@ -13,9 +13,12 @@ import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
 import { placePlanInDirectory, previewWorkspaceFile } from "./workspace/plans.js";
-import { reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
+import { commandHasUnackedLocalEdits, reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
+import { remoteSha } from "./git/baseline.js";
 import { acquireProcessLock } from "./journal/lock.js";
+import { classifyDispatch, CrashWindowError, maybeCrash, requestedCrashWindow, shouldResend, type DispatchClass } from "./journal/recovery.js";
 import { WorkerJournal } from "./journal/sqlite.js";
+import { GrokAcpAdapter } from "./provider/grok-adapter.js";
 import { assertOwnedDirectory, assertPrivateDataDir } from "./security/paths.js";
 import { resolveWorkerSecret } from "./security/index.js";
 
@@ -100,8 +103,9 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     epoch = Number(started.epoch ?? 1);
     journal.setInstallation(config.workerId, epoch, "started");
     applyHeartbeat(started);
-    reconcileOrphanLocks(journal);
     reconcileLostReceipts(journal);
+    await recoverOpenDispatches(client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
+    reconcileOrphanLocks(journal);
     console.log(`worker start: epoch ${epoch}`);
     heartbeatTimer = setInterval(() => {
       if (stopping) return;
@@ -139,11 +143,13 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           suggestedPollMs = control.nextPollIntervalMs;
         }
         rememberControl(control, cancelledTurns, acceptedAnswers, journal);
+        await reconcileRequested(control, client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
         await flushOutbox(client, journal, epoch);
         if (config.fixtureAdapter) {
           const liveControl = await client.control(controlCursor);
           controlCursor = Number(liveControl.nextCursor ?? controlCursor);
           rememberControl(liveControl, cancelledTurns, acceptedAnswers, journal);
+          await reconcileRequested(liveControl, client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
         }
         if (Date.now() - lastInventoryAt >= 30000) {
           await client.inventory(scanWorkspace(workspaceRoot, journal));
@@ -242,36 +248,43 @@ async function runCommand(options: {
     }
     await options.client.reconcile(options.journal.completedReceipts(), options.epoch);
     await flushOutbox(options.client, options.journal, options.epoch);
+    options.journal.markGitReceiptAcked(options.command.id);
     return;
   }
-  if (existing?.state === "started") {
-    const event = {
-      eventId: existing.dispatchId,
-      commandId: options.command.id,
-      fencingGeneration: options.command.fencingGeneration,
-      attempt: options.command.attempt,
-      status: "failed",
-      result: { text: null, error: "ambiguous_dispatch", terminal: "uncertain", retryable: false },
-      receipt: { commandId: options.command.id, executed: true, reason: "ambiguous_dispatch" },
-    };
-    options.journal.finishDispatch(options.command.id, "uncertain", JSON.stringify(event));
-    options.journal.enqueueEvent(existing.dispatchId, event);
-    await flushOutbox(options.client, options.journal, options.epoch);
-    return;
+  if (existing && (existing.state === "started" || existing.state === "dispatched")) {
+    const classification = await classifyOpenDispatch(options.journal, existing, options.fixtureAdapter, options.grokAdapter);
+    if (!shouldResend(classification)) {
+      const receipt: Record<string, unknown> = {
+        commandId: options.command.id,
+        dispatchId: existing.dispatchId,
+        classification,
+      };
+      if (classification === "known_complete" && existing.receipt) {
+        receipt.event = JSON.parse(existing.receipt) as unknown;
+      }
+      await options.client.reconcile([receipt], options.epoch);
+      return;
+    }
   }
 
-  const dispatchId = randomUUID();
+  const dispatchId = existing?.dispatchId && existing.state === "intent" ? existing.dispatchId : randomUUID();
   const scope = typeof options.command.payload.folderId === "string" ? options.command.payload.folderId : "workspace";
-  options.journal.startDispatch({
-    commandId: options.command.id,
-    dispatchId,
-    attempt: options.command.attempt,
-    fence: options.command.fencingGeneration,
-    scope,
-    state: "started",
-    receipt: null,
-  });
-  await options.client.renew(options.command.id, options.command.fencingGeneration);
+  const sessionId = typeof options.command.payload.sessionId === "string" ? options.command.payload.sessionId : "";
+  try {
+    options.journal.startDispatch({
+      commandId: options.command.id,
+      dispatchId,
+      attempt: options.command.attempt,
+      fence: options.command.fencingGeneration,
+      scope,
+      state: "intent",
+      receipt: null,
+      sessionId,
+      startMarker: `intent:${dispatchId}`,
+    });
+    maybeCrash("before_dispatch", process.env, options.command.payload ?? {});
+    options.journal.markDispatchState(options.command.id, "started", { startMarker: `started:${dispatchId}` });
+    await options.client.renew(options.command.id, options.command.fencingGeneration);
 
   let executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown>; folders?: unknown };
   if (isNativeTurn(options.command.type)) {
@@ -353,6 +366,9 @@ async function runCommand(options: {
         await flushOutbox(options.client, options.journal, options.epoch);
         return;
       }
+      options.journal.markDispatchState(options.command.id, "dispatched", { nativeId: `fixture:${options.command.id}` });
+      options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
+      maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
       const turn = await runFixtureTurn({
         commandId: options.command.id,
         turnId,
@@ -365,7 +381,25 @@ async function runCommand(options: {
         model: typeof options.command.payload.model === "string" ? options.command.payload.model : "fixture",
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+      if (requestedCrashWindow(process.env, options.command.payload ?? {}) === "after_commit") {
+        options.journal.rememberGitReceipt({
+          commandId: options.command.id,
+          identity: "fixture",
+          branch: "fixture",
+          baselineHead: "fixture",
+          resultingHead: "fixture",
+          outcome: "no-op",
+          success: true,
+          pushed: false,
+          pushSha: null,
+        });
+        executed = {
+          ...executed,
+          result: { ...executed.result, gitSummary: { repos: [{ identity: "fixture", outcome: "no-op" }] } },
+        };
+      }
     } else if (options.grokAdapter === SIGNED_OFF_ADAPTER) {
+      options.journal.markDispatchState(options.command.id, "dispatched");
       const turn = await runProductionTurn({
         commandId: options.command.id,
         turnId,
@@ -397,6 +431,9 @@ async function runCommand(options: {
             const key = interactionAnswerKey(nativeSessionId, nativeRequestId);
             const stored = options.acceptedAnswers.get(key);
             if (!stored) return undefined;
+            if (options.journal.interactionIsStale(options.command.id, nativeSessionId, nativeRequestId)) {
+              return undefined;
+            }
             const epoch = typeof stored.epoch === "number" ? stored.epoch : 0;
             const attempt = typeof stored.attempt === "number" ? stored.attempt : 0;
             if ((epoch !== 0 && epoch !== options.epoch) || (attempt !== 0 && attempt !== options.command.attempt)) {
@@ -415,6 +452,10 @@ async function runCommand(options: {
         },
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+      options.journal.markDispatchState(options.command.id, "dispatched", {
+        nativeId: typeof turn.result.nativeId === "string" ? turn.result.nativeId : undefined,
+      });
+      maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
     } else {
       executed = {
         status: "failed",
@@ -468,9 +509,20 @@ async function runCommand(options: {
     result: executed.result,
     receipt: executed.receipt,
   };
+  if (executed.result.gitSummary) {
+    maybeCrash("after_commit", process.env, options.command.payload ?? {});
+  }
   options.journal.finishDispatch(options.command.id, executed.status, JSON.stringify(event));
   options.journal.enqueueEvent(dispatchId, event);
+  maybeCrash("before_ack", process.env, options.command.payload ?? {});
   await flushOutbox(options.client, options.journal, options.epoch);
+  options.journal.markGitReceiptAcked(options.command.id);
+  } catch (error) {
+    if (error instanceof CrashWindowError) {
+      return;
+    }
+    throw error;
+  }
 }
 
 async function flushOutbox(client: ControlPlaneClient, journal: WorkerJournal, epoch: number): Promise<void> {
@@ -516,11 +568,138 @@ function receiptBatches(receipts: Array<Record<string, unknown>>, maxBytes = 480
 }
 
 async function reconcile(client: ControlPlaneClient, journal: WorkerJournal, epoch: number): Promise<void> {
-  const receipts = journal.completedReceipts();
+  const receipts = [...journal.completedReceipts(), ...unmatchedGitReceipts(journal)];
   for (const batch of receiptBatches(receipts)) {
-    await client.reconcile(batch, epoch);
+    const response = await client.reconcile(batch, epoch);
+    const resolved = Array.isArray(response.resolved) ? response.resolved : [];
+    for (const item of resolved) {
+      if (item && typeof item === "object" && (item as { hasReceipt?: unknown }).hasReceipt === true && typeof (item as { commandId?: unknown }).commandId === "string") {
+        journal.markGitReceiptAcked((item as { commandId: string }).commandId);
+      }
+    }
   }
   await flushOutbox(client, journal, epoch);
+}
+
+async function recoverOpenDispatches(
+  client: ControlPlaneClient,
+  journal: WorkerJournal,
+  epoch: number,
+  fixtureAdapter: boolean,
+  grokAdapter: string,
+): Promise<void> {
+  const open = journal.openDispatches();
+  if (open.length === 0) return;
+    const receipts = [];
+    for (const dispatch of open) {
+      const classification = await classifyOpenDispatch(journal, dispatch, fixtureAdapter, grokAdapter);
+      journal.markDispatchState(dispatch.commandId, dispatch.state, { classification });
+      const receipt: Record<string, unknown> = {
+        commandId: dispatch.commandId,
+        dispatchId: dispatch.dispatchId,
+        classification,
+      };
+      if (classification === "known_complete" && dispatch.receipt) {
+        receipt.event = JSON.parse(dispatch.receipt) as unknown;
+      }
+      receipts.push(receipt);
+    }
+  await client.reconcile(receipts, epoch);
+}
+
+async function classifyOpenDispatch(
+  journal: WorkerJournal,
+  dispatch: { commandId: string; dispatchId: string; state: string; nativeId?: string | null; receipt: string | null },
+  fixtureAdapter: boolean,
+  grokAdapter: string,
+): Promise<DispatchClass> {
+  let inspect: DispatchClass | null = null;
+  const nativeId = dispatch.nativeId ?? journal.dispatchNative(dispatch.dispatchId);
+  if (!fixtureAdapter && grokAdapter === SIGNED_OFF_ADAPTER && nativeId) {
+    const adapter = new GrokAcpAdapter(journal);
+    const inspected = await adapter.inspectTurn({
+      appSessionId: dispatch.commandId,
+      nativeSessionId: nativeId,
+      adapterVersion: "2.0.21",
+      authIdentityRef: "cached-grok-login",
+    }, dispatch.dispatchId);
+    inspect = inspected.classification;
+  }
+  const gitReceipts = journal.listGitReceipts().filter((item) => item.commandId === dispatch.commandId);
+  const unmatchedRemote = gitReceipts.some((item) => {
+    const receipt = item.receipt;
+    if (receipt.pushed !== true || typeof receipt.pushSha !== "string" || typeof receipt.workTree !== "string") return false;
+    const remote = typeof receipt.remote === "string" ? receipt.remote : "origin";
+    const branch = typeof receipt.branch === "string" ? receipt.branch : "";
+    const sha = remoteSha(receipt.workTree, remote, branch);
+    return sha !== null && sha !== receipt.pushSha;
+  });
+  return classifyDispatch({
+    journalState: dispatch.state,
+    hasNativeId: Boolean(nativeId),
+    hasTerminalReceipt: Boolean(dispatch.receipt),
+    inspect,
+    gitReceiptWithoutServerAck: gitReceipts.some((item) => !item.acked) && dispatch.state !== "intent",
+    unmatchedRemoteRef: unmatchedRemote,
+    localEditsWithoutReceipt: commandHasUnackedLocalEdits(journal, dispatch.commandId),
+  });
+}
+
+function unmatchedGitReceipts(journal: WorkerJournal): Array<Record<string, unknown>> {
+  return journal.listGitReceipts()
+    .filter((item) => !item.acked)
+    .map((item) => {
+      const dispatch = journal.getDispatch(item.commandId);
+      const receipt: Record<string, unknown> = {
+        commandId: item.commandId,
+        dispatchId: dispatch?.dispatchId,
+        classification: dispatch?.receipt ? "known_complete" : "uncertain",
+        gitSummary: { repos: [item.receipt] },
+      };
+      if (dispatch?.receipt) {
+        receipt.event = JSON.parse(dispatch.receipt) as unknown;
+      }
+      return receipt;
+    });
+}
+
+async function reconcileRequested(
+  control: Record<string, unknown>,
+  client: ControlPlaneClient,
+  journal: WorkerJournal,
+  epoch: number,
+  fixtureAdapter: boolean,
+  grokAdapter: string,
+): Promise<void> {
+  const messages = Array.isArray(control.messages) ? control.messages : [];
+  const receipts: Array<Record<string, unknown>> = [];
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    const item = message as { kind?: unknown; payload?: unknown };
+    if (item.kind !== "reconcile" || !item.payload || typeof item.payload !== "object") continue;
+    const commandId = (item.payload as { commandId?: unknown }).commandId;
+    if (typeof commandId !== "string" || commandId === "") continue;
+    const dispatch = journal.getDispatch(commandId);
+    if (!dispatch) {
+      receipts.push({ commandId, classification: "uncertain" });
+      continue;
+    }
+    const classification = dispatch.receipt
+      ? "known_complete"
+      : await classifyOpenDispatch(journal, dispatch, fixtureAdapter, grokAdapter);
+    const receipt: Record<string, unknown> = {
+      commandId,
+      dispatchId: dispatch.dispatchId,
+      classification,
+    };
+    if (classification === "known_complete" && dispatch.receipt) {
+      receipt.event = JSON.parse(dispatch.receipt) as unknown;
+    }
+    receipts.push(receipt);
+  }
+  if (receipts.length > 0) {
+    await client.reconcile(receipts, epoch);
+  }
 }
 
 function rememberControl(
@@ -535,6 +714,14 @@ function rememberControl(
     const item = message as { kind?: unknown; turnId?: unknown; sessionId?: unknown; payload?: unknown };
     if (item.kind === "cancel" && typeof item.turnId === "string") {
       cancelledTurns.add(item.turnId);
+    }
+    if (item.kind === "handoff" && journal) {
+      const sessionId = typeof item.sessionId === "string"
+        ? item.sessionId
+        : (item.payload && typeof item.payload === "object" && typeof (item.payload as { sessionId?: unknown }).sessionId === "string"
+          ? (item.payload as { sessionId: string }).sessionId
+          : "");
+      if (sessionId !== "") journal.forgetNativeSession(sessionId);
     }
     if (item.kind === "approve_dirty_baseline" && journal) {
       const sessionId = typeof item.sessionId === "string"
@@ -555,6 +742,12 @@ function rememberControl(
       };
       if (typeof payload.nativeRequestId === "string" && payload.answer && typeof payload.answer === "object") {
         const nativeSessionId = typeof payload.nativeSessionId === "string" ? payload.nativeSessionId : "";
+        const commandId = typeof (payload as { commandId?: unknown }).commandId === "string"
+          ? (payload as { commandId: string }).commandId
+          : "";
+        if (journal?.interactionIsStale(commandId, nativeSessionId, payload.nativeRequestId)) {
+          continue;
+        }
         acceptedAnswers.set(interactionAnswerKey(nativeSessionId, payload.nativeRequestId), {
           nativeRequestId: payload.nativeRequestId,
           nativeSessionId,

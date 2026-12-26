@@ -57,9 +57,10 @@ export function reconcileOrphanLocks(journal: WorkerJournal): { released: string
       continue;
     }
     const dispatch = journal.getDispatch(lock.commandId);
-    const inFlight = dispatch?.state === "started";
+    const inFlight = dispatch?.state === "started" || dispatch?.state === "intent" || dispatch?.state === "dispatched";
     const dirtyInFlight = inFlight && baselineStillDirty(journal, lock.identity, lock.commandId);
-    if (dirtyInFlight) {
+    const unackedReceipt = journal.listGitReceipts().some((item) => item.commandId === lock.commandId && item.identity === lock.identity && !item.acked);
+    if (dirtyInFlight || unackedReceipt) {
       journal.markRepoLockOrphan(lock.identity);
       kept.push(lock.identity);
       continue;
@@ -109,6 +110,12 @@ function rollback(journal: WorkerJournal, identities: string[], commandId: strin
     if (held.get(identity) === commandId) held.delete(identity);
     journal.releaseRepoLock(identity);
   }
+}
+
+export function commandHasUnackedLocalEdits(journal: WorkerJournal, commandId: string): boolean {
+  const acked = journal.listGitReceipts().some((item) => item.commandId === commandId && item.acked);
+  if (acked) return false;
+  return journal.listRepoLocks().some((lock) => lock.commandId === commandId && baselineStillDirty(journal, lock.identity, commandId));
 }
 
 function baselineStillDirty(journal: WorkerJournal, identity: string, commandId: string): boolean {

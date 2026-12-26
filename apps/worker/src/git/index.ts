@@ -24,7 +24,7 @@ export {
   parseGitPushTarget,
   permissionAnswerAllowsGit,
 } from "./policy.js";
-export { acquireRepoLocks, releaseRepoLocks, reconcileOrphanLocks, sortedIdentities } from "./locks.js";
+export { acquireRepoLocks, releaseRepoLocks, reconcileOrphanLocks, sortedIdentities, commandHasUnackedLocalEdits } from "./locks.js";
 export { discoverScopedRepos, type ScopedGitRepo } from "./discover.js";
 export { safeStageAndCommit, safePush, denyDestructiveGit } from "./ops.js";
 export {

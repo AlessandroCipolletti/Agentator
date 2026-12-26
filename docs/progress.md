@@ -2980,3 +2980,140 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 24 until the owner accepts this combined Steps 20–23 control-pass receipt.
 
+## Step 24 — Crash-safe journal, lease and dispatch reconciliation — 2026-12-26
+
+Status: **PASS**
+
+The local journal now records dispatch intent before native send, keeps the outbox until PHP acknowledges the normalized result, and replays a completed receipt once. Worker startup increments the epoch, reconciles open dispatches from the previous epoch, and only then claims new work. Native lease expiry marks the turn recovering instead of requeueing a possible in-flight prompt. `inspectTurn` classifies never started, known complete, active, interrupted, and uncertain. Ambiguous native or Git outcomes stay recovering for owner review. Recovery actions are explicit. A fresh-session handoff clears the native session ref and discloses context loss. Exactly-once external side effects are not guaranteed.
+
+### What changed
+
+- Journal writes `intent` before send, then `started` / `dispatched` with dispatch id, attempt, fence, native id, and start marker.
+- Outbox replay remains idempotent by installation plus event id. Duplicate recovered results do not create a second visible message.
+- `POST /worker/reconcile` accepts receipt-backed recovery, requeues only `never_started`, and keeps interrupted or uncertain claims recovering.
+- Stale fences cannot post ordinary events. Recovering sessions refuse new claims. Pending queued jobs stay listed.
+- Git receipts stay unacked until PHP accepts them. Orphan locks are not released before that acknowledgement. A mismatched remote ref is uncertain. No blind retry and no force push.
+- Fixture crash windows: `before_dispatch`, `after_dispatch`, `after_commit`, `before_ack`.
+- Session projection exposes recovery classification and owner actions: retry only when never started, reconcile, cancel, audited skip, and fresh-session handoff when resume is impossible.
+- Schema version is 16 after `commands.recovery_class` and `commands.dispatch_id`.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| Journal before native dispatch | PASS | Runtime writes journal intent before `sendTurn`. Crash before dispatch leaves `intent` and classifies `never_started`. |
+| Outbox replay and duplicate events | PASS | Worker crash test keeps one outbox row after duplicate enqueue. PHP recovery test: duplicate recovered result creates one assistant message. |
+| Epoch and fence recovery before new claims | PASS | Startup calls `recoverOpenDispatches` before the claim loop. Expired native lease becomes `recovering`. Recovering session claim returns no command. Stale fence event is rejected. |
+| Five dispatch classifications | PASS | Worker classification test and `inspectTurn` cover never started, known complete, active, interrupted, and uncertain. |
+| Four fault windows | PASS | Fixture hooks and journal tests cover before dispatch, after dispatch, after local commit, and after final result before PHP ack. |
+| Git receipt and orphan lock | PASS | Receipt prevents a second commit path. Orphan lock stays until the receipt is acknowledged. |
+| Duplicate worker / stale fence | PASS | Existing process lock still refuses a second worker. Stale fence cannot change the recovered command. |
+| Recovery UI and pending jobs | PASS | Session projection shows recovering and uncertain. Retry is refused unless never started. Skip is cancelled, not success. Pending jobs remain listed. Source tests cover the recovery banner and context-loss disclosure. |
+| Fresh-session handoff | PASS | Handoff clears `native_session_ref` and keeps the context-loss disclosure. Identical native context is not claimed. |
+| No exactly-once promise | PASS | Architecture, security notes, and recovery UI state that exactly-once external side effects are not guaranteed. |
+| A17 partial | PASS | Lost ack replay, second-claim refusal, lease recovery, and receipt reconciliation are covered. Full A11–A17 remains Step 26. |
+| Auto Plan | PASS | Live Auto Plan count is 0. |
+
+### Commands
+
+- `pnpm lint`
+- `pnpm typecheck` via package scripts
+- `pnpm --filter @agentator/worker test` — 63 passed
+- `pnpm --filter @agentator/web test` — 18 passed
+- `php apps/server/bin/test.php` — passed, including RecoveryTest
+- `pnpm test` and `pnpm build`
+- `node tests/e2e/worker.mjs` and `node tests/e2e/turns.mjs`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite. Schema after migrate is `20261226_0016_dispatch_recovery`.
+
+### Limitations
+
+- Real Grok interrupt / dropped-ack proof was not run. Fixture and API evidence cover the crash windows. Native resume of an in-flight ACP turn remains unproven after worker death.
+- Overnight interaction replay remains Step 25.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Real provider interrupt or dropped native ack
+- Physical iPhone UI
+- Full A11–A17 regression (Step 26)
+- Overnight waiting and answer replay (Step 25)
+
+### Next
+
+Wait for the owner. Do not start Step 25 until the owner requests it.
+
+## Step 24 control pass — 2026-12-26
+
+Status: **PASS**
+
+The Step 24 implementation covered the crash windows, but several recovery paths were incomplete. This pass closed those gaps without starting Step 25.
+
+### What changed
+
+- `POST /sessions/:id/recover` now receives `RecoveryService`. The first HTTP recover call had been reaching an undefined service.
+- Owner reconcile enqueues a `reconcile` control message. The worker inspects the journal and posts `/worker/reconcile`. The browser does not call the provider.
+- Fresh-session handoff enqueues a `handoff` control message. The worker drops the native-session mapping so the next prompt cannot silently resume the old conversation.
+- A current fence may still post the original result while the command is recovering. A stale fence remains rejected.
+- The queue projection lists the recovering turn and still lists later pending jobs. Session UI shows that recovering row.
+- Startup and owner reconcile post the journal event when classification is `known_complete`. Unacked Git receipts include that event when the journal has a terminal receipt.
+- An `active` classification on a still claimed or running command does not mark the turn recovering.
+- Local file edits without an accepted receipt classify as uncertain. The worker does not stage, reset, or clean.
+- A stale journal approval is not re-delivered. Interaction answers now carry `commandId` so the scoped journal key can be checked.
+- Fixture `after_commit` writes a local Git receipt before the crash window, without a second commit.
+- Schema version is 17 after a unique `commands.dispatch_id`. Multiple `NULL` dispatch ids remain allowed.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| Journal before native dispatch | PASS | Runtime still writes intent before send. Crash before dispatch remains `never_started`. |
+| Outbox replay and duplicate events | PASS | RecoveryTest: duplicate recovered result creates one assistant message. Reconcile with a valid receipt is idempotent. |
+| Epoch and fence recovery before new claims | PASS | Startup still reconciles before claims. Recovering session claim returns no command. Stale fence is rejected. Current fence can complete a recovering command. |
+| Five dispatch classifications | PASS | Worker classification test still covers never started, known complete, active, interrupted, and uncertain. Local edits without a receipt are uncertain. |
+| Four fault windows | PASS | Fixture hooks remain in runtime, including `after_commit` with a local Git receipt. Journal tests cover the four windows. |
+| Git receipt and orphan lock | PASS | Orphan lock stays until the receipt is acknowledged. Unacked Git receipts now carry the journal event when one exists. |
+| Recovery UI and pending jobs | PASS | Queue projection lists the recovering turn and later pending jobs. Source tests cover the recovery banner, recovering row, and context-loss disclosure. |
+| Owner reconcile and handoff | PASS | Reconcile and handoff enqueue worker control messages. HTTP recover succeeds for the owning workspace. Handoff clears `native_session_ref` and the worker mapping. |
+| Stale approval | PASS | Journal test marks the interaction stale. Runtime refuses to re-deliver a stale answer. |
+| Unique dispatch ids | PASS | Duplicate `dispatch_id` update is rejected. Schema is `20261226_0017_dispatch_id_unique`. |
+| No exactly-once promise | PASS | Architecture, security notes, and recovery UI still state that exactly-once external side effects are not guaranteed. |
+| Auto Plan | PASS | Live Auto Plan count is 0. |
+
+### Commands
+
+- `pnpm lint`
+- `pnpm typecheck`
+- `pnpm --filter @agentator/worker test` — 64 passed
+- `pnpm --filter @agentator/web test` — 18 passed
+- `php apps/server/bin/test.php` — passed, including RecoveryTest HTTP recover
+- `pnpm test` and `pnpm build`
+- `node tests/e2e/worker.mjs` and `node tests/e2e/turns.mjs`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite. Schema after migrate is `20261226_0017_dispatch_id_unique`.
+
+### Limitations
+
+- Real Grok interrupt / dropped-ack proof was not run. Fixture and API evidence cover the crash windows. Native resume of an in-flight ACP turn remains unproven after worker death.
+- Overnight interaction replay remains Step 25.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Real provider interrupt or dropped native ack
+- Physical iPhone UI
+- Full A11–A17 regression (Step 26)
+- Overnight waiting and answer replay (Step 25)
+
+### Next
+
+Wait for the owner. Do not start Step 25 until the owner requests it.
+

@@ -1,5 +1,7 @@
 # Security notes
 
+Step 24 keeps recovery fail-closed. Browser cookies cannot post worker reconcile events. A stale fence or stale epoch is rejected and audited. Ambiguous native or Git side effects are not retried automatically. Skip is audited and is not stored as success. A stale approval is not replayed. Fresh-session handoff drops the worker native-session mapping and does not claim identical native context. Owner reconcile enqueues a worker inspect and does not call the provider. Exactly-once external side effects are not guaranteed.
+
 Step 23 keeps nested workflow authoring on the form builder. There is still no eval or user script. Unknown loop totals stay labeled unknown. A changed frozen plan hash pauses or fails the visible queue and does not substitute another file. Session GET exposes the attachment-ask decision so the owner can fail the run. Migrate and boot still insert no workflow definitions and no Auto Plan seed.
 
 Step 22 evaluates workflow expressions as a bounded AST. There is no eval, user script, shell template, or model scheduling call. Unknown variables, invalid types, modulo zero, and failed materialization pause the run visibly. Caps pause the run, and resume may apply an authorized cap adjustment. Secrets stay out of workflow variables. Attachment reread refreshes the same path only and records the revision plus the refreshed hash and size.

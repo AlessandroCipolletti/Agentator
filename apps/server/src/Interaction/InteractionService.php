@@ -288,6 +288,7 @@ final class InteractionService
             }
             $this->insertControl((string) $row['worker_id'], (string) $row['session_id'], (string) $row['turn_id'], 'interaction_answer', [
                 'interactionId' => $id,
+                'commandId' => $row['command_id'],
                 'nativeRequestId' => $row['native_request_id'],
                 'nativeSessionId' => $row['native_session_id'],
                 'kind' => $row['kind'],

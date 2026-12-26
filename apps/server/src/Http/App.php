@@ -22,6 +22,7 @@ use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\CommandQueue;
+use Agentator\Server\Queue\RecoveryService;
 use Agentator\Server\Session\CapabilityCatalogue;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
@@ -113,6 +114,7 @@ final class App
         $projects = new ProjectService($pdo, $changes, $inventory);
         $conversations = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
         $turns = new TurnService($pdo, $changes);
+        $recovery = new RecoveryService($pdo, $changes, $queue, $turns);
         $capabilities = new CapabilityCatalogue($pdo, $changes);
         $interactions = new InteractionService($pdo, $changes);
         $previews = new PlanPreviewService($pdo, $changes);
@@ -144,7 +146,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews, $runs);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews, $runs, $recovery);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -184,7 +186,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $runs, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -281,6 +283,7 @@ final class App
         InteractionService $interactions,
         PlanPreviewService $previews,
         WorkflowRunService $runs,
+        RecoveryService $recovery,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -444,7 +447,7 @@ final class App
         if ($method === 'POST' && $path === '/api/v1/worker/reconcile') {
             $receipts = isset($parsed['receipts']) && is_array($parsed['receipts']) ? $parsed['receipts'] : [];
             $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
-            $resolved = $queue->reconcile($workerId, $epoch, $receipts);
+            $resolved = $recovery->applyWorkerReconcile($workerId, $epoch, $receipts);
             foreach ($receipts as $receipt) {
                 if (!is_array($receipt) || !isset($receipt['event']) || !is_array($receipt['event'])) {
                     continue;
@@ -500,6 +503,7 @@ final class App
         InboxService $inbox,
         WorkflowService $workflows,
         WorkflowRunService $runs,
+        RecoveryService $recovery,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -742,6 +746,7 @@ final class App
                 $audit,
                 $turns,
                 $runs,
+                $recovery,
             );
             if ($handled !== null) {
                 return $handled;
@@ -786,6 +791,7 @@ final class App
         AuditLog $audit,
         TurnService $turns,
         WorkflowRunService $runs,
+        RecoveryService $recovery,
     ): ?ApiResult {
         try {
             if ($method === 'GET' && $path === '/api/v1/projects') {
@@ -840,7 +846,7 @@ final class App
                     return new ApiResult(Envelope::success($turns->projection($updated), $requestId), 200, $requestId);
                 }
             }
-            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline)$#', $path, $matches) === 1) {
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline|recover)$#', $path, $matches) === 1) {
                 $session = $conversations->get($matches[1]);
                 if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
@@ -882,6 +888,27 @@ final class App
                 }
                 if ($method === 'GET' && $action === 'queue') {
                     return new ApiResult(Envelope::success($turns->queue($matches[1]), $requestId), 200, $requestId);
+                }
+                if ($method === 'POST' && $action === 'recover') {
+                    try {
+                        $recovery->applyOwnerAction($session, $parsed);
+                    } catch (\InvalidArgumentException $error) {
+                        $reason = $error->getMessage();
+                        if ($reason === 'expected_revision') {
+                            return Envelope::failure('invalid', 'expectedSessionRevision is required', false, $requestId);
+                        }
+                        return Envelope::failure('invalid', 'Recovery action is not available', false, $requestId, [
+                            'reason' => $reason,
+                        ]);
+                    } catch (\RuntimeException $error) {
+                        return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                    }
+                    $fresh = $conversations->get($matches[1]) ?? $session;
+                    $updated = $turns->projection($fresh);
+                    $audit->record('session_recover', 'owner', 'ok', 'session', $matches[1], [
+                        'action' => is_string($parsed['action'] ?? null) ? $parsed['action'] : '',
+                    ]);
+                    return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
                 }
                 if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel', 'approve-dirty-baseline'], true)) {
                     if (!isset($parsed['expectedSessionRevision']) && !isset($parsed['expectedRevision'])) {
