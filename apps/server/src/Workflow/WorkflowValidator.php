@@ -682,11 +682,11 @@ final class WorkflowValidator
                 'id', 'type', 'label', 'description', 'template', 'nativeMode', 'model', 'speed', 'effort',
                 'attachments', 'includeUserAttachments', 'saveResultAs', 'resultType', 'expectedArtifacts',
                 'acceptanceRequired', 'timeoutMs', 'retryPolicy', 'waitForUser', 'requirePlanReview',
-                'requireApprovalBeforeNext', 'autoProgress',
+                'requireApprovalBeforeNext', 'autoProgress', 'planDirectory', 'attachmentChangePolicy',
             ],
             'discover_files' => [
                 'id', 'type', 'label', 'description', 'root', 'glob', 'sort', 'saveAs', 'minItems', 'maxItems',
-                'requireContiguousIndex',
+                'requireContiguousIndex', 'exclude', 'runDirectory', 'masterBasename',
             ],
             'set_variable' => ['id', 'type', 'label', 'description', 'name', 'value'],
             'for_each' => ['id', 'type', 'label', 'description', 'items', 'itemVar', 'blocks', 'maxItems', 'exportVars'],
@@ -856,6 +856,12 @@ final class WorkflowValidator
                         self::optionalBool($block[$flag], $path . '.' . $flag, $errors);
                     }
                 }
+                if (array_key_exists('planDirectory', $block) && (!is_string($block['planDirectory']) || $block['planDirectory'] === '' || strlen($block['planDirectory']) > 191 || str_contains($block['planDirectory'], '..') || str_starts_with($block['planDirectory'], '/') || str_contains($block['planDirectory'], '\\'))) {
+                    $errors[] = self::issue($path . '.planDirectory', 'invalid', 'Plan directory is invalid');
+                }
+                if (array_key_exists('attachmentChangePolicy', $block) && !in_array($block['attachmentChangePolicy'], ['fail', 'ask'], true)) {
+                    $errors[] = self::issue($path . '.attachmentChangePolicy', 'invalid', 'Attachment change policy must be fail or ask');
+                }
                 if (array_key_exists('expectedArtifacts', $block)) {
                     if (!is_array($block['expectedArtifacts']) || !array_is_list($block['expectedArtifacts']) || count($block['expectedArtifacts']) > 16) {
                         $errors[] = self::issue($path . '.expectedArtifacts', 'invalid', 'Expected artifacts must be a bounded array');
@@ -917,6 +923,26 @@ final class WorkflowValidator
                 }
                 if (isset($block['sort']) && !in_array($block['sort'], ['natural', 'name', 'numeric'], true)) {
                     $errors[] = self::issue($path . '.sort', 'invalid', 'Discovery sort is invalid');
+                }
+                if (is_string($glob) && in_array(trim($glob), ['*', '**', '**/*', '*.*'], true)) {
+                    $errors[] = self::issue($path . '.glob', 'unbounded_glob', 'Discovery glob is unbounded');
+                }
+                if (array_key_exists('exclude', $block)) {
+                    if (!is_array($block['exclude']) || !array_is_list($block['exclude']) || count($block['exclude']) > 32) {
+                        $errors[] = self::issue($path . '.exclude', 'invalid', 'Exclude patterns must be a bounded array');
+                    } else {
+                        foreach ($block['exclude'] as $excludeIndex => $item) {
+                            if (!is_string($item) || $item === '' || strlen($item) > 128 || str_contains($item, '..') || str_starts_with($item, '/')) {
+                                $errors[] = self::issue($path . '.exclude[' . $excludeIndex . ']', 'invalid', 'Exclude pattern is invalid');
+                            }
+                        }
+                    }
+                }
+                if (array_key_exists('runDirectory', $block) && (!is_string($block['runDirectory']) || $block['runDirectory'] === '' || strlen($block['runDirectory']) > 191 || str_contains($block['runDirectory'], '..') || str_starts_with($block['runDirectory'], '/') || str_contains($block['runDirectory'], '\\'))) {
+                    $errors[] = self::issue($path . '.runDirectory', 'invalid', 'Run directory is invalid');
+                }
+                if (array_key_exists('masterBasename', $block) && (!is_string($block['masterBasename']) || $block['masterBasename'] === '' || strlen($block['masterBasename']) > 191 || str_contains($block['masterBasename'], '/') || str_contains($block['masterBasename'], '..'))) {
+                    $errors[] = self::issue($path . '.masterBasename', 'invalid', 'Master plan basename is invalid');
                 }
                 self::assignName(self::requireIdent($block['saveAs'] ?? null, $path . '.saveAs', $errors, 'Discovery variable'), $scope, $path . '.saveAs', $errors, 'refArray');
                 foreach (['minItems', 'maxItems'] as $bound) {

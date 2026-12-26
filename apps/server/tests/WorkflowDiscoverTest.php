@@ -1,0 +1,351 @@
+<?php
+
+declare(strict_types=1);
+
+use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Http\Config;
+use Agentator\Server\Persistence\Database;
+use Agentator\Server\Persistence\Migrator;
+use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Queue\CommandQueue;
+use Agentator\Server\Session\ConversationService;
+use Agentator\Server\Session\TurnService;
+use Agentator\Server\Workflow\WorkflowRunService;
+use Agentator\Server\Workflow\WorkflowService;
+use Agentator\Server\Workspace\InventoryService;
+use Agentator\Server\Workspace\ProjectService;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+if (!isset($failures)) {
+    $failures = 0;
+}
+
+if (!function_exists('expect')) {
+    function expect(bool $condition, string $message): void
+    {
+        global $failures;
+        if ($condition) {
+            echo "PASS {$message}\n";
+            return;
+        }
+        $failures++;
+        echo "FAIL {$message}\n";
+    }
+}
+
+$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+if (!$config->isValid()) {
+    expect(false, 'workflow discover tests require a valid local .env');
+    return;
+}
+
+$pdo = Database::connect($config);
+$migrator = new Migrator($pdo, $root . '/migrations');
+$migrator->migrate();
+expect($migrator->currentVersion() === '20261226_0014_workflow_dispatch', 'discover tests use the current schema');
+
+$workers = new WorkerAuth($pdo);
+$enrolled = $workers->enroll('Workflow discover test worker', '0.0.0');
+$worker = $workers->authenticate([
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+]);
+$workerId = (string) $worker['id'];
+$workers->heartbeat($worker, [
+    'start' => true,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$worker = $workers->authenticate([
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+]) ?? $worker;
+$changes = new ChangeLog($pdo);
+$queue = new CommandQueue($pdo, $changes);
+$inventory = new InventoryService($pdo, $changes);
+$queue->ensureWorkspace($workerId);
+$workspaceId = $inventory->workspaceId($workerId);
+$inventory->publish($workerId, [[
+    'stableRootId' => substr(hash('sha256', $enrolled['id'] . 'DiscoverRepo'), 0, 32),
+    'relativePath' => 'DiscoverRepo',
+    'status' => 'available',
+]]);
+$projects = new ProjectService($pdo, $changes, $inventory);
+$sessions = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
+$turns = new TurnService($pdo, $changes);
+$workflows = new WorkflowService($pdo, $changes);
+$runs = new WorkflowRunService($pdo, $changes, $turns);
+$suffix = substr($enrolled['id'], 0, 8);
+
+$publish = static function (string $name, array $program) use ($workflows): array {
+    $created = $workflows->create(['name' => $name, 'draft' => $program]);
+    return $workflows->patch($created['id'], ['expectedRevision' => 1, 'publish' => true, 'draft' => $program]);
+};
+
+$startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {
+    $fresh = $sessions->get($session['id']) ?? $session;
+    return [
+        'text' => $text,
+        'selection' => [
+            'kind' => 'workflow',
+            'definitionId' => $definition['id'],
+            'version' => $definition['currentVersion'],
+            'inputs' => [],
+        ],
+        'model' => ['id' => 'fixture', 'speed' => 'standard'],
+        'attachmentIds' => [],
+        'clientMessageId' => $clientId,
+        'expectedSessionRevision' => $fresh['revision'],
+    ];
+};
+
+$claimFor = static function (string $sessionId) use ($queue, $workerId, $worker): ?array {
+    $claimed = $queue->claim($workerId, (int) $worker['epoch'], 4);
+    foreach ($claimed as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $sessionId) {
+            return $command;
+        }
+    }
+    return null;
+};
+
+$finishDiscover = static function (array $command, string $status, string $eventId, array $result) use ($queue, $runs, $workerId, $worker): array {
+    $event = [
+        'eventId' => $eventId,
+        'commandId' => $command['id'],
+        'fencingGeneration' => $command['fencingGeneration'],
+        'attempt' => $command['attempt'],
+        'status' => $status,
+        'result' => $result,
+        'receipt' => ['executed' => $status === 'succeeded'],
+    ];
+    $accepted = $queue->acceptEvent($workerId, (int) $worker['epoch'], $event);
+    if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false) {
+        $runs->applyDiscoverResult((string) $command['id']);
+    }
+    return $accepted;
+};
+
+$program = [
+    'schemaVersion' => 1,
+    'name' => 'Discover then attach',
+    'inputs' => [],
+    'blocks' => [
+        [
+            'id' => 'd1',
+            'type' => 'discover_files',
+            'root' => 'primary',
+            'glob' => 'DiscoverRepo/plans/run-abc/steps/*.plan.md',
+            'sort' => 'natural',
+            'saveAs' => 'subplans',
+            'minItems' => 1,
+            'maxItems' => 1,
+            'runDirectory' => 'DiscoverRepo/plans/run-abc',
+            'masterBasename' => 'master.plan.md',
+        ],
+        [
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Read discovered plan',
+            'template' => 'Read the attached plan for {{userPrompt}}',
+            'nativeMode' => 'agent',
+            'attachments' => ['var' => 'subplans'],
+        ],
+    ],
+];
+$definition = $publish('WFDISC attach ' . $suffix, $program);
+$session = $sessions->create($workspaceId, $workerId, ['title' => 'Discover A ' . $suffix]);
+$started = $runs->start($session, $startInput($session, $definition, 'discover', 'disc-' . $suffix));
+$runId = (string) ($started['run']['id'] ?? '');
+expect($runId !== '', 'discover workflow starts without a deferred failure');
+$discoverJobs = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($session['id']) . " AND type = 'workflow.discover'")->fetchColumn();
+expect($discoverJobs === 1, 'PHP materializes one durable discover command');
+$promptJobs = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($session['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($promptJobs === 0, 'later prompt stays unsent until discovery finishes');
+$runs->tick($runId);
+$runs->tick($runId);
+$discoverJobsAgain = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($session['id']) . " AND type = 'workflow.discover'")->fetchColumn();
+expect($discoverJobsAgain === 1, 'repeated ticks do not create a second discover command');
+
+$claimed = $claimFor($session['id']);
+expect(is_array($claimed) && ($claimed['type'] ?? '') === 'workflow.discover', 'worker can claim the discover command');
+expect(($claimed['payload']['rootRelative'] ?? null) === '', 'global discovery uses the workspace root');
+expect(($claimed['payload']['glob'] ?? '') === 'DiscoverRepo/plans/run-abc/steps/*.plan.md', 'claimed payload keeps the definition glob');
+
+$files = [[
+    'rootId' => (string) ($claimed['payload']['rootId'] ?? 'workspace'),
+    'relativePath' => 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md',
+    'basename' => '02-api.plan.md',
+    'contentHash' => 'sha256:' . str_repeat('a', 64),
+    'size' => 12,
+    'numericIndex' => 2,
+]];
+$accepted = $finishDiscover($claimed, 'succeeded', 'disc-ok-' . $suffix, ['files' => $files, 'count' => 1, 'frozen' => true]);
+expect(($accepted['accepted'] ?? false) === true, 'discover result is accepted');
+$after = $runs->get($runId) ?? [];
+$saved = null;
+foreach (($after['variables'] ?? []) as $variable) {
+    if (is_array($variable) && ($variable['name'] ?? '') === 'subplans') {
+        $saved = $variable['value'] ?? null;
+    }
+}
+expect(is_array($saved) && ($saved[0]['relativePath'] ?? '') === 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md', 'frozen refs are stored on the saveAs variable');
+expect(($saved[0]['contentHash'] ?? '') === 'sha256:' . str_repeat('a', 64) && ($saved[0]['size'] ?? 0) === 12, 'frozen refs keep hash and size');
+expect((int) (($after['counts']['succeededTurns'] ?? -1)) === 0, 'discovery does not increment the agent turn count');
+$blockRefs = null;
+foreach (($after['blockRuns'] ?? []) as $blockRun) {
+    if (is_array($blockRun) && ($blockRun['blockId'] ?? '') === 'd1') {
+        $blockRefs = $blockRun['refs'] ?? null;
+    }
+}
+expect(is_array($blockRefs) && ($blockRefs[0]['basename'] ?? '') === '02-api.plan.md', 'block run persists the frozen structured refs');
+
+$replay = $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'disc-ok-' . $suffix,
+    'commandId' => $claimed['id'],
+    'fencingGeneration' => $claimed['fencingGeneration'],
+    'attempt' => $claimed['attempt'],
+    'status' => 'succeeded',
+    'result' => ['files' => $files, 'count' => 1, 'frozen' => true],
+    'receipt' => ['executed' => true],
+]);
+expect(($replay['duplicate'] ?? false) === true, 'replayed discovery event is idempotent');
+$runs->applyDiscoverResult((string) $claimed['id']);
+$afterReplay = $runs->get($runId) ?? [];
+$savedReplay = null;
+foreach (($afterReplay['variables'] ?? []) as $variable) {
+    if (is_array($variable) && ($variable['name'] ?? '') === 'subplans') {
+        $savedReplay = $variable['value'] ?? null;
+    }
+}
+expect($savedReplay === $saved, 'replayed discovery keeps the same frozen membership');
+
+$prompt = $claimFor($session['id']);
+expect(is_array($prompt) && ($prompt['type'] ?? '') === 'workflow.prompt', 'later prompt is materialized after discovery');
+expect(($prompt['payload']['attachments'][0]['relativePath'] ?? '') === 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md', 'prompt dispatch attaches the frozen discovered ref');
+expect(($prompt['payload']['attachments'][0]['contentHash'] ?? '') === 'sha256:' . str_repeat('a', 64), 'prompt dispatch keeps the frozen content hash');
+$runs->cancel($runId, ['expectedRevision' => (int) (($runs->get($runId)['revision'] ?? 0))]);
+
+$failDef = $publish('WFDISC fail ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Discover fail',
+    'inputs' => [],
+    'blocks' => [[
+        'id' => 'd1',
+        'type' => 'discover_files',
+        'root' => 'primary',
+        'glob' => 'DiscoverRepo/plans/missing/*.plan.md',
+        'sort' => 'natural',
+        'saveAs' => 'missingPlans',
+        'minItems' => 1,
+    ]],
+]);
+$failSession = $sessions->create($workspaceId, $workerId, ['title' => 'Discover fail ' . $suffix]);
+$failStart = $runs->start($failSession, $startInput($failSession, $failDef, 'fail', 'disc-fail-' . $suffix));
+$failClaim = $claimFor($failSession['id']);
+expect(is_array($failClaim) && ($failClaim['type'] ?? '') === 'workflow.discover', 'failed discovery still claims the worker command');
+$finishDiscover($failClaim, 'failed', 'disc-fail-ev-' . $suffix, ['files' => [], 'count' => 0, 'error' => 'empty_discovery']);
+$failedRun = $runs->get((string) ($failStart['run']['id'] ?? '')) ?? [];
+expect(($failedRun['status'] ?? '') === 'failed' && ($failedRun['cursor']['reason'] ?? '') === 'empty_discovery', 'empty discovery fails the run visibly');
+
+$unknownDef = $publish('WFDISC unknown ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Discover unknown root',
+    'inputs' => [],
+    'blocks' => [[
+        'id' => 'd1',
+        'type' => 'discover_files',
+        'root' => 'missingRoot',
+        'glob' => 'DiscoverRepo/plans/run-abc/steps/*.plan.md',
+        'sort' => 'natural',
+        'saveAs' => 'unknownPlans',
+        'minItems' => 1,
+    ]],
+]);
+$unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Discover unknown ' . $suffix]);
+$unknownFailed = false;
+try {
+    $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'unknown', 'disc-unknown-' . $suffix));
+} catch (InvalidArgumentException $error) {
+    $unknownFailed = $error->getMessage() === 'unknown_root';
+}
+expect($unknownFailed, 'unknown discovery root fails visibly');
+
+$askDef = $publish('WFDISC ask ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Discover ask',
+    'inputs' => [],
+    'blocks' => [
+        [
+            'id' => 'd1',
+            'type' => 'discover_files',
+            'root' => 'primary',
+            'glob' => 'DiscoverRepo/plans/run-abc/steps/*.plan.md',
+            'sort' => 'natural',
+            'saveAs' => 'askPlans',
+            'minItems' => 1,
+            'maxItems' => 1,
+        ],
+        [
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Read changed plan',
+            'template' => 'Read the attached plan',
+            'nativeMode' => 'agent',
+            'attachments' => ['var' => 'askPlans'],
+            'attachmentChangePolicy' => 'ask',
+        ],
+    ],
+]);
+$askSession = $sessions->create($workspaceId, $workerId, ['title' => 'Discover ask ' . $suffix]);
+$askStart = $runs->start($askSession, $startInput($askSession, $askDef, 'ask', 'disc-ask-' . $suffix));
+$askRunId = (string) ($askStart['run']['id'] ?? '');
+$askDiscover = $claimFor($askSession['id']);
+$finishDiscover($askDiscover, 'succeeded', 'disc-ask-ok-' . $suffix, ['files' => $files, 'count' => 1, 'frozen' => true]);
+$askPrompt = $claimFor($askSession['id']);
+expect(is_array($askPrompt) && ($askPrompt['type'] ?? '') === 'workflow.prompt', 'ask policy still materializes the later prompt');
+$askEvent = [
+    'eventId' => 'disc-ask-fail-' . $suffix,
+    'commandId' => $askPrompt['id'],
+    'fencingGeneration' => $askPrompt['fencingGeneration'],
+    'attempt' => $askPrompt['attempt'],
+    'status' => 'failed',
+    'result' => ['text' => null, 'error' => 'attachment_mismatch', 'terminal' => 'failed', 'retryable' => false],
+    'receipt' => ['executed' => false, 'reason' => 'attachment_mismatch'],
+];
+$askAccepted = $queue->acceptEvent($workerId, (int) $worker['epoch'], $askEvent);
+if (($askAccepted['accepted'] ?? false) === true && ($askAccepted['duplicate'] ?? false) === false) {
+    $turns->applyAcceptedEvent((string) $askPrompt['id'], $askEvent);
+    $runs->applyTurnResult((string) $askPrompt['id']);
+}
+$asked = $runs->get($askRunId) ?? [];
+expect(($asked['status'] ?? '') === 'waiting_interaction', 'ask policy waits instead of substituting another file');
+expect(($asked['pendingAttachmentAsk']['reason'] ?? '') === 'attachment_mismatch', 'ask policy exposes the attachment mismatch');
+$runs->answer($askRunId, ['decision' => 'fail', 'expectedRevision' => (int) ($asked['revision'] ?? 0)]);
+$askedFailed = $runs->get($askRunId) ?? [];
+expect(($askedFailed['status'] ?? '') === 'failed', 'owner fail decision ends the asked run without substitution');
+
+$ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'WFDISC %'")->fetchAll();
+foreach ($ids as $row) {
+    if (!is_array($row)) {
+        continue;
+    }
+    $id = (string) $row['id'];
+    $runIds = $pdo->prepare('SELECT id FROM workflow_runs WHERE definition_id = :id');
+    $runIds->execute(['id' => $id]);
+    foreach ($runIds->fetchAll() as $run) {
+        if (!is_array($run)) {
+            continue;
+        }
+        $pdo->prepare('DELETE FROM workflow_variables WHERE run_id = :id')->execute(['id' => $run['id']]);
+        $pdo->prepare('DELETE FROM workflow_block_runs WHERE run_id = :id')->execute(['id' => $run['id']]);
+        $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
+        $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
+    }
+    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
+    $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
+}

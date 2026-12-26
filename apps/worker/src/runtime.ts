@@ -11,6 +11,8 @@ import { runFixtureTurn } from "./provider/fixture.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
+import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
+import { placePlanInDirectory } from "./workspace/plans.js";
 import { reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
@@ -419,6 +421,9 @@ async function runCommand(options: {
         receipt: { commandId: options.command.id, executed: false, reason: "adapter_unavailable" },
       };
     }
+    executed = applyTurnArtifactChecks(options.workspaceRoot, options.command.payload ?? {}, executed);
+  } else if (options.command.type === "workflow.discover") {
+    executed = executeDiscoverCommand(options.workspaceRoot, options.command.payload ?? {}, options.command.id);
   } else if (options.command.type === "workspace.create_folder" || options.command.type === "workspace.clone_repo") {
     executed = executeWorkspaceCommand({
       type: options.command.type,
@@ -588,6 +593,139 @@ async function staleJournalInteractions(
 
 function isNativeTurn(type: string): boolean {
   return type === "session.turn" || type === "workflow.prompt";
+}
+
+function executeDiscoverCommand(
+  workspaceRoot: string,
+  payload: Record<string, unknown>,
+  commandId: string,
+): { status: string; result: Record<string, unknown>; receipt: Record<string, unknown> } {
+  try {
+    const files = discoverFiles({
+      workspaceRoot,
+      rootId: typeof payload.rootId === "string" ? payload.rootId : "",
+      rootRelative: typeof payload.rootRelative === "string" ? payload.rootRelative : "",
+      glob: typeof payload.glob === "string" ? payload.glob : "",
+      sort: payload.sort === "name" || payload.sort === "numeric" || payload.sort === "natural" ? payload.sort : "natural",
+      minItems: typeof payload.minItems === "number" ? payload.minItems : 0,
+      maxItems: typeof payload.maxItems === "number" ? payload.maxItems : undefined,
+      requireContiguousIndex: payload.requireContiguousIndex === true,
+      exclude: Array.isArray(payload.exclude) ? payload.exclude.filter((item): item is string => typeof item === "string") : [],
+      runDirectory: typeof payload.runDirectory === "string" ? payload.runDirectory : undefined,
+      masterBasename: typeof payload.masterBasename === "string" ? payload.masterBasename : undefined,
+    });
+    return {
+      status: "succeeded",
+      result: { files, count: files.length, frozen: true },
+      receipt: { commandId, executed: true, count: files.length },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "discovery_failed";
+    return {
+      status: "failed",
+      result: { files: [], count: 0, error: reason, terminal: "failed", retryable: false },
+      receipt: { commandId, executed: false, reason },
+    };
+  }
+}
+
+function applyTurnArtifactChecks(
+  workspaceRoot: string,
+  payload: Record<string, unknown>,
+  executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown> },
+): { status: string; result: Record<string, unknown>; receipt: Record<string, unknown> } {
+  if (executed.status !== "succeeded") {
+    return executed;
+  }
+  const result = { ...executed.result };
+  const artifact = result.artifact && typeof result.artifact === "object" ? result.artifact as Record<string, unknown> : null;
+  if (typeof payload.planDirectory === "string" && payload.planDirectory !== "" && artifact && typeof artifact.relativePath === "string") {
+    try {
+      const placed = placePlanInDirectory({
+        workspaceRoot,
+        sourceRelativePath: artifact.relativePath,
+        destinationDirectory: payload.planDirectory,
+        rootId: typeof artifact.rootId === "string" ? artifact.rootId : "",
+      });
+      result.artifact = placed;
+      result.planCopy = {
+        sourceRelativePath: artifact.relativePath,
+        destinationRelativePath: placed.relativePath,
+        sourceHash: placed.sourceHash,
+        destinationHash: placed.destinationHash,
+        copied: placed.copied,
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "plan_copy_failed";
+      return {
+        status: "failed",
+        result: { ...result, error: reason, terminal: "failed", retryable: false },
+        receipt: { ...executed.receipt, reason },
+      };
+    }
+  }
+  const expected = Array.isArray(payload.expectedArtifacts) ? payload.expectedArtifacts : [];
+  const planDirectory = typeof payload.planDirectory === "string" ? payload.planDirectory.replace(/^\/+|\/+$/g, "") : "";
+  if (planDirectory !== "") {
+    for (const item of expected) {
+      if (typeof item !== "string" || !item.includes("/") || item.startsWith(`${planDirectory}/`) || item === planDirectory) {
+        continue;
+      }
+      try {
+        const placed = placePlanInDirectory({
+          workspaceRoot,
+          sourceRelativePath: item,
+          destinationDirectory: planDirectory,
+          rootId: typeof payload.rootId === "string" ? payload.rootId : "",
+        });
+        result.planCopy = {
+          sourceRelativePath: item,
+          destinationRelativePath: placed.relativePath,
+          sourceHash: placed.sourceHash,
+          destinationHash: placed.destinationHash,
+          copied: placed.copied,
+        };
+        result.artifact = placed;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "plan_copy_failed";
+        if (reason === "plan_artifact_missing" || /ENOENT|no such file/i.test(reason)) {
+          continue;
+        }
+        return {
+          status: "failed",
+          result: { ...result, error: reason, terminal: "failed", retryable: false },
+          receipt: { ...executed.receipt, reason },
+        };
+      }
+    }
+  }
+  const verified: Array<Record<string, unknown>> = [];
+  for (const item of expected) {
+    if (typeof item !== "string" || item === "") {
+      continue;
+    }
+    const token = item.toLowerCase();
+    if (token === "git" || token === "git_receipt" || token === "commit") {
+      continue;
+    }
+    const currentArtifact = result.artifact && typeof result.artifact === "object" ? result.artifact as Record<string, unknown> : null;
+    const artifactPath = currentArtifact && typeof currentArtifact.relativePath === "string" ? currentArtifact.relativePath : "";
+    const candidate = item.includes("/") ? item : (artifactPath.endsWith(`/${item}`) || artifactPath === item ? artifactPath : item);
+    try {
+      verified.push(verifyExpectedArtifact(workspaceRoot, candidate));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "expected_artifact_missing";
+      return {
+        status: "failed",
+        result: { ...result, error: reason, terminal: "failed", retryable: false, verifiedArtifacts: verified },
+        receipt: { ...executed.receipt, reason },
+      };
+    }
+  }
+  if (verified.length > 0) {
+    result.verifiedArtifacts = verified;
+  }
+  return { ...executed, result };
 }
 
 function interactionAnswerKey(nativeSessionId: string, nativeRequestId: string): string {

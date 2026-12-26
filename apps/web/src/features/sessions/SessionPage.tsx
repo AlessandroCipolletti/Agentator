@@ -735,9 +735,54 @@ export function SessionPage() {
                       </li>
                     ))}
                   </ol>
+                  {(runDetail.blockRuns ?? [])
+                    .filter((item) => Array.isArray(item.refs) || (item.output && typeof item.output === "object" && Array.isArray((item.output as { files?: unknown }).files)))
+                    .map((item) => {
+                      const files = Array.isArray(item.refs)
+                        ? item.refs
+                        : ((item.output as { files?: unknown[] }).files ?? []);
+                      return (
+                        <div key={String(item.id ?? item.blockId)}>
+                          <p>
+                            Discovered files: {files.length}
+                          </p>
+                          <ul>
+                            {files.map((file, fileIndex) => {
+                              const record = file && typeof file === "object"
+                                ? (file as { relativePath?: unknown; size?: unknown; contentHash?: unknown })
+                                : {};
+                              const path = typeof record.relativePath === "string" ? record.relativePath : "unknown path";
+                              const size = typeof record.size === "number" ? ` · ${record.size} bytes` : "";
+                              const hash = typeof record.contentHash === "string" ? ` · ${record.contentHash.slice(0, 19)}` : "";
+                              return <li key={`${String(item.blockId)}-${fileIndex}`}>{path}{size}{hash}</li>;
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })}
                 </>
               ) : null}
               {session.workflowRun.completedBadge ? <p>Completed workflow</p> : null}
+              {session.workflowRun.pendingAttachmentAsk ? (
+                <section className="stack">
+                  <h3>File changed or missing</h3>
+                  <p>A frozen attachment is missing or changed. The runtime will not substitute another file.</p>
+                  <p>
+                    {session.workflowRun.pendingAttachmentAsk.reason}
+                    {session.workflowRun.pendingAttachmentAsk.path ? ` · ${session.workflowRun.pendingAttachmentAsk.path}` : ""}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void answerWorkflowRun(session.workflowRun!.id, "fail", session.workflowRun!.revision)
+                        .then(() => loadSession(session.id))
+                        .catch((caught) => setError(requestError(caught, "Attachment decision was rejected")));
+                    }}
+                  >
+                    Fail run
+                  </button>
+                </section>
+              ) : null}
               {session.workflowRun.pendingApproval ? (
                 <section className="stack">
                   <h3>Application approval</h3>

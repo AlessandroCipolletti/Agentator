@@ -2549,3 +2549,132 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 21 until the owner accepts this receipt.
 
+## Step 21 — Dynamic file discovery and resolved attachment references
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: worker `discover_files` with approved-root globbing, natural numeric sort, frozen structured refs, native attachment of those refs, fail-visible missing/stale/changed files, expected-artifact checks, and basic discover block UI.  
+Out of scope and not started: Step 22 nested `for_each`, every-N predicates, and full expression/policy UI; Step 23 nested builder acceptance; Step 24 crash recovery; Auto Plan seeding.
+
+PASS here means the Step 21 exit gate was met with recorded limitations. Discovery is a worker filesystem operation. No LLM was used to find or count files.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Natural numeric order | PASS | Worker tests sort `01-auth.plan.md`, `02-api.plan.md`, then `10-ui.plan.md`. Lexicographic order would put `10` before `02`; that trap is covered. Live RepoC discovery returned the same three paths in that order. |
+| Duplicate, empty, and non-contiguous indexes | PASS | Worker tests reject duplicate indexes, empty lists when `minItems >= 1`, and non-contiguous sequences when contiguity is required. Live run `7be4ef8a-eec1-4f4e-8928-61ea005104f1` failed visibly with `noncontiguous_index` because `01`, `02`, and `10` are not contiguous. |
+| Master exclusion and run directory | PASS | Worker tests exclude `master.plan.md` and older plans outside the run directory. Live discovery of `plans/step21-run/steps/*.plan.md` omitted `RepoC/plans/step21-run/master.plan.md` and `RepoC/plans/old/steps/01-stale.plan.md`. |
+| Traversal, wrong root, and symlink escape | PASS | Worker tests reject `..` traversal, an unknown root, and a symlink that points outside the approved root. |
+| Frozen structured refs | PASS | PHP discover tests persist `rootId`, `relativePath`, `basename`, `contentHash`, `size`, and `numericIndex` on the `saveAs` variable and block run. Replay of the same discovery event keeps the same frozen membership. Discovery does not increment the agent turn count. |
+| Missing, stale, or changed files | PASS | Worker tests mutate a discovered file and reject attach with `attachment_mismatch`. Deleting a discovered file fails attach. No silent substitute is used. Default policy is fail visibly. |
+| Native attachment and expected artifacts | PASS | PHP tests attach the frozen discovered ref after discovery. Worker tests copy a plan into an approved `.plan.md` directory and verify expected artifacts. Live session `4a677ae4-2ca8-40ec-a655-40e8bc6cb13b` ran workflow `Step 21 live attach` `07d57b4e-4a4e-47b1-94eb-2784dbe30cac` v1. Native turn wrote `RepoC/plans/step21-live/01-live.plan.md`, expected-artifact check recorded hash `sha256:49887f22179458dbab76816ffd03d96aebb689f12149296f89c14d51b86b238d` and size `48`, discovery froze that one file, and the later native prompt attached `nativeFileRef` `RepoC/plans/step21-live/01-live.plan.md`. The agent replied exactly `01-live.plan.md`. Run `c24f0a20-4cbe-4612-83a7-f1fd478ee355` completed. |
+| Discover block UI | PASS | Builder authored `Step 21 discover` with root, glob, sort, saveAs, min/max, contiguity, run directory, and master basename. After publish, the run view showed `Discovered files: 3` and the three relative paths. The live attach run showed `Discovered files: 1` and `RepoC/plans/step21-live/01-live.plan.md`. No code browser was added. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowDiscoverTest.php` — PASS, including freeze, replay, attach, and empty-list failure
+- `php apps/server/tests/WorkflowRunTest.php` — PASS
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `pnpm --filter @agentator/contracts test` — PASS, 17 tests, including unbounded glob rejection
+- `pnpm --filter @agentator/web test` — PASS, 18 tests
+- `pnpm --filter @agentator/worker test` — PASS, 58 tests, including 6 discover tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 58. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch/WorkflowDiscover and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/2931685e-8c3e-4dd0-9747-7b5735c3382a`, `http://localhost:5190/conversation/c83c0cbd-8bba-4c04-8203-dec443a06a69`, and `http://localhost:5190/conversation/4a677ae4-2ca8-40ec-a655-40e8bc6cb13b`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 40 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Full re-read/ask policy UI remains Step 22. This step fails visibly on missing, stale, or changed files and does not silently substitute another file.
+- Nested `for_each` over the discovered array is Step 22. Full nested builder UI is Step 23.
+- The live attach turn wrote the plan directly into the approved run directory, so the controlled copy path was not needed on that run. Worker tests cover copy into an approved `.plan.md` directory and record source and destination hashes.
+- The first live attach attempt failed with `dirty_baseline` because RepoC already contained untracked `plans/` and `.grok/` files. The owner approved that baseline, then the second run completed. Existing files were not stashed, reset, or cleaned.
+- Native transport still attaches one file. More than one required attachment fails `attachment_unsupported`.
+- Product uploads remain Step 30. `GET /api/v1/worker/attachments/:id` still fail-closes.
+- Crash-safe dispatch reconciliation is Step 24. Web Push delivery remains Step 29.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 22–23)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Long multi-subplan paid workflow
+
+### Next
+
+Wait for the owner. Do not start Step 22 until the owner accepts this receipt.
+
+## Step 21 control pass — discovery and attachment repairs
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: Step 21 control-pass audit and in-scope repairs for format, ownership, secret exclusion, unreadable or oversized matches, fail/ask on missing or changed attachments, expected-artifact copy into the approved plan directory, and run-view hash/size display.  
+Out of scope and not started: Step 22 nested `for_each`, every-N predicates, and full re-read policy UI; Step 23 nested builder acceptance; Step 24 crash recovery; Auto Plan seeding.
+
+The first-pass Step 21 receipt already met the exit gate. This control pass closed remaining MUST gaps that were only partly covered.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Format, ownership, and secret exclusion | PASS | Discovery now rejects unsupported formats, empty or unreadable matches, and files over 262144 bytes. Secret-like names such as `secrets.plan.md` stay excluded. Attachment dispatch rechecks format, ownership, size, hash, and scope. Worker tests cover secret exclusion, unsupported format, oversized files, and missing attach. |
+| Fail or ask without substitution | PASS | Default remains fail visibly. A prompt can set `attachmentChangePolicy` to `ask`. PHP discover tests fail a later prompt with `attachment_mismatch`, the run waits with `pendingAttachmentAsk`, and the owner fail decision ends the run. No other file is substituted. |
+| Unknown root and builder errors | PASS | PHP start of root `missingRoot` fails `unknown_root`. Browser authoring of glob `*`, an empty glob, and root `../escape` showed inline errors and blocked publish. |
+| Run-view path, size, and hash | PASS | Conversation `c83c0cbd-8bba-4c04-8203-dec443a06a69` showed `Discovered files: 3` with `01`, `02`, then `10`, each with byte size and a short hash. Live attach conversation `4a677ae4-2ca8-40ec-a655-40e8bc6cb13b` still showed `RepoC/plans/step21-live/01-live.plan.md · 48 bytes` and the later prompt attachment. The agent reply remained exactly `01-live.plan.md`. |
+| Plan copy when the provider wrote elsewhere | PASS | After a successful turn, an expected artifact outside `planDirectory` is copied into that approved directory and source/destination hashes are recorded. Worker tests still cover the existing plan-copy path. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowDiscoverTest.php` — PASS, including unknown root and ask-policy wait
+- `pnpm --filter @agentator/contracts test` — PASS, 17 tests
+- `pnpm --filter @agentator/web test` — PASS, 18 tests
+- `pnpm --filter @agentator/worker test` — PASS, 59 tests, including 7 discover tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 59. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch/WorkflowDiscover and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/2931685e-8c3e-4dd0-9747-7b5735c3382a`, `http://localhost:5190/workflows/07d57b4e-4a4e-47b1-94eb-2784dbe30cac`, `http://localhost:5190/conversation/c83c0cbd-8bba-4c04-8203-dec443a06a69`, and `http://localhost:5190/conversation/4a677ae4-2ca8-40ec-a655-40e8bc6cb13b`. Desktop and a 390px viewport both showed the new attachment-policy select with the inset chevron.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 41 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Full re-read policy UI remains Step 22. Ask waits for an owner fail decision and does not re-read or substitute another file.
+- Nested `for_each` over the discovered array is Step 22. Full nested builder UI is Step 23.
+- Rediscovery is not offered. The frozen list is reused unless the definition contains another `discover_files` block.
+- An unknown root ident such as `missingRoot` is valid at authoring time and fails at start with `unknown_root`.
+- Expected-artifact absence fails the run and leaves later prompts unsent.
+- Native transport still attaches one file. More than one required attachment fails `attachment_unsupported`.
+- Product uploads remain Step 30.
+- After the control-pass worker restart, the completed Step 21 sessions showed session state `failed` while their workflow runs stayed `completed`. Worker restart still loses the live ACP callback.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 22–23)
+- A new paid live attach after the control-pass repairs; the earlier live attach evidence remains the provider proof
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Long multi-subplan paid workflow
+
+### Next
+
+Wait for the owner. Do not start Step 22 until the owner accepts this control-pass receipt.
+

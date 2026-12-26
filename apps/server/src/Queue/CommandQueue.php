@@ -9,8 +9,8 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt'];
-    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt', 'workflow.discover'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workspace.create_folder', 'workspace.clone_repo'];
     public const NATIVE_TURN_TYPES = ['session.turn', 'workflow.prompt'];
     public const LEASE_SECONDS = 30;
 
@@ -98,7 +98,7 @@ final class CommandQueue
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
-                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workspace.create_folder', 'workspace.clone_repo')
+                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workspace.create_folder', 'workspace.clone_repo')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
                  LIMIT 40
@@ -126,6 +126,8 @@ final class CommandQueue
                     }
                     $claimedSessions[$sessionId] = true;
                 } elseif ($otherClaims >= 2) {
+                    continue;
+                } elseif ((string) $row['type'] === 'workflow.discover' && !$this->workflowDiscoverClaimable($row)) {
                     continue;
                 }
                 $fence = (int) $row['fencing_generation'] + 1;
@@ -524,6 +526,20 @@ final class CommandQueue
         return is_string($status) && in_array($status, ['queued', 'running', 'recovering'], true);
     }
 
+    /** @param array<string, mixed> $command */
+    private function workflowDiscoverClaimable(array $command): bool
+    {
+        $payload = json_decode((string) ($command['payload'] ?? '{}'), true);
+        $runId = is_array($payload) && isset($payload['runId']) && is_string($payload['runId']) ? $payload['runId'] : '';
+        if ($runId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare('SELECT status FROM workflow_runs WHERE id = :id LIMIT 1');
+        $statement->execute(['id' => $runId]);
+        $status = $statement->fetchColumn();
+        return is_string($status) && in_array($status, ['queued', 'running', 'recovering'], true);
+    }
+
     /** @return array<string, mixed>|null */
     public function find(string $id): ?array
     {
@@ -561,10 +577,16 @@ final class CommandQueue
     private function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
+        }
+        if (isset($clean['files']) && is_array($clean['files'])) {
+            $clean['files'] = array_slice($clean['files'], 0, 200);
+        }
+        if (isset($clean['verifiedArtifacts']) && is_array($clean['verifiedArtifacts'])) {
+            $clean['verifiedArtifacts'] = array_slice($clean['verifiedArtifacts'], 0, 16);
         }
         if (isset($clean['nativeSessionRef']) && is_string($clean['nativeSessionRef'])) {
             $clean['nativeSessionRef'] = substr($clean['nativeSessionRef'], 0, 191);

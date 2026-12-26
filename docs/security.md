@@ -1,5 +1,7 @@
 # Security notes
 
+Step 21 keeps file discovery on the worker. PHP never globs the Mac filesystem. Discovery stays inside the session scope roots, rejects `..` traversal and symlink escape, and freezes hashes at discovery. Attachment dispatch rechecks the frozen hash, size, format, and ownership and does not substitute another file. Secret environment files stay excluded. Missing or changed attachments fail by default, or wait for an owner fail decision when the prompt asks.
+
 Step 20 keeps run control on owner routes. Pause, resume, cancel, and approval answers require the owner workspace that owns the session. Opening an inbox approval row never submits a decision. Cancel unsent does not claim a native outcome for an in-flight turn. Cancel does not roll back repository changes.
 
 Step 19 resolves workflow prompt templates in PHP and dispatches one native turn at a time. Unknown paths, oversized prompts, and unapproved model overrides fail before a dispatchable command exists. User text is interpolated once. Worker attachment checks keep file refs inside the session scope roots. Product uploads remain a later step.

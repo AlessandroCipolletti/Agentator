@@ -398,6 +398,12 @@ export type WorkflowRunSummary = {
     decisions: string[];
     template: string | null;
   } | null;
+  pendingAttachmentAsk?: {
+    kind: string;
+    blockId: string | null;
+    reason: string;
+    path: string | null;
+  } | null;
   progress?: WorkflowRunProgress;
   completedBadge?: boolean;
   createdAt?: string;

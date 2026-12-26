@@ -65,6 +65,17 @@ test("sample results can supply a loop length for preview", async () => {
   assert.equal(preview.promptCount, 3);
 });
 
+test("unbounded discovery globs are rejected", () => {
+  const result = validateWorkflowProgram({
+    schemaVersion: 1,
+    name: "Unbounded discover",
+    inputs: [],
+    blocks: [{ id: "d1", type: "discover_files", root: "primary", glob: "*", saveAs: "files" }],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.some((error) => error.code === "unbounded_glob"), true);
+});
+
 test("publish requires approval decisions", () => {
   const program = {
     schemaVersion: 1,

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { resolveInsideRoot } from "../security/paths.js";
+import { MAX_DISCOVERY_BYTES } from "../workspace/discover.js";
 
 export type AttachmentRef = {
   rootId?: string;
@@ -81,19 +83,52 @@ export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRe
       throw new Error("attachment_unresolved");
     }
   }
-  const absolute = resolveInsideRoot(workspaceRoot, ref.relativePath);
-  const stats = statSync(absolute);
-  if (!stats.isFile()) {
-    throw new Error("attachment_unresolved");
+  const name = basename(ref.relativePath);
+  if (isSecretAttachment(name)) {
+    throw new Error("attachment_secret");
+  }
+  if (!supportedAttachmentFormat(name)) {
+    throw new Error("unsupported_format");
+  }
+  let absolute: string;
+  let stats;
+  try {
+    absolute = resolveInsideRoot(workspaceRoot, ref.relativePath);
+    stats = statSync(absolute);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT") {
+      throw new Error("attachment_missing");
+    }
+    throw error instanceof Error && /outside|traversal|symlink|escaped/i.test(error.message) ? error : new Error("attachment_missing");
+  }
+  if (!stats.isFile() || stats.size <= 0) {
+    throw new Error("attachment_missing");
+  }
+  if (stats.size > MAX_DISCOVERY_BYTES) {
+    throw new Error("file_too_large");
+  }
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
+    throw new Error("file_unowned");
   }
   if (typeof ref.size === "number" && stats.size !== ref.size) {
     throw new Error("attachment_mismatch");
   }
   if (typeof ref.contentHash === "string" && ref.contentHash !== "") {
     const hash = createHash("sha256").update(readFileSync(absolute)).digest("hex");
-    if (hash !== ref.contentHash) {
+    const expected = ref.contentHash.startsWith("sha256:") ? ref.contentHash.slice(7) : ref.contentHash;
+    if (hash !== expected) {
       throw new Error("attachment_mismatch");
     }
   }
   return ref.relativePath;
+}
+
+function isSecretAttachment(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === ".env" || lower.startsWith(".env.") || lower.endsWith(".pem") || lower.endsWith(".key") || /(^|[._-])(secret|secrets|password|credential|credentials|token|id_rsa|api[_-]?key)([._-]|$)/i.test(lower);
+}
+
+function supportedAttachmentFormat(name: string): boolean {
+  return name.endsWith(".plan.md") || name.endsWith(".md") || name.endsWith(".json") || name.endsWith(".txt");
 }

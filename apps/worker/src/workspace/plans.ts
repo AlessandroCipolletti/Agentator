@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { canonicalizeExisting, displayRelative, isInsideRoot } from "../security/paths.js";
+import { canonicalizeExisting, displayRelative, isInsideRoot, resolveInsideRoot } from "../security/paths.js";
 
 export type PlanArtifactRef = {
   rootId: string;
@@ -176,6 +176,55 @@ export function capturePlanArtifact(options: {
     relativePath: displayRelative(workspace, canonicalStored),
     contentHash: createHash("sha256").update(body).digest("hex"),
     size: storedStats.size,
+  };
+}
+
+export function placePlanInDirectory(options: {
+  workspaceRoot: string;
+  sourceRelativePath: string;
+  destinationDirectory: string;
+  rootId: string;
+}): PlanArtifactRef & { sourceHash: string; destinationHash: string; copied: boolean } {
+  const destination = options.destinationDirectory.replace(/^\/+|\/+$/g, "");
+  if (destination === "" || destination.includes("..") || destination.includes("\\") || destination.includes("\0") || destination.startsWith("/")) {
+    throw new Error("path_traversal");
+  }
+  const workspace = canonicalizeExisting(options.workspaceRoot);
+  const source = resolveInsideRoot(workspace, options.sourceRelativePath);
+  const sourceBody = readFileSync(source);
+  const sourceHash = createHash("sha256").update(sourceBody).digest("hex");
+  const sourceRelative = displayRelative(workspace, source);
+  if (sourceRelative === destination || sourceRelative.startsWith(`${destination}/`)) {
+    const stats = statSync(source);
+    return {
+      rootId: options.rootId,
+      relativePath: sourceRelative,
+      contentHash: sourceHash,
+      size: stats.size,
+      sourceHash,
+      destinationHash: sourceHash,
+      copied: false,
+    };
+  }
+  const destDir = join(workspace, destination);
+  mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  const stored = join(destDir, safePlanName(basename(source)));
+  copyFileSync(source, stored);
+  const canonicalStored = canonicalizeExisting(stored);
+  if (!isInsideRoot(workspace, canonicalStored)) {
+    throw new Error("plan_artifact_outside_root");
+  }
+  const storedStats = statSync(canonicalStored);
+  const destBody = readFileSync(canonicalStored);
+  const destinationHash = createHash("sha256").update(destBody).digest("hex");
+  return {
+    rootId: options.rootId,
+    relativePath: displayRelative(workspace, canonicalStored),
+    contentHash: destinationHash,
+    size: storedStats.size,
+    sourceHash,
+    destinationHash,
+    copied: true,
   };
 }
 

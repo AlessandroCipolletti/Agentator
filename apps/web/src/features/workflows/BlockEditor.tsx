@@ -412,6 +412,24 @@ function PromptForm({
           }
         />
       </label>
+      <label>
+        Plan directory
+        <input
+          value={typeof block.planDirectory === "string" ? block.planDirectory : ""}
+          onChange={(event) => onChange({ planDirectory: event.target.value === "" ? undefined : event.target.value })}
+        />
+      </label>
+      <label>
+        Missing or changed attachment
+        <select
+          value={block.attachmentChangePolicy === "ask" ? "ask" : "fail"}
+          onChange={(event) => onChange({ attachmentChangePolicy: event.target.value === "ask" ? "ask" : "fail" })}
+        >
+          <option value="fail">fail</option>
+          <option value="ask">ask</option>
+        </select>
+      </label>
+      <p>Missing or changed files fail the run by default. Ask waits for the owner and never substitutes another file.</p>
       <label className="choice">
         <input
           type="checkbox"
@@ -582,6 +600,35 @@ function BlockCard({
                 />
                 Require contiguous numeric indexes
               </label>
+              <label>
+                Run directory
+                <input
+                  value={typeof block.runDirectory === "string" ? block.runDirectory : ""}
+                  onChange={(event) => patch({ runDirectory: event.target.value === "" ? undefined : event.target.value })}
+                />
+              </label>
+              <label>
+                Master plan basename
+                <input
+                  value={typeof block.masterBasename === "string" ? block.masterBasename : ""}
+                  onChange={(event) => patch({ masterBasename: event.target.value === "" ? undefined : event.target.value })}
+                />
+              </label>
+              <label>
+                Exclude patterns
+                <input
+                  value={Array.isArray(block.exclude) ? block.exclude.filter((item): item is string => typeof item === "string").join(", ") : ""}
+                  onChange={(event) =>
+                    patch({
+                      exclude: event.target.value
+                        .split(",")
+                        .map((item) => item.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </label>
+              <p>Discovery stays inside the approved root. Unbounded globs such as * are rejected.</p>
             </>
           ) : null}
           {block.type === "set_variable" ? (

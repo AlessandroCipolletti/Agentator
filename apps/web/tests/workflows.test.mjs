@@ -166,7 +166,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /disabled=\{session\.workflowRun\.status !== "paused_user"\}/);
   assert.match(session, /Application approval/);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "p1", type: "prompt" }] }), false);
-  assert.equal(programHasDeferredBlocks({ blocks: [{ id: "d1", type: "discover_files" }] }), true);
+  assert.equal(programHasDeferredBlocks({ blocks: [{ id: "d1", type: "discover_files" }] }), false);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "s1", type: "set_variable", blocks: [{ id: "i1", type: "if" }] }] }), true);
   assert.match(session, /not a native permission/);
   assert.equal(session.includes("workflow_unsupported"), false);

@@ -174,7 +174,9 @@
         "waitForUser": { "type": "boolean" },
         "requirePlanReview": { "type": "boolean" },
         "requireApprovalBeforeNext": { "type": "boolean" },
-        "autoProgress": { "type": "boolean" }
+        "autoProgress": { "type": "boolean" },
+        "planDirectory": { "type": "string", "minLength": 1, "maxLength": 191 },
+        "attachmentChangePolicy": { "enum": ["fail", "ask"] }
       }
     },
     "discoverFiles": {
@@ -192,7 +194,14 @@
         "saveAs": { "$ref": "#/$defs/ident" },
         "minItems": { "type": "integer", "minimum": 0 },
         "maxItems": { "type": "integer", "minimum": 0 },
-        "requireContiguousIndex": { "type": "boolean" }
+        "requireContiguousIndex": { "type": "boolean" },
+        "exclude": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "runDirectory": { "type": "string", "minLength": 1, "maxLength": 191 },
+        "masterBasename": { "type": "string", "minLength": 1, "maxLength": 191 }
       }
     },
     "setVariable": {

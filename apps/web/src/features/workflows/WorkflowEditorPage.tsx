@@ -514,7 +514,7 @@ export function WorkflowEditorPage() {
           </>
         ) : null}
       </div>
-      <p>Published executable workflows can start from the composer. Nested loop and file discovery runtime remain later steps.</p>
+      <p>Published executable workflows can start from the composer. Nested loop runtime remains a later step.</p>
     </section>
   );
 }

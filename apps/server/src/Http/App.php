@@ -397,6 +397,7 @@ final class App
                 if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false && !$interactions->isInteractionEvent($event) && !$interactions->isLockEvent($event)) {
                     $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
                     $runs->applyTurnResult((string) ($event['commandId'] ?? ''));
+                    $runs->applyDiscoverResult((string) ($event['commandId'] ?? ''));
                     if (in_array((string) ($event['status'] ?? ''), ['cancelled', 'failed', 'rejected'], true)) {
                         $commandId = (string) ($event['commandId'] ?? '');
                         $command = $queue->find($commandId);
@@ -451,6 +452,7 @@ final class App
                 if ($commandId !== '') {
                     $turns->applyAcceptedEvent($commandId, $receipt['event']);
                     $runs->applyTurnResult($commandId);
+                    $runs->applyDiscoverResult($commandId);
                 }
             }
             $runs->tickDue();
@@ -850,7 +852,7 @@ final class App
                             ? $runs->start($session, $parsed)
                             : $turns->send($session, $parsed);
                     } catch (\InvalidArgumentException $error) {
-                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported', 'unknown_root', 'wrong_root'], true)) {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);
