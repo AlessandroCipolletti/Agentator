@@ -403,6 +403,7 @@ $validateHeaders = $httpHeaders;
 $validateHeaders['Idempotency-Key'] = 'workflow-validate-' . $suffix;
 $turnsBefore = (int) $pdo->query('SELECT COUNT(*) FROM turns')->fetchColumn();
 $commandsBefore = (int) $pdo->query('SELECT COUNT(*) FROM commands')->fetchColumn();
+$runsBefore = (int) $pdo->query('SELECT COUNT(*) FROM workflow_runs')->fetchColumn();
 $validateHttp = $app->handle(
     'POST',
     '/api/v1/workflows/validate',
@@ -428,6 +429,7 @@ $loopValidateHttp = $app->handle(
 expect($loopValidateHttp->status === 200 && ($loopValidateHttp->payload['data']['preview']['estimate'] ?? false) === true, 'HTTP dry-run labels unknown loop totals as estimates');
 expect((int) $pdo->query('SELECT COUNT(*) FROM turns')->fetchColumn() === $turnsBefore, 'dry-run does not create turns');
 expect((int) $pdo->query('SELECT COUNT(*) FROM commands')->fetchColumn() === $commandsBefore, 'dry-run does not create commands');
+expect((int) $pdo->query('SELECT COUNT(*) FROM workflow_runs')->fetchColumn() === $runsBefore, 'dry-run does not create workflow runs');
 
 $modeHeaders = $httpHeaders;
 $modeHeaders['Idempotency-Key'] = 'workflow-mode-' . $suffix;

@@ -13,7 +13,7 @@ import {
 } from "../provider/types.js";
 import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
-import { attachmentRefsFromPayload, validateAttachmentRefs } from "./attachments.js";
+import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./attachments.js";
 import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 
 export type ProductionTurnResult = {
@@ -190,7 +190,7 @@ export async function runProductionTurn(options: {
     let nativeFileRef: string | null = null;
     try {
       const refs = attachmentRefsFromPayload(options.payload);
-      const validated = validateAttachmentRefs(options.workspaceRoot, refs);
+      const validated = validateAttachmentRefs(options.workspaceRoot, refs, rootsFromPayload(options.payload));
       const requested = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
         ? options.payload.nativeFileRef
         : validated;

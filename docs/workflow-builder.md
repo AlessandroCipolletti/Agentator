@@ -68,6 +68,8 @@ There is no eval, user script, or template execution.
 
 `workflow_versions` stores immutable published program JSON, unique on `(definition_id, version)`. Foreign keys do not cascade-delete versions.
 
+`workflow_runs`, `workflow_block_runs`, and `workflow_variables` store frozen execution state. Schema version is 14 after workflow dispatch.
+
 Publish copies the validated draft into the next version integer. Later draft edits do not mutate published JSON. Duplicate creates a new id, copies the draft only, and rewrites the draft name to the copied definition name. Archive keeps historical versions readable. Hard delete is allowed only when no version has been published.
 
 ## API
@@ -117,7 +119,7 @@ The composer and editor catch up through the change cursor. If the selected work
 
 The builder shows a contextual variable picker of in-scope names and file-ref paths, inline errors on the offending block, and a draft summary. Attachment configuration uses root-qualified refs or expressions. An unsupported stored native mode stays visible and is reported as an error.
 
-Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows a conflict instead of overwriting. Each publish creates an immutable version. Version history opens a read-only copy. Duplicate creates a new definition id. Disable hides a definition from the composer. Archive hides an unused definition from the default list. Hard delete is available only before the first publish. Export can download the current draft or a selected published version. Import requires an explicit review before a draft is written.
+Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows a conflict instead of overwriting. Each publish creates an immutable version. Version history opens a read-only block view of the published program. The draft summary shows block count, input count, and whether publish is currently allowed. Duplicate creates a new definition id. Disable hides a definition from the composer. Archive hides an unused definition from the default list. Hard delete is available only before the first publish. Export can download the current draft or a selected published version. Import requires an explicit review before a draft is written.
 
 The dry-run panel validates through `POST /workflows/validate` and shows the nested static sequence. Sample inputs and sample results may be entered. Unknown loop totals are labeled estimates. Preview does not start execution. Export downloads the current draft or a selected published version.
 

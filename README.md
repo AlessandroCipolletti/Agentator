@@ -2,7 +2,7 @@
 
 Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
 
-This repository is at Step 17: workflow definitions are validated on the server, previewed without execution, and published only when valid. The Workflows editor authors owner-created definitions, and enabled published workflows appear in the composer beside native modes. A fresh database still contains no workflow definitions, including Auto Plan. Workflow execution, uploads, and dictation are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and `GROK_ADAPTER=fixture`, and is not production Grok proof. Production worker config uses `GROK_ADAPTER=acp-stdio` and cannot select the fake adapter.
+This repository is at Step 19: workflow definitions are validated on the server, published only when valid, and executed by the PHP interpreter. Enabled published workflows appear in the composer beside native modes. Custom-mode start pins the published version, stores the original user message once, and dispatches one resolved prompt at a time to the same native session. A fresh database still contains no workflow definitions, including Auto Plan. Nested loop runtime, run-control UI polish, uploads, and dictation are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and `GROK_ADAPTER=fixture`, and is not production Grok proof. Production worker config uses `GROK_ADAPTER=acp-stdio` and cannot select the fake adapter.
 
 ## Requirements
 

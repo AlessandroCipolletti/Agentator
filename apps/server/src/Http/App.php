@@ -709,7 +709,7 @@ final class App
             return $workflowResult;
         }
 
-        $runResult = $this->workflowRunRoute($method, $path, $requestId, $parsed, $runs, $audit);
+        $runResult = $this->workflowRunRoute($method, $path, $requestId, $parsed, $runs, $audit, $workers, $queue, $inventory, $conversations);
         if ($runResult !== null) {
             return $runResult;
         }
@@ -1032,19 +1032,31 @@ final class App
         array $parsed,
         WorkflowRunService $runs,
         AuditLog $audit,
+        WorkerAuth $workers,
+        CommandQueue $queue,
+        InventoryService $inventory,
+        ConversationService $conversations,
     ): ?ApiResult {
         if (!str_starts_with($path, '/api/v1/workflow-runs')) {
             return null;
         }
+        $workspace = $this->requireWorkspace($workers, $queue, $inventory, $requestId);
+        if ($workspace instanceof ApiResult) {
+            return $workspace;
+        }
         try {
             if ($method === 'GET' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})$#', $path, $matches) === 1) {
-                $run = $runs->get($matches[1]);
+                $run = $this->ownedWorkflowRun($runs, $conversations, $matches[1], $workspace['workspaceId']);
                 if ($run === null) {
                     return Envelope::failure('missing', 'Workflow run not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($run, $requestId), 200, $requestId);
             }
             if ($method === 'POST' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})/(pause|resume|cancel|answer)$#', $path, $matches) === 1) {
+                $run = $this->ownedWorkflowRun($runs, $conversations, $matches[1], $workspace['workspaceId']);
+                if ($run === null) {
+                    return Envelope::failure('missing', 'Workflow run not found', false, $requestId);
+                }
                 $updated = match ($matches[2]) {
                     'pause' => $runs->pause($matches[1], $parsed),
                     'resume' => $runs->resume($matches[1], $parsed),
@@ -1066,6 +1078,27 @@ final class App
             return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $error->getMessage()]);
         }
         return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function ownedWorkflowRun(
+        WorkflowRunService $runs,
+        ConversationService $conversations,
+        string $runId,
+        string $workspaceId,
+    ): ?array {
+        $run = $runs->get($runId);
+        if ($run === null) {
+            return null;
+        }
+        $sessionId = isset($run['sessionId']) && is_string($run['sessionId']) ? $run['sessionId'] : '';
+        $session = $sessionId !== '' ? $conversations->get($sessionId) : null;
+        if ($session === null || (string) $session['workspaceId'] !== $workspaceId) {
+            return null;
+        }
+        return $run;
     }
 
     /** @param array<string, mixed> $server */

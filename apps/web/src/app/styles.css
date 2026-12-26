@@ -294,6 +294,15 @@ textarea {
   margin: 8px 0;
 }
 
+.workflow-fieldset:disabled {
+  opacity: 1;
+}
+
+.workflow-fieldset legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
 .workflow-block summary {
   min-height: var(--tap);
   cursor: pointer;

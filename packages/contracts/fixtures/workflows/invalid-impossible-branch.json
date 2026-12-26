@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "Impossible branch",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "i1",
+      "type": "if",
+      "label": "Never",
+      "condition": { "literal": false },
+      "then": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Then",
+          "template": "Then {{userPrompt}}"
+        }
+      ]
+    }
+  ]
+}

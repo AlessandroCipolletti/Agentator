@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  countWorkflowBlocks,
   previewWorkflowProgram,
   validateSampleInputs,
   validateWorkflowProgram,
@@ -93,6 +94,8 @@ export function WorkflowEditorPage() {
   const validation = useMemo(() => validateWorkflowProgram(draft, catalogueOptions), [draft, catalogueOptions]);
   const publishValidation = useMemo(() => validateWorkflowProgram(draft, { ...catalogueOptions, publish: true }), [draft, catalogueOptions]);
   const displayErrors = serverErrors.length > 0 ? serverErrors : validation.errors;
+  const draftBlockCount = countWorkflowBlocks(program.blocks);
+  const draftInputCount = Array.isArray(program.inputs) ? program.inputs.length : 0;
 
   async function load(id: string) {
     const loaded = await fetchWorkflow(id);
@@ -298,6 +301,10 @@ export function WorkflowEditorPage() {
           setProgram({ ...program, blocks });
         }}
       />
+      <p>
+        Draft summary: {draftBlockCount} blocks, {draftInputCount} inputs.{" "}
+        {publishValidation.ok ? "Ready to publish." : "Publish is blocked until validation errors are fixed."}
+      </p>
       {displayErrors.length > 0 ? (
         <div className="banner banner-error" role="alert">
           <p>Draft validation</p>
@@ -397,9 +404,20 @@ export function WorkflowEditorPage() {
           ))}
         </ul>
         {viewing ? (
-          <div>
+          <div className="stack">
             <h3>Read-only version {viewing.version}</h3>
-            <pre className="plan-preview">{JSON.stringify(viewing.program, null, 2)}</pre>
+            <p>Published program. This view cannot be edited.</p>
+            <BlockEditor
+              blocks={asBlocks(viewing.program.blocks)}
+              program={viewing.program}
+              catalogue={catalogue}
+              readOnly
+              onBlocks={() => undefined}
+            />
+            <details>
+              <summary>Published JSON</summary>
+              <pre className="plan-preview">{JSON.stringify(viewing.program, null, 2)}</pre>
+            </details>
           </div>
         ) : null}
       </section>

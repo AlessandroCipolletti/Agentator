@@ -10,6 +10,34 @@ export type AttachmentRef = {
   size?: number;
 };
 
+export type AttachmentScopeRoot = {
+  folderId: string;
+  relativePath: string;
+};
+
+export function rootsFromPayload(payload: Record<string, unknown>): AttachmentScopeRoot[] {
+  const scope = payload.scope;
+  if (!scope || typeof scope !== "object") {
+    return [];
+  }
+  const roots = (scope as Record<string, unknown>).roots;
+  if (!Array.isArray(roots)) {
+    return [];
+  }
+  const parsed: AttachmentScopeRoot[] = [];
+  for (const item of roots) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const root = item as Record<string, unknown>;
+    if (typeof root.folderId !== "string" || root.folderId === "" || typeof root.relativePath !== "string" || root.relativePath === "") {
+      continue;
+    }
+    parsed.push({ folderId: root.folderId, relativePath: root.relativePath });
+  }
+  return parsed;
+}
+
 export function attachmentRefsFromPayload(payload: Record<string, unknown>): AttachmentRef[] {
   const raw = payload.attachments;
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -35,7 +63,7 @@ export function attachmentRefsFromPayload(payload: Record<string, unknown>): Att
   return refs;
 }
 
-export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRef[]): string | null {
+export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRef[], roots: AttachmentScopeRoot[] = []): string | null {
   if (refs.length === 0) {
     return null;
   }
@@ -43,6 +71,16 @@ export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRe
     throw new Error("attachment_unsupported");
   }
   const ref = refs[0];
+  if (typeof ref.rootId === "string" && ref.rootId !== "" && roots.length > 0) {
+    const scoped = roots.find((item) => item.folderId === ref.rootId);
+    if (!scoped) {
+      throw new Error("attachment_unresolved");
+    }
+    const prefix = scoped.relativePath.replace(/\/+$/, "");
+    if (ref.relativePath !== prefix && !ref.relativePath.startsWith(`${prefix}/`)) {
+      throw new Error("attachment_unresolved");
+    }
+  }
   const absolute = resolveInsideRoot(workspaceRoot, ref.relativePath);
   const stats = statSync(absolute);
   if (!stats.isFile()) {

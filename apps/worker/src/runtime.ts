@@ -4,7 +4,7 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
-import { attachmentRefsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
+import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
@@ -320,7 +320,11 @@ async function runCommand(options: {
         return;
       }
       try {
-        validateAttachmentRefs(options.workspaceRoot, attachmentRefsFromPayload(options.command.payload ?? {}));
+        validateAttachmentRefs(
+          options.workspaceRoot,
+          attachmentRefsFromPayload(options.command.payload ?? {}),
+          rootsFromPayload(options.command.payload ?? {}),
+        );
       } catch (error) {
         executed = {
           status: "failed",

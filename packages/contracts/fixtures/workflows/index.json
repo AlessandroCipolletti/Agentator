@@ -30,6 +30,7 @@
     { "file": "invalid-unknown-input.json", "code": "unknown_variable" },
     { "file": "invalid-nested-path.json", "code": "invalid_path" },
     { "file": "invalid-if-condition.json", "code": "invalid_expression" },
-    { "file": "invalid-foreach-scalar.json", "code": "invalid_path" }
+    { "file": "invalid-foreach-scalar.json", "code": "invalid_path" },
+    { "file": "invalid-impossible-branch.json", "code": "impossible_branch" }
   ]
 }

@@ -313,6 +313,18 @@ $origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
 $listHeaders = [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
 ];
+$workers->heartbeat($worker, [
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$primary = $workers->primaryWorker();
+if (!is_array($primary) || (string) ($primary['id'] ?? '') !== $workerId) {
+    sleep(1);
+    $workers->heartbeat($worker, [
+        'version' => '0.0.0',
+        'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+    ]);
+}
 $getRun = $restart->handle('GET', '/api/v1/workflow-runs/' . $pinId, $listHeaders);
 expect($getRun->status === 200 && ($getRun->payload['data']['id'] ?? '') === $pinId, 'GET run after a new App handle returns the same run');
 expect(($getRun->payload['data']['status'] ?? '') === ($afterPublish['status'] ?? ''), 'restart GET returns the same status');
@@ -349,6 +361,10 @@ $httpReplay = $restart->handle('POST', '/api/v1/sessions/' . $sessionE['id'] . '
 expect($httpStart->status === 200 && ($httpStart->payload['data']['run']['id'] ?? '') !== '', 'HTTP custom-mode send creates a run');
 expect(($httpStart->payload['data']['run']['id'] ?? '') === ($httpReplay->payload['data']['run']['id'] ?? ''), 'duplicated HTTP start returns the same run');
 $httpRunId = (string) ($httpStart->payload['data']['run']['id'] ?? '');
+$conflictHeaders = $httpHeaders;
+$conflictBody = json_encode($startInput($sessionE, $sequenceDef, 'HTTP workflow start changed', 'http-start-' . $suffix), JSON_UNESCAPED_SLASHES);
+$conflictHttp = $restart->handle('POST', '/api/v1/sessions/' . $sessionE['id'] . '/messages', $conflictHeaders, $conflictBody ?: '{}');
+expect($conflictHttp->status === 409, 'HTTP conflicting Idempotency-Key on workflow start returns 409');
 $startedIndex = (int) ($longStart['run']['cursor']['index'] ?? 0);
 $workerHeaders = [
     'X-Worker-Id' => $enrolled['installationId'],
@@ -473,6 +489,102 @@ try {
     $stalePause = $error->getMessage() === 'conflict';
 }
 expect($stalePause, 'stale expectedRevision on pause is a conflict');
+
+$unpublished = $workflows->create(['name' => 'WFRUN unpublished ' . $suffix, 'draft' => $sequenceProgram]);
+$unpublishedStart = false;
+$unpublishedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run unpublished ' . $suffix]);
+$unpublishedInput = $startInput($unpublishedSession, $unpublished, 'unpublished', 'unpublished-' . $suffix);
+$unpublishedInput['selection']['version'] = 1;
+try {
+    $runs->start($unpublishedSession, $unpublishedInput);
+} catch (InvalidArgumentException $error) {
+    $unpublishedStart = $error->getMessage() === 'workflow_unavailable';
+}
+expect($unpublishedStart, 'unpublished definitions cannot start');
+$unpublishedHeaders = $httpHeaders;
+$unpublishedHeaders['Idempotency-Key'] = 'run-unpublished-' . $suffix;
+$unpublishedBody = json_encode($unpublishedInput, JSON_UNESCAPED_SLASHES);
+$unpublishedHttp = $restart->handle('POST', '/api/v1/sessions/' . $unpublishedSession['id'] . '/messages', $unpublishedHeaders, $unpublishedBody ?: '{}');
+expect($unpublishedHttp->status === 422 && ($unpublishedHttp->payload['error']['details']['reason'] ?? '') === 'workflow_unavailable', 'HTTP unpublished start fails closed with 422');
+
+$httpControl = $runs->get($httpRunId) ?? [];
+$pauseHeaders = $httpHeaders;
+$pauseHeaders['Idempotency-Key'] = 'run-pause-' . $suffix;
+$pauseHttp = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/pause',
+    $pauseHeaders,
+    json_encode(['expectedRevision' => $httpControl['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($pauseHttp->status === 200 && ($pauseHttp->payload['data']['status'] ?? '') === 'paused_user', 'HTTP pause persists paused_user');
+$resumeHeaders = $httpHeaders;
+$resumeHeaders['Idempotency-Key'] = 'run-resume-' . $suffix;
+$resumeHttp = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/resume',
+    $resumeHeaders,
+    json_encode(['expectedRevision' => $pauseHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($resumeHttp->status === 200 && ($resumeHttp->payload['data']['status'] ?? '') === 'waiting_interaction', 'HTTP resume returns to waiting_interaction');
+$answerHeaders = $httpHeaders;
+$answerHeaders['Idempotency-Key'] = 'run-answer-' . $suffix;
+$answerHttp = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/answer',
+    $answerHeaders,
+    json_encode(['decision' => 'approved', 'expectedRevision' => $resumeHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($answerHttp->status === 200 && ($answerHttp->payload['data']['status'] ?? '') === 'running', 'HTTP approval answer continues the run');
+$cancelHeaders = $httpHeaders;
+$cancelHeaders['Idempotency-Key'] = 'run-cancel-' . $suffix;
+$cancelHttp = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/cancel',
+    $cancelHeaders,
+    json_encode(['expectedRevision' => $answerHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($cancelHttp->status === 200 && ($cancelHttp->payload['data']['status'] ?? '') === 'cancelled', 'HTTP cancel marks the run cancelled');
+
+$foreignEnrolled = $workers->enroll('Workflow run foreign worker', '0.0.0');
+$foreignWorker = $workers->authenticate([
+    'X-Worker-Id' => $foreignEnrolled['installationId'],
+    'Authorization' => 'Bearer ' . $foreignEnrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+]);
+$foreignWorkerId = (string) $foreignWorker['id'];
+$workers->heartbeat($foreignWorker, [
+    'start' => true,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$queue->ensureWorkspace($foreignWorkerId);
+$foreignWorkspaceId = $inventory->workspaceId($foreignWorkerId);
+$foreignSession = $sessions->create($foreignWorkspaceId, $foreignWorkerId, ['title' => 'Run foreign ' . $suffix]);
+$foreignStart = $runs->start($foreignSession, $startInput($foreignSession, $sequenceDef, 'foreign run', 'foreign-' . $suffix));
+$foreignRunId = (string) ($foreignStart['run']['id'] ?? '');
+sleep(1);
+$workers->heartbeat($worker, [
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$primary = $workers->primaryWorker();
+if (!is_array($primary) || (string) ($primary['id'] ?? '') !== $workerId) {
+    sleep(1);
+    $workers->heartbeat($worker, [
+        'version' => '0.0.0',
+        'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+    ]);
+}
+$foreignGet = $restart->handle('GET', '/api/v1/workflow-runs/' . $foreignRunId, $listHeaders);
+expect($foreignGet->status === 404, 'GET run from another workspace returns 404');
+$foreignPause = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $foreignRunId . '/pause',
+    $pauseHeaders,
+    json_encode(['expectedRevision' => $foreignStart['run']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($foreignPause->status === 404, 'pause of a run from another workspace returns 404');
+$runs->cancel($foreignRunId, ['expectedRevision' => ($runs->get($foreignRunId)['revision'] ?? 0)]);
 
 $disabled = $workflows->patch($sequenceDef['id'], ['expectedRevision' => $sequenceDef['revision'], 'enabled' => false]);
 $disabledStart = false;

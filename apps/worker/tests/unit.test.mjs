@@ -10,7 +10,7 @@ import { executeFixtureCommand } from "../dist/execution/fixture.js";
 import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { acquireProcessLock } from "../dist/journal/lock.js";
 import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
-import { attachmentRefsFromPayload, validateAttachmentRefs } from "../dist/execution/attachments.js";
+import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "../dist/execution/attachments.js";
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
@@ -520,6 +520,12 @@ test("workflow attachment refs stay inside the workspace and match hash and size
     { relativePath: "RepoA/note.txt" },
     { relativePath: "RepoA/note.txt" },
   ]));
+  const roots = rootsFromPayload({
+    scope: { roots: [{ folderId: "repo-a", relativePath: "RepoA" }] },
+  });
+  assert.equal(validateAttachmentRefs(root, [{ rootId: "repo-a", relativePath: "RepoA/note.txt" }], roots), "RepoA/note.txt");
+  assert.throws(() => validateAttachmentRefs(root, [{ rootId: "repo-b", relativePath: "RepoA/note.txt" }], roots));
+  assert.throws(() => validateAttachmentRefs(root, [{ rootId: "repo-a", relativePath: "RepoB/note.txt" }], roots));
 });
 
 test("project sessions do not receive the global workspace root", () => {

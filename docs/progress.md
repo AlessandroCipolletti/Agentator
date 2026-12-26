@@ -2357,3 +2357,61 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 20 until the owner accepts this receipt.
 
+## Steps 16–19 control pass — Editor, validation, interpreter, and serial dispatch
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope: combined control pass over Steps 16, 17, 18, and 19. Closed remaining in-scope ownership, editor, fixture, test, attachment-scope, and documentation gaps. Step 20 was not started.
+
+PASS here means the Step 16–19 exit gates remain met with recorded limitations. Later steps legitimately enabled Start for executable published workflows. That is not a Step 16/17 regression.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Step 16 editor and composer | PASS | Workflows list still has no Auto Plan seed. The Step 19 editor showed three prompt blocks, draft summary `3 blocks, 0 inputs. Ready to publish.`, and version history. Opening version 1 rendered a disabled read-only block view. Composer selection stayed `native:agent` versus `workflow:<id>:<version>`. After a prompt was typed, **Start workflow** was enabled. This pass did not click Start. |
+| Step 17 validation and publication | PASS | Shared fixtures now include `invalid-impossible-branch.json`. PHP and TypeScript both reject it with `impossible_branch`. Dry-run HTTP checks confirmed turns, commands, and `workflow_runs` counts stayed unchanged. |
+| Step 18 interpreter and run control | PASS | Unpublished definitions cannot start. HTTP pause, resume, answer, and cancel succeeded. HTTP conflicting Idempotency-Key on workflow start returned 409. GET and pause of a run from another workspace returned 404. Restart GET still returned the same cursor and status. |
+| Step 19 serial dispatch | PASS | Malformed braces and templates longer than 16000 bytes are rejected. Inherit mode on the second prompt used the run default. After a mid-turn question was answered and the first turn succeeded, the second prompt became claimable. Generated messages stored resolved attachment refs. Worker attachment checks reject a `rootId` outside the session scope. |
+| Prior live 3-prompt Grok run | PASS | First-pass live evidence remains: session `e767ca79-eb59-4180-aff9-95f6998abbba`, run `3766ea20-bc94-410f-8fa8-0a818e91e2fd`, same native session `cf52a7a4-c2ac-4bed-a9b6-7a2287c9e29e`. Browser session `d90f51f7-7b92-49e5-be55-4b5db484f949` still showed the original prompt once, labeled workflow prompts, and the cancelled later prompt. This control pass did not start another live Grok run. |
+| Selects and font | PASS | Desktop and a 390×844 viewport kept `appearance: none`, `padding-right: 40px`, `padding-left: 12px`, and the inset chevron. The UI font remained the required sans-serif stack. Physical iPhone was not used. |
+
+### Commands
+
+- `php apps/server/tests/WorkflowTest.php` — PASS
+- `php apps/server/tests/WorkflowRunTest.php` — PASS
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 51. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/05a0db5e-c2e6-48ee-9ff0-17c420513c8e`, `http://localhost:5190/conversation/d90f51f7-7b92-49e5-be55-4b5db484f949`, and `http://localhost:5190/conversation/5de0ead3-73be-4d49-856a-373130fbe40a`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 34 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Run-control UI polish and pause/resume/cancel product acceptance remain Step 20.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Crash-safe dispatch reconciliation is Step 24. Product uploads remain Step 30. `GET /api/v1/worker/attachments/:id` fail-closes 404. More than one required attachment fails `attachment_unsupported` because native transport currently attaches one file ref.
+- Prompt `timeoutMs` is stored on the job. Native waits remain indefinite, so this step does not cancel a waiting turn when a timeout elapses.
+- No separate disable-subagent flag exists; only `--no-leader` is launched.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+- A second live 3-prompt Grok run after the combined control-pass repairs
+
+### Next
+
+Wait for the owner. Do not start Step 20 until the owner accepts this receipt.
+

@@ -116,6 +116,9 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(editor, /Save draft/);
   assert.match(editor, /Publish/);
   assert.match(editor, /Version history/);
+  assert.match(editor, /Draft summary/);
+  assert.match(editor, /Read-only version/);
+  assert.match(editor, /readOnly/);
   assert.match(editor, /Duplicate/);
   assert.match(editor, /Disable/);
   assert.match(editor, /Archive/);

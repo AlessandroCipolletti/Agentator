@@ -65,6 +65,20 @@ try {
     $tooLong = $error->getMessage() === 'prompt_too_long';
 }
 expect($tooLong, 'oversized resolved prompt is rejected without truncation');
+$malformed = false;
+try {
+    WorkflowTemplate::resolve('See {{userPrompt', $scope);
+} catch (InvalidArgumentException $error) {
+    $malformed = $error->getMessage() === 'unresolved_template';
+}
+expect($malformed, 'malformed template braces are rejected');
+$templateCap = false;
+try {
+    WorkflowTemplate::resolve(str_repeat('a', 16001), $scope);
+} catch (InvalidArgumentException $error) {
+    $templateCap = $error->getMessage() === 'prompt_too_long';
+}
+expect($templateCap, 'template longer than 16000 bytes is rejected');
 
 $config = Config::fromEnvFile(dirname($root, 2) . '/.env');
 if (!$config->isValid()) {
@@ -239,6 +253,7 @@ expect($jobsAfterFirst === 2, 'second prompt materializes only after the first s
 
 $second = $claimFor($session['id']);
 expect(is_array($second) && str_contains((string) ($second['payload']['text'] ?? ''), 'Again STEP19-A'), 'second prompt resolves the earlier result variable');
+expect(($second['payload']['mode'] ?? '') === 'agent', 'inherit mode on the second prompt uses the run default');
 $finish($second, 'succeeded', 'disp-ok-2-' . $suffix, 'STEP19-B');
 $third = $claimFor($session['id']);
 expect(is_array($third), 'third prompt becomes claimable after the second succeeds');
@@ -363,6 +378,20 @@ $holdTurn->execute(['id' => $holdClaim['payload']['turnId'] ?? '']);
 expect($holdTurn->fetchColumn() === 'waiting_interaction', 'interaction puts the workflow turn into waiting_interaction');
 $holdNext = $claimFor($holdSession['id']);
 expect($holdNext === null, 'interaction mid-turn holds the queue');
+$pendingHold = $interactions->list(['sessionId' => $holdSession['id'], 'state' => 'pending']);
+$holdItem = $pendingHold['items'][0] ?? null;
+expect(is_array($holdItem), 'pending interaction is listed for the waiting workflow turn');
+$answeredHold = $interactions->answer((string) ($holdItem['id'] ?? ''), [
+    'expectedRevision' => $holdItem['revision'] ?? 0,
+    'nativeRequestId' => '0',
+    'answers' => [['questionId' => 'continue', 'selectedOptionIds' => ['yes']]],
+]);
+expect(($answeredHold['state'] ?? '') === 'answered', 'workflow interaction answer is durable');
+$stillHeld = $claimFor($holdSession['id']);
+expect($stillHeld === null, 'answered interaction still holds the queue until the turn succeeds');
+$finish($holdClaim, 'succeeded', 'disp-hold-ok-' . $suffix, 'held-ok');
+$holdSecond = $claimFor($holdSession['id']);
+expect(is_array($holdSecond) && ($holdSecond['payload']['blockId'] ?? '') === 'p2', 'second prompt becomes claimable after the interaction is answered and the first turn succeeds');
 $runs->cancel((string) ($holdStart['run']['id'] ?? ''), ['expectedRevision' => ($runs->get((string) ($holdStart['run']['id'] ?? ''))['revision'] ?? 0)]);
 
 $badModel = $publish('WFDISP model ' . $suffix, [
@@ -501,6 +530,41 @@ $jsonRun = $runs->get((string) ($jsonStart['run']['id'] ?? '')) ?? [];
 expect(($jsonRun['status'] ?? '') === 'failed' && (($jsonRun['cursor']['reason'] ?? '') === 'unmet_assertion'), 'invalid JSON result stays blocked');
 $laterJson = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($jsonSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
 expect($laterJson === 1, 'invalid JSON leaves later prompts unsent');
+
+$attachDef = $publish('WFDISP attach ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Attachment prompt',
+    'inputs' => [],
+    'blocks' => [
+        [
+            'id' => 'set1',
+            'type' => 'set_variable',
+            'name' => 'fileRef',
+            'value' => ['literal' => [
+                'rootId' => 'root-1',
+                'relativePath' => 'DispatchRepo/note.txt',
+                'basename' => 'note.txt',
+            ]],
+        ],
+        [
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Read file',
+            'template' => 'Read {{userPrompt}}',
+            'nativeMode' => 'agent',
+            'attachments' => ['var' => 'fileRef'],
+        ],
+    ],
+]);
+$attachSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch attach ' . $suffix]);
+$attachStart = $runs->start($attachSession, $startInput($attachSession, $attachDef, 'attach', 'att-' . $suffix));
+$attachMessage = $pdo->prepare("SELECT attachment_refs FROM messages WHERE session_id = :session_id AND origin = 'workflow' LIMIT 1");
+$attachMessage->execute(['session_id' => $attachSession['id']]);
+$attachRefs = json_decode((string) $attachMessage->fetchColumn(), true);
+expect(is_array($attachRefs) && ($attachRefs[0]['relativePath'] ?? '') === 'DispatchRepo/note.txt', 'generated message stores the resolved attachment ref');
+$attachClaim = $claimFor($attachSession['id']);
+expect(is_array($attachClaim) && (($attachClaim['payload']['attachments'][0]['relativePath'] ?? '') === 'DispatchRepo/note.txt'), 'claimed prompt payload keeps the resolved attachment ref');
+$runs->cancel((string) ($attachStart['run']['id'] ?? ''), ['expectedRevision' => ($runs->get((string) ($attachStart['run']['id'] ?? ''))['revision'] ?? 0)]);
 
 $ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'WFDISP %'")->fetchAll();
 foreach ($ids as $row) {

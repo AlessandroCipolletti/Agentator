@@ -847,16 +847,18 @@ export function BlockEditor({
   catalogue,
   errors = [],
   onBlocks,
+  readOnly = false,
 }: {
   blocks: WorkflowBlock[];
   program: { inputs?: unknown; blocks?: unknown };
   catalogue: CapabilityCatalogue | null;
   errors?: WorkflowIssue[];
   onBlocks: (next: WorkflowBlock[]) => void;
+  readOnly?: boolean;
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   useEffect(() => {
-    if (focusId === null) return;
+    if (readOnly || focusId === null) return;
     if (focusId === "") {
       const add = document.querySelector(".workflow-editor select");
       if (add instanceof HTMLElement) add.focus();
@@ -864,13 +866,13 @@ export function BlockEditor({
       focusBlock(focusId);
     }
     setFocusId(null);
-  }, [blocks, focusId]);
+  }, [blocks, focusId, readOnly]);
   return (
-    <section className="workflow-editor">
-      <h2>Blocks</h2>
-      <p>Insert, delete, and move with buttons. Drag-and-drop is not required.</p>
-      <InsertControls blocks={blocks} containerPath={[]} branch="blocks" onBlocks={onBlocks} onFocus={setFocusId} label="Add block" />
+    <fieldset className="workflow-editor workflow-fieldset" disabled={readOnly}>
+      <legend>{readOnly ? "Read-only blocks" : "Blocks"}</legend>
+      {readOnly ? <p>This published version cannot be edited.</p> : <p>Insert, delete, and move with buttons. Drag-and-drop is not required.</p>}
+      {readOnly ? null : <InsertControls blocks={blocks} containerPath={[]} branch="blocks" onBlocks={onBlocks} onFocus={setFocusId} label="Add block" />}
       <BlockList blocks={blocks} rootBlocks={blocks} parentPath={[]} branch="blocks" program={program} catalogue={catalogue} errors={errors} onBlocks={onBlocks} onFocus={setFocusId} />
-    </section>
+    </fieldset>
   );
 }
