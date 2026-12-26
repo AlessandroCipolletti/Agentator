@@ -13,10 +13,21 @@ export {
   WORKFLOW_BUILTINS,
   WORKFLOW_BLOCK_TYPES,
   WORKFLOW_LOOP_FIELDS,
+  WORKFLOW_REF_FIELDS,
   emptyWorkflowDraft,
   validateWorkflowProgram,
+  validateSampleInputs,
+  previewWorkflowProgram,
+  countWorkflowBlocks,
 } from "./workflow.js";
-export type { WorkflowIssue, WorkflowValidation } from "./workflow.js";
+export type {
+  WorkflowIssue,
+  WorkflowValidation,
+  WorkflowValidateOptions,
+  WorkflowPreview,
+  WorkflowPreviewStep,
+} from "./workflow.js";
+import type { WorkflowIssue, WorkflowPreview } from "./workflow.js";
 
 export const API_PREFIX = "/api/v1";
 export const SCHEMA_VERSION = 1;
@@ -718,6 +729,18 @@ export function isWorkflowDeleted(value: unknown): value is { deleted: true; id:
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   return data.deleted === true && typeof data.id === "string";
+}
+
+export type WorkflowValidateResult = {
+  valid: boolean;
+  errors: WorkflowIssue[];
+  preview?: WorkflowPreview;
+};
+
+export function isWorkflowValidateResult(value: unknown): value is WorkflowValidateResult {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.valid === "boolean" && Array.isArray(data.errors);
 }
 
 export function encodeComposerSelection(selection: ComposerSelection): string {

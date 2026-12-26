@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "name": "Scalar loop items",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "l1",
+      "type": "for_each",
+      "label": "Each prompt",
+      "items": { "var": "userPrompt" },
+      "itemVar": "step",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Ask",
+          "template": "Use {{step}}"
+        }
+      ]
+    }
+  ]
+}

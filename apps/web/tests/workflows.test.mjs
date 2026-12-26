@@ -68,6 +68,10 @@ test("nested loop and condition editors keep child blocks", () => {
   assert.equal(blocks[1]?.then?.[0]?.id, "a1");
   assert.equal(blocks[1]?.else?.[0]?.id, "d1");
   assert.ok(variablesAt(program, [{ key: "then", index: 1 }, { key: "then", index: 0 }]).includes("userPrompt"));
+  const loopVars = variablesAt(program, [{ key: "blocks", index: 0 }, { key: "blocks", index: 0 }]);
+  assert.ok(loopVars.includes("item1"));
+  assert.ok(loopVars.includes("item1.relativePath"));
+  assert.equal(loopVars.includes("userPrompt.relativePath"), false);
 });
 
 test("workflow parameter form validates required types and defaults", () => {
@@ -146,4 +150,21 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(client, /\/api\/v1\/workflows/);
   assert.match(client, /IDEMPOTENCY_HEADER/);
   assert.match(client, /createWorkflow/);
+  assert.match(client, /validateWorkflow/);
+  assert.match(client, /\/api\/v1\/workflows\/validate/);
+  assert.match(list, /Review import/);
+  assert.match(list, /Write reviewed draft/);
+  assert.match(editor, /Dry-run preview/);
+  assert.match(editor, /estimates/);
+  assert.match(editor, /Export published version/);
+  assert.match(editor, /Validate for publish/);
+  assert.match(editor, /Sample results JSON/);
+  assert.match(editor, /downloadJson/);
+  assert.match(list, /Preview is not a run/);
+  assert.match(list, /ImportPreviewSteps/);
+  assert.match(blocks, /In-scope variables/);
+  assert.match(blocks, /Conditions must be boolean/);
+  assert.match(blocks, /\["present", "eq", "ne", "gt", "gte", "lt", "lte", "and", "or", "not"\]/);
+  assert.match(blocks, /not currently advertised/);
+  assert.match(blocks, /root-qualified variable refs/);
 });

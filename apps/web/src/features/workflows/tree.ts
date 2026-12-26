@@ -1,4 +1,4 @@
-import { WORKFLOW_BLOCK_TYPES, WORKFLOW_BUILTINS, WORKFLOW_LOOP_FIELDS } from "@agentator/contracts";
+import { WORKFLOW_BLOCK_TYPES, WORKFLOW_BUILTINS, WORKFLOW_LOOP_FIELDS, WORKFLOW_REF_FIELDS } from "@agentator/contracts";
 
 export type WorkflowBlock = Record<string, unknown> & {
   id: string;
@@ -167,8 +167,21 @@ function assignedNames(block: WorkflowBlock): string[] {
   return names;
 }
 
+function pickerPaths(names: Iterable<string>, refs: Set<string>): string[] {
+  const paths: string[] = [];
+  for (const name of names) {
+    paths.push(name);
+    if (refs.has(name)) {
+      for (const field of WORKFLOW_REF_FIELDS) paths.push(`${name}.${field}`);
+    }
+  }
+  return paths;
+}
+
 export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, path: BlockPath): string[] {
   const names = new Set<string>(WORKFLOW_BUILTINS);
+  const refs = new Set<string>();
+  const arrays = new Set<string>(["userAttachments"]);
   if (Array.isArray(program.inputs)) {
     for (const input of program.inputs) {
       if (input && typeof input === "object" && typeof (input as { name?: unknown }).name === "string") {
@@ -176,8 +189,9 @@ export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, pat
       }
     }
   }
-  const walk = (blocks: WorkflowBlock[], listPath: BlockPath, loopNames: string[], branch: BranchKey) => {
+  const walk = (blocks: WorkflowBlock[], listPath: BlockPath, loopNames: string[], loopRefs: string[], branch: BranchKey) => {
     for (const name of loopNames) names.add(name);
+    for (const name of loopRefs) refs.add(name);
     for (let index = 0; index < blocks.length; index += 1) {
       const here = [...listPath, { key: branch, index }];
       const same = here.length === path.length && here.every((step, stepIndex) => step.key === path[stepIndex]?.key && step.index === path[stepIndex]?.index);
@@ -186,25 +200,45 @@ export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, pat
       if (!block) continue;
       if (block.type === "for_each") {
         const childLoop = [...loopNames];
-        if (typeof block.itemVar === "string") childLoop.push(block.itemVar);
+        const childRefs = [...loopRefs];
+        if (typeof block.itemVar === "string") {
+          childLoop.push(block.itemVar);
+          const itemsVar = block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string"
+            ? (block.items as { var: string }).var
+            : "";
+          if (arrays.has(itemsVar) || itemsVar === "userAttachments") childRefs.push(block.itemVar, "currentItem");
+        }
         childLoop.push(...WORKFLOW_LOOP_FIELDS);
         const childList = here.length === 0 ? [] : [...here.slice(0, -1), { key: "blocks" as const, index: here[here.length - 1]?.index ?? 0 }];
-        if (walk(asBlocks(block.blocks), childList, childLoop, "blocks")) return true;
+        if (walk(asBlocks(block.blocks), childList, childLoop, childRefs, "blocks")) return true;
       }
       if (block.type === "if") {
         const thenList = [...here.slice(0, -1), { key: "then" as const, index: here[here.length - 1]?.index ?? 0 }];
         const elseList = [...here.slice(0, -1), { key: "else" as const, index: here[here.length - 1]?.index ?? 0 }];
-        if (walk(asBlocks(block.then), thenList, loopNames, "then")) return true;
-        if (walk(asBlocks(block.else), elseList, loopNames, "else")) return true;
+        if (walk(asBlocks(block.then), thenList, loopNames, loopRefs, "then")) return true;
+        if (walk(asBlocks(block.else), elseList, loopNames, loopRefs, "else")) return true;
       }
+      if (block.type === "discover_files" && typeof block.saveAs === "string") arrays.add(block.saveAs);
       for (const name of assignedNames(block)) names.add(name);
     }
     return false;
   };
-  walk(asBlocks(program.blocks), [], [], "blocks");
-  return [...names];
+  walk(asBlocks(program.blocks), [], [], [], "blocks");
+  return pickerPaths(names, refs);
 }
 
 export function supportedBlockTypes(): readonly string[] {
   return WORKFLOW_BLOCK_TYPES;
+}
+
+export function blockPathPrefix(path: BlockPath): string {
+  return path
+    .map((step, index) => (index === 0 ? `${step.key}[${step.index}]` : `${step.key}[${step.index}]`))
+    .reduce((prefix, part, index) => (index === 0 ? part : `${prefix}.${part}`), "");
+}
+
+export function issuesForBlock(errors: Array<{ path: string }>, path: BlockPath): Array<{ path: string }> {
+  const prefix = blockPathPrefix(path);
+  if (prefix === "") return [];
+  return errors.filter((issue) => issue.path === prefix || issue.path.startsWith(`${prefix}.`) || issue.path.startsWith(`${prefix}[`));
 }

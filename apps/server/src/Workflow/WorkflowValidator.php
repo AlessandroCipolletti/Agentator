@@ -37,6 +37,21 @@ final class WorkflowValidator
     private const LOOP_FIELDS = ['iterationIndex', 'totalIterations', 'completedIterations', 'currentItem'];
 
     /** @var list<string> */
+    private const REF_FIELDS = ['rootId', 'relativePath', 'basename', 'contentHash', 'size', 'numericIndex'];
+
+    private static bool $publish = false;
+
+    /** @var list<string> */
+    private static array $modes = ['agent', 'plan'];
+
+    /** @var list<string> */
+    private static array $models = ['grok-4.7', 'grok-4.6'];
+
+    private static bool $speedExposed = false;
+
+    private static bool $effortExposed = false;
+
+    /** @var list<string> */
     private const FORBIDDEN_PROMPT_KEYS = [
         'credential',
         'credentialProfile',
@@ -61,10 +76,12 @@ final class WorkflowValidator
     }
 
     /**
+     * @param array<string, mixed>|null $catalogue
      * @return array{ok: bool, errors: list<array{path: string, code: string, message: string}>}
      */
-    public static function validate(mixed $program, bool $publish = false): array
+    public static function validate(mixed $program, bool $publish = false, ?array $catalogue = null): array
     {
+        self::applyCatalogue($publish, $catalogue);
         $errors = [];
         if (!is_array($program) || array_is_list($program)) {
             return ['ok' => false, 'errors' => [self::issue('', 'invalid', 'Workflow program must be an object')]];
@@ -79,7 +96,7 @@ final class WorkflowValidator
         }
         self::optionalText($program['name'] ?? null, self::MAX_NAME, 'name', $errors);
         self::optionalText($program['description'] ?? null, self::MAX_DESCRIPTION, 'description', $errors);
-        $scope = array_fill_keys(self::BUILTINS, true);
+        $scope = self::builtinScope();
         if (!isset($program['inputs']) || !is_array($program['inputs']) || !array_is_list($program['inputs'])) {
             $errors[] = self::issue('inputs', 'invalid_input', 'Inputs must be an array');
         } else {
@@ -92,6 +109,225 @@ final class WorkflowValidator
             $errors[] = self::issue('blocks', 'empty_publish', 'A published workflow needs at least one block');
         }
         return ['ok' => $errors === [], 'errors' => $errors];
+    }
+
+    /**
+     * @param array<string, mixed>|null $catalogue
+     */
+    private static function applyCatalogue(bool $publish, ?array $catalogue): void
+    {
+        self::$publish = $publish;
+        self::$modes = ['agent', 'plan'];
+        self::$models = ['grok-4.7', 'grok-4.6'];
+        self::$speedExposed = false;
+        self::$effortExposed = false;
+        if ($catalogue === null) {
+            return;
+        }
+        $modes = [];
+        foreach (($catalogue['modes'] ?? []) as $item) {
+            if (is_array($item) && isset($item['id']) && is_string($item['id'])) {
+                $modes[] = $item['id'];
+            } elseif (is_string($item)) {
+                $modes[] = $item;
+            }
+        }
+        $models = [];
+        foreach (($catalogue['models'] ?? []) as $item) {
+            if (is_array($item) && isset($item['id']) && is_string($item['id'])) {
+                $models[] = $item['id'];
+            } elseif (is_string($item)) {
+                $models[] = $item;
+            }
+        }
+        if ($modes !== []) {
+            self::$modes = $modes;
+        }
+        if ($models !== []) {
+            self::$models = $models;
+        }
+        self::$speedExposed = ($catalogue['speedExposed'] ?? false) === true;
+        self::$effortExposed = ($catalogue['effortExposed'] ?? false) === true;
+    }
+
+    /**
+     * @return list<array{path: string, code: string, message: string}>
+     */
+    public static function validateSampleInputs(mixed $program, mixed $sampleInputs): array
+    {
+        $errors = [];
+        if ($sampleInputs === null) {
+            return $errors;
+        }
+        // json_decode(..., true) turns {} into []. Empty list is accepted as an empty object.
+        if (!is_array($sampleInputs) || (array_is_list($sampleInputs) && $sampleInputs !== [])) {
+            return [self::issue('sampleInputs', 'invalid_input', 'Sample inputs must be an object')];
+        }
+        $declared = [];
+        if (is_array($program) && isset($program['inputs']) && is_array($program['inputs'])) {
+            foreach ($program['inputs'] as $input) {
+                if (is_array($input) && isset($input['name'], $input['type']) && is_string($input['name']) && is_string($input['type'])) {
+                    $declared[$input['name']] = $input['type'];
+                }
+            }
+        }
+        foreach ($sampleInputs as $name => $value) {
+            if (!is_string($name) || !isset($declared[$name])) {
+                $errors[] = self::issue('sampleInputs.' . (string) $name, 'unknown_input', 'Unknown input ' . (string) $name);
+                continue;
+            }
+            if (!self::defaultMatchesType($declared[$name], $value)) {
+                $errors[] = self::issue('sampleInputs.' . $name, 'invalid_input', 'Sample input ' . $name . ' does not match the declared type');
+            }
+        }
+        return $errors;
+    }
+
+    public static function countBlocks(mixed $blocks): int
+    {
+        if (!is_array($blocks) || !array_is_list($blocks)) {
+            return 0;
+        }
+        $count = 0;
+        foreach ($blocks as $block) {
+            $count++;
+            if (!is_array($block) || array_is_list($block)) {
+                continue;
+            }
+            if (($block['type'] ?? null) === 'for_each') {
+                $count += self::countBlocks($block['blocks'] ?? null);
+            }
+            if (($block['type'] ?? null) === 'if') {
+                $count += self::countBlocks($block['then'] ?? null);
+                $count += self::countBlocks($block['else'] ?? null);
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * @param array<string, mixed> $samples
+     * @param array{prompts: int, estimate: bool} $totals
+     * @return list<array<string, mixed>>
+     */
+    private static function previewBlocks(mixed $blocks, string $at, array $samples, array &$totals): array
+    {
+        if (!is_array($blocks) || !array_is_list($blocks)) {
+            return [];
+        }
+        $steps = [];
+        foreach ($blocks as $index => $block) {
+            if (!is_array($block) || array_is_list($block)) {
+                continue;
+            }
+            $path = $at . '[' . $index . ']';
+            $id = isset($block['id']) && is_string($block['id']) ? $block['id'] : '';
+            $type = isset($block['type']) && is_string($block['type']) ? $block['type'] : '';
+            $label = isset($block['label']) && is_string($block['label']) && $block['label'] !== '' ? $block['label'] : ($id !== '' ? $id : $path);
+            $step = [
+                'path' => $path,
+                'id' => $id,
+                'type' => $type,
+                'label' => $label,
+            ];
+            if ($type === 'prompt') {
+                $totals['prompts']++;
+            }
+            if ($type === 'for_each') {
+                $length = self::sampleLength($block['items'] ?? null, $samples);
+                $step['iterations'] = $length;
+                $step['estimate'] = $length === null;
+                if ($length === null) {
+                    $totals['estimate'] = true;
+                    $step['note'] = 'Loop length is unknown. Totals that include this loop are estimates.';
+                } else {
+                    $step['note'] = 'Loop length from sample input: ' . $length . '.';
+                    $totals['prompts'] += max(0, $length - 1) * self::countPrompts($block['blocks'] ?? null);
+                }
+                $step['children'] = self::previewBlocks($block['blocks'] ?? null, $path . '.blocks', $samples, $totals);
+            }
+            if ($type === 'if') {
+                $children = [];
+                foreach (self::previewBlocks($block['then'] ?? null, $path . '.then', $samples, $totals) as $child) {
+                    if (!isset($child['note'])) {
+                        $child['note'] = 'then';
+                    }
+                    $children[] = $child;
+                }
+                foreach (self::previewBlocks($block['else'] ?? null, $path . '.else', $samples, $totals) as $child) {
+                    if (!isset($child['note'])) {
+                        $child['note'] = 'else';
+                    }
+                    $children[] = $child;
+                }
+                $step['children'] = $children;
+            }
+            $steps[] = $step;
+        }
+        return $steps;
+    }
+
+    /** @param array<string, mixed> $samples */
+    private static function sampleLength(mixed $items, array $samples): ?int
+    {
+        if (!self::isVarPath($items) || !is_string($items['var'])) {
+            return null;
+        }
+        $root = explode('.', $items['var'])[0] ?? $items['var'];
+        if ($items['var'] !== $root || !array_key_exists($root, $samples) || !is_array($samples[$root]) || !array_is_list($samples[$root])) {
+            return null;
+        }
+        return count($samples[$root]);
+    }
+
+    private static function countPrompts(mixed $blocks): int
+    {
+        if (!is_array($blocks) || !array_is_list($blocks)) {
+            return 0;
+        }
+        $count = 0;
+        foreach ($blocks as $block) {
+            if (!is_array($block) || array_is_list($block)) {
+                continue;
+            }
+            if (($block['type'] ?? null) === 'prompt') {
+                $count++;
+            }
+            if (($block['type'] ?? null) === 'for_each') {
+                $count += self::countPrompts($block['blocks'] ?? null);
+            }
+            if (($block['type'] ?? null) === 'if') {
+                $count += self::countPrompts($block['then'] ?? null);
+                $count += self::countPrompts($block['else'] ?? null);
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function preview(mixed $program, mixed $sampleInputs = null, mixed $sampleResults = null): array
+    {
+        $samples = [];
+        if (is_array($sampleInputs) && (!array_is_list($sampleInputs) || $sampleInputs === [])) {
+            $samples = $sampleInputs;
+        }
+        if (is_array($sampleResults) && (!array_is_list($sampleResults) || $sampleResults === [])) {
+            $samples = array_merge($samples, $sampleResults);
+        }
+        $totals = ['prompts' => 0, 'estimate' => false];
+        $steps = is_array($program) && !array_is_list($program) ? self::previewBlocks($program['blocks'] ?? null, 'blocks', $samples, $totals) : [];
+        return [
+            'name' => is_array($program) && isset($program['name']) && is_string($program['name']) ? $program['name'] : '',
+            'schemaVersion' => is_array($program) && isset($program['schemaVersion']) && is_int($program['schemaVersion']) ? $program['schemaVersion'] : 0,
+            'blockCount' => is_array($program) ? self::countBlocks($program['blocks'] ?? null) : 0,
+            'steps' => $steps,
+            'promptCount' => $totals['estimate'] ? null : $totals['prompts'],
+            'estimate' => $totals['estimate'],
+            'estimateLabel' => $totals['estimate'] ? 'Dynamic totals are estimates until loop lengths are known.' : null,
+            'createdRun' => false,
+        ];
     }
 
     /** @return array{path: string, code: string, message: string} */
@@ -110,20 +346,132 @@ final class WorkflowValidator
         return preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}(?:\.[A-Za-z][A-Za-z0-9_]{0,63}){0,7}$/', $path) === 1;
     }
 
-    /** @param array<string, true> $scope @param list<array{path: string, code: string, message: string}> $errors */
+    /** @return array<string, string> */
+    private static function builtinScope(): array
+    {
+        return [
+            'userPrompt' => 'string',
+            'userAttachments' => 'refArray',
+            'runId' => 'string',
+            'sessionId' => 'string',
+            'projectId' => 'string',
+            'primaryRoot' => 'string',
+            'startedAt' => 'string',
+            'defaultModel' => 'string',
+        ];
+    }
+
+    private static function inputKind(mixed $type): string
+    {
+        return in_array($type, ['string', 'bool', 'number', 'array', 'object'], true) ? (string) $type : 'unknown';
+    }
+
+    /** @param array<string, string> $scope */
+    private static function inferLiteralKind(mixed $value): string
+    {
+        if (is_string($value)) {
+            return 'string';
+        }
+        if (is_bool($value)) {
+            return 'bool';
+        }
+        if (is_int($value) || is_float($value)) {
+            return 'number';
+        }
+        if (is_array($value) && array_is_list($value)) {
+            return 'array';
+        }
+        if (is_array($value)) {
+            return 'object';
+        }
+        return 'unknown';
+    }
+
+    /** @param array<string, string> $scope */
+    private static function inferExprKind(mixed $value, array $scope): string
+    {
+        if (!is_array($value) || array_is_list($value)) {
+            return 'unknown';
+        }
+        if (array_key_exists('literal', $value) && array_keys($value) === ['literal']) {
+            return self::inferLiteralKind($value['literal']);
+        }
+        if (array_key_exists('var', $value) && array_keys($value) === ['var'] && is_string($value['var'])) {
+            $parts = explode('.', $value['var']);
+            $kind = $scope[$parts[0]] ?? 'unknown';
+            if (count($parts) === 1) {
+                return $kind;
+            }
+            if ($kind === 'ref' && (($parts[1] ?? '') === 'size' || ($parts[1] ?? '') === 'numericIndex')) {
+                return 'number';
+            }
+            return $kind === 'ref' ? 'string' : 'unknown';
+        }
+        $op = isset($value['op']) && is_string($value['op']) ? $value['op'] : '';
+        if (in_array($op, ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'and', 'or', 'not', 'present'], true)) {
+            return 'bool';
+        }
+        if (in_array($op, ['add', 'sub', 'mul', 'div', 'mod', 'length'], true)) {
+            return 'number';
+        }
+        if ($op === 'slice' || $op === 'lastN') {
+            return self::inferExprKind($value['array'] ?? null, $scope) === 'refArray' ? 'refArray' : 'array';
+        }
+        return 'unknown';
+    }
+
+    /** @param array<string, string> $scope */
+    private static function isBooleanExpr(mixed $value, array $scope): bool
+    {
+        if (!is_array($value) || array_is_list($value)) {
+            return false;
+        }
+        if (array_key_exists('literal', $value) && array_keys($value) === ['literal']) {
+            return is_bool($value['literal']);
+        }
+        if (array_key_exists('var', $value) && array_keys($value) === ['var'] && is_string($value['var'])) {
+            $kind = self::inferExprKind($value, $scope);
+            return $kind === 'bool' || $kind === 'unknown';
+        }
+        $op = isset($value['op']) && is_string($value['op']) ? $value['op'] : '';
+        return in_array($op, ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'and', 'or', 'not', 'present'], true);
+    }
+
+    private static function isArrayKind(string $kind): bool
+    {
+        return $kind === 'array' || $kind === 'refArray' || $kind === 'unknown';
+    }
+
+    /** @param array<string, string> $scope @param list<array{path: string, code: string, message: string}> $errors */
     private static function checkPath(string $path, array $scope, string $at, array &$errors): void
     {
         if (!self::isPath($path)) {
             $errors[] = self::issue($at, 'invalid_path', 'Variable path is invalid');
             return;
         }
-        $root = explode('.', $path)[0];
+        $parts = explode('.', $path);
+        $root = $parts[0];
         if (!isset($scope[$root])) {
             $errors[] = self::issue($at, 'unknown_variable', 'Unknown variable ' . $root);
+            return;
         }
+        if (count($parts) === 1) {
+            return;
+        }
+        $kind = $scope[$root];
+        if ($kind === 'ref') {
+            if (count($parts) !== 2 || !in_array($parts[1], self::REF_FIELDS, true)) {
+                $errors[] = self::issue($at, 'invalid_path', 'Unknown path ' . $path);
+            }
+            return;
+        }
+        if ($kind === 'object' || $kind === 'unknown') {
+            return;
+        }
+        $errors[] = self::issue($at, 'invalid_path', 'Path ' . $path . ' does not resolve on ' . $kind);
     }
 
-    /** @param array<string, true> $scope @param list<array{path: string, code: string, message: string}> $errors */
+    /** @param array<string, string> $scope @param list<array{path: string, code: string, message: string}> $errors */
     private static function checkTemplate(mixed $template, array $scope, string $at, array &$errors): void
     {
         if (!is_string($template) || trim($template) === '') {
@@ -191,7 +539,7 @@ final class WorkflowValidator
         $errors[] = self::issue($at, 'invalid_literal', 'Literal type is not allowed');
     }
 
-    /** @param array<string, true> $scope @param list<array{path: string, code: string, message: string}> $errors */
+    /** @param array<string, string> $scope @param list<array{path: string, code: string, message: string}> $errors */
     private static function checkExpr(mixed $value, array $scope, string $at, array &$errors, int $depth): void
     {
         if ($depth > self::MAX_EXPR_DEPTH) {
@@ -224,6 +572,10 @@ final class WorkflowValidator
             self::rejectUnknownKeys($value, ['op', 'left', 'right'], $at, $errors);
             self::checkExpr($value['left'] ?? null, $scope, $at . '.left', $errors, $depth + 1);
             self::checkExpr($value['right'] ?? null, $scope, $at . '.right', $errors, $depth + 1);
+            $right = $value['right'] ?? null;
+            if (($op === 'div' || $op === 'mod') && is_array($right) && array_key_exists('literal', $right) && $right['literal'] === 0) {
+                $errors[] = self::issue($at . '.right', 'division_by_zero', 'Division or modulo by zero is not allowed');
+            }
             return;
         }
         if ($op === 'and' || $op === 'or') {
@@ -352,11 +704,67 @@ final class WorkflowValidator
         }
         if (!is_string($value) || preg_match('/^[a-z][a-z0-9_-]{0,63}$/', $value) !== 1 || preg_match('/^[0-9a-f-]{36}$/i', $value) === 1) {
             $errors[] = self::issue($at, 'invalid_mode', 'Native mode id is invalid');
+            return;
+        }
+        if (!in_array($value, self::$modes, true)) {
+            $errors[] = self::issue($at, 'unsupported_mode', 'Native mode is not currently advertised');
         }
     }
 
-    /** @param array<string, true> $scope @param list<array{path: string, code: string, message: string}> $errors */
-    private static function assignName(?string $name, array &$scope, string $at, array &$errors): void
+    /** @param list<array{path: string, code: string, message: string}> $errors */
+    private static function checkModelOrInherit(mixed $value, string $at, array &$errors): void
+    {
+        if ($value === 'inherit') {
+            return;
+        }
+        if (!is_string($value) || $value === '' || strlen($value) > 64 || preg_match('/^[0-9a-f-]{36}$/i', $value) === 1) {
+            $errors[] = self::issue($at, 'invalid_mode', 'Model id is invalid');
+            return;
+        }
+        if (!in_array($value, self::$models, true)) {
+            $errors[] = self::issue($at, 'unsupported_model', 'Model override is not in the verified catalogue');
+        }
+    }
+
+    /** @param list<array{path: string, code: string, message: string}> $errors */
+    private static function checkSpeedOrEffort(mixed $value, string $at, array &$errors, bool $exposed, string $label): void
+    {
+        if ($value === 'inherit') {
+            return;
+        }
+        if (!$exposed) {
+            $errors[] = self::issue($at, 'unsupported_capability', $label . ' override is not exposed by the installed runtime');
+            return;
+        }
+        if (!is_string($value) || preg_match('/^[a-z][a-z0-9_-]{0,63}$/', $value) !== 1) {
+            $errors[] = self::issue($at, 'invalid', $label . ' is invalid');
+        }
+    }
+
+    private static function isVarPath(mixed $value): bool
+    {
+        return is_array($value) && !array_is_list($value) && array_keys($value) === ['var'] && is_string($value['var']);
+    }
+
+    /**
+     * @param array<string, string> $scope
+     * @param list<array{path: string, code: string, message: string}> $errors
+     */
+    private static function checkAttachment(mixed $value, array $scope, string $at, array &$errors): void
+    {
+        self::checkExpr($value, $scope, $at, $errors, 1);
+        if (!is_array($value) || array_is_list($value) || !array_key_exists('literal', $value)) {
+            return;
+        }
+        $errors[] = self::issue($at, 'invalid_attachment', 'Attachment must be a variable path or expression, not a raw path');
+        $literal = $value['literal'];
+        if (is_string($literal) && (str_contains($literal, '..') || str_starts_with($literal, '/') || str_contains($literal, '\\') || preg_match('/^[A-Za-z]:[\\\\\\/]/', $literal) === 1)) {
+            $errors[] = self::issue($at, 'invalid_attachment', 'Attachment path escapes the workspace');
+        }
+    }
+
+    /** @param array<string, string> $scope @param list<array{path: string, code: string, message: string}> $errors */
+    private static function assignName(?string $name, array &$scope, string $at, array &$errors, string $kind = 'unknown'): void
     {
         if ($name === null) {
             return;
@@ -365,11 +773,11 @@ final class WorkflowValidator
             $errors[] = self::issue($at, 'readonly_builtin', 'Built-in ' . $name . ' is read-only');
             return;
         }
-        $scope[$name] = true;
+        $scope[$name] = $kind;
     }
 
     /**
-     * @param array<string, true> $scope
+     * @param array<string, string> $scope
      * @param list<array{path: string, code: string, message: string}> $errors
      * @param array<string, true> $ids
      */
@@ -419,10 +827,17 @@ final class WorkflowValidator
                     $errors[] = self::issue($path . '.label', 'invalid', 'Prompt label is required');
                 }
                 self::checkTemplate($block['template'] ?? null, $scope, $path . '.template', $errors);
-                foreach (['nativeMode', 'model', 'speed', 'effort'] as $modeKey) {
-                    if (array_key_exists($modeKey, $block)) {
-                        self::checkModeOrInherit($block[$modeKey], $path . '.' . $modeKey, $errors);
-                    }
+                if (array_key_exists('nativeMode', $block)) {
+                    self::checkModeOrInherit($block['nativeMode'], $path . '.nativeMode', $errors);
+                }
+                if (array_key_exists('model', $block)) {
+                    self::checkModelOrInherit($block['model'], $path . '.model', $errors);
+                }
+                if (array_key_exists('speed', $block)) {
+                    self::checkSpeedOrEffort($block['speed'], $path . '.speed', $errors, self::$speedExposed, 'Speed');
+                }
+                if (array_key_exists('effort', $block)) {
+                    self::checkSpeedOrEffort($block['effort'], $path . '.effort', $errors, self::$effortExposed, 'Effort');
                 }
                 if (array_key_exists('attachments', $block)) {
                     $attachments = is_array($block['attachments']) && array_is_list($block['attachments'])
@@ -432,7 +847,7 @@ final class WorkflowValidator
                         $errors[] = self::issue($path . '.attachments', 'invalid', 'Attachments must be a bounded array');
                     } else {
                         foreach ($attachments as $attachIndex => $item) {
-                            self::checkExpr($item, $scope, $path . '.attachments[' . $attachIndex . ']', $errors, 1);
+                            self::checkAttachment($item, $scope, $path . '.attachments[' . $attachIndex . ']', $errors);
                         }
                     }
                 }
@@ -478,7 +893,13 @@ final class WorkflowValidator
                     }
                 }
                 if (array_key_exists('saveResultAs', $block)) {
-                    self::assignName(self::requireIdent($block['saveResultAs'], $path . '.saveResultAs', $errors, 'Result variable'), $scope, $path . '.saveResultAs', $errors);
+                    self::assignName(
+                        self::requireIdent($block['saveResultAs'], $path . '.saveResultAs', $errors, 'Result variable'),
+                        $scope,
+                        $path . '.saveResultAs',
+                        $errors,
+                        (($block['resultType'] ?? 'text') === 'json') ? 'unknown' : 'string',
+                    );
                 }
                 if (isset($block['resultType']) && $block['resultType'] !== 'text' && $block['resultType'] !== 'json') {
                     $errors[] = self::issue($path . '.resultType', 'invalid', 'Result type must be text or json');
@@ -497,7 +918,7 @@ final class WorkflowValidator
                 if (isset($block['sort']) && !in_array($block['sort'], ['natural', 'name', 'numeric'], true)) {
                     $errors[] = self::issue($path . '.sort', 'invalid', 'Discovery sort is invalid');
                 }
-                self::assignName(self::requireIdent($block['saveAs'] ?? null, $path . '.saveAs', $errors, 'Discovery variable'), $scope, $path . '.saveAs', $errors);
+                self::assignName(self::requireIdent($block['saveAs'] ?? null, $path . '.saveAs', $errors, 'Discovery variable'), $scope, $path . '.saveAs', $errors, 'refArray');
                 foreach (['minItems', 'maxItems'] as $bound) {
                     if (array_key_exists($bound, $block) && (!is_int($block[$bound]) || $block[$bound] < 0)) {
                         $errors[] = self::issue($path . '.' . $bound, 'invalid', 'Item bound is invalid');
@@ -516,27 +937,39 @@ final class WorkflowValidator
                 if ($name !== null && in_array($name, self::BUILTINS, true)) {
                     $errors[] = self::issue($path . '.name', 'readonly_builtin', 'Built-in ' . $name . ' is read-only');
                 } else {
-                    self::assignName($name, $scope, $path . '.name', $errors);
+                    self::assignName($name, $scope, $path . '.name', $errors, self::inferExprKind($block['value'] ?? null, $scope));
                 }
                 self::checkExpr($block['value'] ?? null, $scope, $path . '.value', $errors, 1);
                 continue;
             }
             if ($type === 'for_each') {
+                if (!self::isVarPath($block['items'] ?? null)) {
+                    $errors[] = self::issue($path . '.items', 'invalid_path', 'for_each items must be a variable path');
+                }
                 self::checkExpr($block['items'] ?? null, $scope, $path . '.items', $errors, 1);
+                $itemsKind = self::inferExprKind($block['items'] ?? null, $scope);
+                if (self::isVarPath($block['items'] ?? null) && !self::isArrayKind($itemsKind)) {
+                    $errors[] = self::issue($path . '.items', 'invalid_path', 'for_each items must resolve to an array');
+                }
+                $itemKind = $itemsKind === 'refArray' ? 'ref' : 'unknown';
                 $itemVar = self::requireIdent($block['itemVar'] ?? null, $path . '.itemVar', $errors, 'Loop item variable');
                 $child = $scope;
                 if ($itemVar !== null) {
                     if (in_array($itemVar, self::BUILTINS, true)) {
                         $errors[] = self::issue($path . '.itemVar', 'readonly_builtin', 'Built-in ' . $itemVar . ' is read-only');
                     } else {
-                        $child[$itemVar] = true;
+                        $child[$itemVar] = $itemKind;
                     }
                 }
-                foreach (self::LOOP_FIELDS as $field) {
-                    $child[$field] = true;
-                }
+                $child['iterationIndex'] = 'number';
+                $child['totalIterations'] = 'number';
+                $child['completedIterations'] = 'number';
+                $child['currentItem'] = $itemKind;
                 if (array_key_exists('maxItems', $block) && (!is_int($block['maxItems']) || $block['maxItems'] < 1 || $block['maxItems'] > 200)) {
                     $errors[] = self::issue($path . '.maxItems', 'invalid', 'Loop maxItems is invalid');
+                }
+                if (self::$publish && (!isset($block['blocks']) || !is_array($block['blocks']) || $block['blocks'] === [])) {
+                    $errors[] = self::issue($path . '.blocks', 'empty_branch', 'for_each must contain child blocks');
                 }
                 self::walkBlocks($block['blocks'] ?? null, $child, $path . '.blocks', $errors, $ids, $depth + 1, $count);
                 if (array_key_exists('exportVars', $block)) {
@@ -549,7 +982,7 @@ final class WorkflowValidator
                                 $errors[] = self::issue($path . '.exportVars[' . $exportIndex . ']', 'unknown_variable', 'Unknown variable ' . $ident);
                             }
                             if ($ident !== null) {
-                                $scope[$ident] = true;
+                                $scope[$ident] = $child[$ident] ?? 'unknown';
                             }
                         }
                     }
@@ -558,6 +991,21 @@ final class WorkflowValidator
             }
             if ($type === 'if') {
                 self::checkExpr($block['condition'] ?? null, $scope, $path . '.condition', $errors, 1);
+                if (array_key_exists('condition', $block) && !self::isBooleanExpr($block['condition'], $scope)) {
+                    $errors[] = self::issue($path . '.condition', 'invalid_expression', 'if condition must be a boolean expression');
+                }
+                $thenBlocks = isset($block['then']) && is_array($block['then']) && array_is_list($block['then']) ? $block['then'] : [];
+                $elseBlocks = isset($block['else']) && is_array($block['else']) && array_is_list($block['else']) ? $block['else'] : [];
+                if (self::$publish && $thenBlocks === [] && $elseBlocks === []) {
+                    $errors[] = self::issue($path, 'impossible_branch', 'if must contain a then or else block');
+                }
+                $condition = $block['condition'] ?? null;
+                if (is_array($condition) && array_key_exists('literal', $condition) && $condition['literal'] === false && $thenBlocks !== []) {
+                    $errors[] = self::issue($path . '.condition', 'impossible_branch', 'A false condition cannot reach the then branch');
+                }
+                if (is_array($condition) && array_key_exists('literal', $condition) && $condition['literal'] === true && $elseBlocks !== []) {
+                    $errors[] = self::issue($path . '.condition', 'impossible_branch', 'A true condition cannot reach the else branch');
+                }
                 self::walkBlocks($block['then'] ?? null, $scope, $path . '.then', $errors, $ids, $depth + 1, $count);
                 if (array_key_exists('else', $block)) {
                     self::walkBlocks($block['else'], $scope, $path . '.else', $errors, $ids, $depth + 1, $count);
@@ -568,7 +1016,10 @@ final class WorkflowValidator
                 self::checkTemplate($block['template'], $scope, $path . '.template', $errors);
             }
             if (array_key_exists('saveAs', $block)) {
-                self::assignName(self::requireIdent($block['saveAs'], $path . '.saveAs', $errors, 'Approval variable'), $scope, $path . '.saveAs', $errors);
+                self::assignName(self::requireIdent($block['saveAs'], $path . '.saveAs', $errors, 'Approval variable'), $scope, $path . '.saveAs', $errors, 'string');
+            }
+            if (self::$publish && (!array_key_exists('decisions', $block) || (is_array($block['decisions']) && $block['decisions'] === []))) {
+                $errors[] = self::issue($path . '.decisions', 'invalid', 'Approval decisions are required');
             }
             if (array_key_exists('decisions', $block)) {
                 if (!is_array($block['decisions']) || !array_is_list($block['decisions']) || count($block['decisions']) < 1 || count($block['decisions']) > 8) {
@@ -583,7 +1034,7 @@ final class WorkflowValidator
     }
 
     /**
-     * @param array<string, true> $scope
+     * @param array<string, string> $scope
      * @param list<array{path: string, code: string, message: string}> $errors
      */
     private static function checkInputs(mixed $inputs, array &$scope, array &$errors): void
@@ -612,7 +1063,7 @@ final class WorkflowValidator
                     $errors[] = self::issue($path . '.name', 'invalid_input', 'Duplicate input name');
                 }
                 $names[$name] = true;
-                $scope[$name] = true;
+                $scope[$name] = self::inputKind($input['type'] ?? null);
             }
             if (!isset($input['type']) || !in_array($input['type'], ['string', 'bool', 'number', 'array', 'object'], true)) {
                 $errors[] = self::issue($path . '.type', 'invalid_input', 'Input type is invalid');

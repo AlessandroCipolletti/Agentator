@@ -2,7 +2,7 @@
 
 Workflows are user-created, database-backed programs of sequential blocks. There are zero preinstalled custom workflow definitions. Auto Plan is not a built-in workflow, seed record, reserved mode, hardcoded prompt chain, or special execution path. The owner will create Auto Plan through the generic builder after the editor exists. Tests may create temporary definitions. Production starts empty.
 
-Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Definitions are still not executed. `POST /workflows/validate` and dry-run preview are Step 17. The interpreter is Step 18.
+Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Definitions are still not executed. The interpreter is Step 18.
 
 ## Schema version 1
 
@@ -31,7 +31,7 @@ Loop bodies also see `itemVar`, `iterationIndex`, `totalIterations`, `completedI
 
 ### Templates
 
-Templates interpolate `{{userPrompt}}` or `{{step.relativePath}}`. Unknown paths are invalid. User text is not recursively interpolated.
+Templates interpolate `{{userPrompt}}` or `{{step.relativePath}}`. Unknown roots and unresolved nested paths are invalid. File refs expose `rootId`, `relativePath`, `basename`, `contentHash`, `size`, and `numericIndex`. A scalar or array cannot be walked as an object. User text is not recursively interpolated.
 
 ### Expressions
 
@@ -51,6 +51,16 @@ Typed AST objects use `literal`, `var`, or `op`. Supported operators: `eq`, `ne`
 Unknown fields are rejected, including `eval`, shell, SQL, and import keys. Input defaults must match the declared type.
 
 Native mode ids are not workflow definition ids. Persistence does not reserve `agent` or `plan` as built-in workflows.
+
+### Static validation
+
+The server is authoritative. Draft save, import, publish, and `POST /api/v1/workflows/validate` all re-run the same checks. The client mirrors useful errors for editing speed; a client-only success cannot publish.
+
+Validation covers schema version, documented block types, unique block ids, prompt templates, declared inputs, legal variable names and paths, lexical scope, expression operators, bounds, and attachment expressions. `for_each.items` must be a variable path. Attachment values must be refs or expressions, not raw filesystem paths. Native mode must be `inherit` or a currently advertised mode. A model override must be `inherit` or a verified catalogue id. Speed and effort stay `inherit` when the installed runtime does not expose them. Unsupported values are errors; they are not silently substituted.
+
+Publish additionally requires at least one block, child blocks inside `for_each`, a non-empty `then` or `else` list, and approval decisions. `if` conditions must be boolean expressions. `for_each.items` must resolve to an array. Division or modulo by a literal zero cannot publish. Impossible literal branches are rejected.
+
+There is no eval, user script, or template execution.
 
 ## Persistence
 
@@ -73,8 +83,19 @@ Browser-owner routes, not worker routes:
 - `GET /api/v1/workflows/:id/versions/:version`
 - `POST /api/v1/workflows/import` validates and writes a draft; it does not publish
 - `GET /api/v1/workflows/:id/export?source=draft|version`
+- `POST /api/v1/workflows/validate` checks a program or a stored draft/version and returns `{ valid, errors[], preview? }`
 
-Invalid structures return `422` `invalid_workflow` with `details.errors`.
+Validate is authenticated, payload-bounded, and does not write a definition or a run. Request fields: `program`, or `definitionId` plus `source` (`draft` or `version`) and `version`, optional `publish`, optional `sampleInputs`, optional `sampleResults`. Errors include `path`, `code`, and `message`.
+
+Invalid structures return `422` `invalid_workflow` with `details.errors`. Publish re-validates on the server and leaves the current published version unchanged on failure.
+
+### Dry-run preview
+
+Preview walks the static block tree, including nested loops and branches. Sample inputs or results may be supplied. Where a `for_each` length is unknown, totals are labeled estimates. Preview is not a run, creates no `workflow_runs` row, and does not call the native agent. Dynamic work cannot be fully enumerated before agent output.
+
+### Import and export review
+
+Export returns versioned JSON for the current draft or a selected published version. Import shows name, schemaVersion, block counts, and validation errors before writing a draft. Malformed imports are rejected and do not publish. Import never installs Auto Plan or the documentation example unless that file is explicitly imported.
 
 ## Illustrative example
 
@@ -90,10 +111,14 @@ Required block kinds are `prompt`, `discover_files`, `set_variable`, `for_each`,
 
 A prompt block has a multiline template, native mode (`inherit`, `agent`, `plan`, or another advertised mode), optional model override, result variable, a list of attachment expressions, expected artifacts, acceptance, wait/retry settings, and an automatic-progression flag that stays off unless enabled. Speed and effort stay inherited when the installed runtime does not expose those overrides. Retry stays 0 unless the owner sets it. Unsupported stored mode or model values remain visible as disabled options.
 
-`discover_files` can require contiguous numeric indexes. `for_each` can set a maximum item count and export variables. `set_variable` accepts a literal, a variable, or a bounded expression. Conditions can use comparison, `and`/`or`, `mod`, `present`, and `length`.
+`discover_files` can require contiguous numeric indexes. `for_each` can set a maximum item count and export variables. `set_variable` accepts a literal, a variable, or a bounded expression. Conditions use boolean operators. Modulo and length can be nested inside a comparison.
 
 The composer and editor catch up through the change cursor. If the selected workflow is disabled or archived, the composer returns to native Agent. A required input stays required even when a default was prefilled and later cleared.
 
-Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows a conflict instead of overwriting. Each publish creates an immutable version. Version history opens a read-only copy. Duplicate creates a new definition id. Disable hides a definition from the composer. Archive hides an unused definition from the default list. Hard delete is available only before the first publish.
+The builder shows a contextual variable picker of in-scope names and file-ref paths, inline errors on the offending block, and a draft summary. Attachment configuration uses root-qualified refs or expressions. An unsupported stored native mode stays visible and is reported as an error.
+
+Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows a conflict instead of overwriting. Each publish creates an immutable version. Version history opens a read-only copy. Duplicate creates a new definition id. Disable hides a definition from the composer. Archive hides an unused definition from the default list. Hard delete is available only before the first publish. Export can download the current draft or a selected published version. Import requires an explicit review before a draft is written.
+
+The dry-run panel validates through `POST /workflows/validate` and shows the nested static sequence. Sample inputs and sample results may be entered. Unknown loop totals are labeled estimates. Preview does not start execution. Export downloads the current draft or a selected published version.
 
 The composer lists genuine native modes and enabled published workflows. Selection values stay distinct: `native:agent` versus `workflow:<definitionId>:<version>`, even if labels collide. Selecting a workflow opens the declared inputs and defaults. Start stays disabled. The page states that execution is unavailable until the interpreter exists. Native send continues to work. No run is created and no progress is simulated.

@@ -37,6 +37,15 @@ export const WORKFLOW_LOOP_FIELDS = [
   "currentItem",
 ] as const;
 
+export const WORKFLOW_REF_FIELDS = [
+  "rootId",
+  "relativePath",
+  "basename",
+  "contentHash",
+  "size",
+  "numericIndex",
+] as const;
+
 const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const MODE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -87,7 +96,59 @@ export type WorkflowValidation = {
   errors: WorkflowIssue[];
 };
 
-type Scope = Set<string>;
+export type WorkflowValidateOptions = {
+  publish?: boolean;
+  modes?: string[];
+  models?: string[];
+  speedExposed?: boolean;
+  effortExposed?: boolean;
+};
+
+export type WorkflowPreviewStep = {
+  path: string;
+  id: string;
+  type: string;
+  label: string;
+  estimate?: boolean;
+  iterations?: number | null;
+  note?: string;
+  children?: WorkflowPreviewStep[];
+};
+
+export type WorkflowPreview = {
+  name: string;
+  schemaVersion: number;
+  blockCount: number;
+  steps: WorkflowPreviewStep[];
+  promptCount: number | null;
+  estimate: boolean;
+  estimateLabel: string | null;
+  createdRun: false;
+};
+
+type VarKind = "string" | "bool" | "number" | "array" | "object" | "ref" | "refArray" | "unknown";
+type Scope = Map<string, VarKind>;
+
+type ValidateCtx = {
+  publish: boolean;
+  modes: string[];
+  models: string[];
+  speedExposed: boolean;
+  effortExposed: boolean;
+};
+
+const DEFAULT_MODES = ["agent", "plan"];
+const DEFAULT_MODELS = ["grok-4.7", "grok-4.6"];
+
+function resolveCtx(options?: WorkflowValidateOptions): ValidateCtx {
+  return {
+    publish: options?.publish === true,
+    modes: options?.modes && options.modes.length > 0 ? options.modes : DEFAULT_MODES,
+    models: options?.models && options.models.length > 0 ? options.models : DEFAULT_MODELS,
+    speedExposed: options?.speedExposed === true,
+    effortExposed: options?.effortExposed === true,
+  };
+}
 
 function issue(path: string, code: string, message: string): WorkflowIssue {
   return { path, code, message };
@@ -109,15 +170,90 @@ function rootName(path: string): string {
   return path.split(".")[0] ?? path;
 }
 
+function builtinScope(): Scope {
+  return new Map<string, VarKind>([
+    ["userPrompt", "string"],
+    ["userAttachments", "refArray"],
+    ["runId", "string"],
+    ["sessionId", "string"],
+    ["projectId", "string"],
+    ["primaryRoot", "string"],
+    ["startedAt", "string"],
+    ["defaultModel", "string"],
+  ]);
+}
+
+function inputKind(type: unknown): VarKind {
+  if (type === "string" || type === "bool" || type === "number" || type === "array" || type === "object") return type;
+  return "unknown";
+}
+
 function checkPath(path: string, scope: Scope, at: string, errors: WorkflowIssue[]): void {
   if (!PATH.test(path)) {
     errors.push(issue(at, "invalid_path", "Variable path is invalid"));
     return;
   }
-  const root = rootName(path);
-  if (!scope.has(root)) {
+  const parts = path.split(".");
+  const root = parts[0] ?? path;
+  const kind = scope.get(root);
+  if (!kind) {
     errors.push(issue(at, "unknown_variable", `Unknown variable ${root}`));
+    return;
   }
+  if (parts.length === 1) return;
+  if (kind === "ref") {
+    if (parts.length !== 2 || !(WORKFLOW_REF_FIELDS as readonly string[]).includes(parts[1] ?? "")) {
+      errors.push(issue(at, "invalid_path", `Unknown path ${path}`));
+    }
+    return;
+  }
+  if (kind === "object" || kind === "unknown") return;
+  errors.push(issue(at, "invalid_path", `Path ${path} does not resolve on ${kind}`));
+}
+
+function inferLiteralKind(value: unknown): VarKind {
+  if (typeof value === "string") return "string";
+  if (typeof value === "boolean") return "bool";
+  if (typeof value === "number") return "number";
+  if (Array.isArray(value)) return "array";
+  if (isRecord(value)) return "object";
+  return "unknown";
+}
+
+function inferExprKind(value: unknown, scope: Scope): VarKind {
+  if (!isRecord(value)) return "unknown";
+  if ("literal" in value && Object.keys(value).length === 1) return inferLiteralKind(value.literal);
+  if ("var" in value && Object.keys(value).length === 1 && typeof value.var === "string") {
+    const parts = value.var.split(".");
+    const kind = scope.get(parts[0] ?? "") ?? "unknown";
+    if (parts.length === 1) return kind;
+    if (kind === "ref" && (parts[1] === "size" || parts[1] === "numericIndex")) return "number";
+    if (kind === "ref") return "string";
+    return "unknown";
+  }
+  const op = typeof value.op === "string" ? value.op : "";
+  if (COMPARE_OPS.has(op) || op === "and" || op === "or" || op === "not" || op === "present") return "bool";
+  if (ARITH_OPS.has(op) || op === "length") return "number";
+  if (op === "slice" || op === "lastN") {
+    const source = inferExprKind(value.array, scope);
+    return source === "refArray" ? "refArray" : "array";
+  }
+  return "unknown";
+}
+
+function isBooleanExpr(value: unknown, scope: Scope): boolean {
+  if (!isRecord(value)) return false;
+  if ("literal" in value && Object.keys(value).length === 1) return typeof value.literal === "boolean";
+  if ("var" in value && Object.keys(value).length === 1 && typeof value.var === "string") {
+    const kind = inferExprKind(value, scope);
+    return kind === "bool" || kind === "unknown";
+  }
+  const op = typeof value.op === "string" ? value.op : "";
+  return COMPARE_OPS.has(op) || op === "and" || op === "or" || op === "not" || op === "present";
+}
+
+function isArrayKind(kind: VarKind): boolean {
+  return kind === "array" || kind === "refArray" || kind === "unknown";
 }
 
 function checkTemplate(template: unknown, scope: Scope, at: string, errors: WorkflowIssue[]): void {
@@ -202,6 +338,9 @@ function checkExpr(value: unknown, scope: Scope, at: string, errors: WorkflowIss
     rejectUnknownKeys(value, new Set(["op", "left", "right"]), at, errors);
     checkExpr(value.left, scope, `${at}.left`, errors, depth + 1);
     checkExpr(value.right, scope, `${at}.right`, errors, depth + 1);
+    if ((op === "div" || op === "mod") && isRecord(value.right) && value.right.literal === 0) {
+      errors.push(issue(`${at}.right`, "division_by_zero", "Division or modulo by zero is not allowed"));
+    }
     return;
   }
   if (op === "and" || op === "or") {
@@ -276,20 +415,61 @@ function defaultMatchesType(type: unknown, value: unknown): boolean {
   return false;
 }
 
-function checkModeOrInherit(value: unknown, at: string, errors: WorkflowIssue[]): void {
+function checkModeOrInherit(value: unknown, at: string, errors: WorkflowIssue[], modes: string[]): void {
   if (value === undefined || value === "inherit") return;
   if (typeof value !== "string" || !MODE_ID.test(value) || UUID.test(value)) {
     errors.push(issue(at, "invalid_mode", "Native mode id is invalid"));
+    return;
+  }
+  if (!modes.includes(value)) {
+    errors.push(issue(at, "unsupported_mode", "Native mode is not currently advertised"));
   }
 }
 
-function assignName(name: string | null, scope: Scope, at: string, errors: WorkflowIssue[]): void {
+function checkModelOrInherit(value: unknown, at: string, errors: WorkflowIssue[], models: string[]): void {
+  if (value === undefined || value === "inherit") return;
+  if (typeof value !== "string" || value === "" || value.length > 64 || UUID.test(value)) {
+    errors.push(issue(at, "invalid_mode", "Model id is invalid"));
+    return;
+  }
+  if (!models.includes(value)) {
+    errors.push(issue(at, "unsupported_model", "Model override is not in the verified catalogue"));
+  }
+}
+
+function checkSpeedOrEffort(value: unknown, at: string, errors: WorkflowIssue[], exposed: boolean, label: string): void {
+  if (value === undefined || value === "inherit") return;
+  if (!exposed) {
+    errors.push(issue(at, "unsupported_capability", `${label} override is not exposed by the installed runtime`));
+    return;
+  }
+  if (typeof value !== "string" || !MODE_ID.test(value)) {
+    errors.push(issue(at, "invalid", `${label} is invalid`));
+  }
+}
+
+function isVarPath(value: unknown): value is { var: string } {
+  return isRecord(value) && typeof value.var === "string" && Object.keys(value).length === 1;
+}
+
+function checkAttachment(value: unknown, scope: Scope, at: string, errors: WorkflowIssue[]): void {
+  checkExpr(value, scope, at, errors, 1);
+  if (isRecord(value) && "literal" in value) {
+    const literal = value.literal;
+    errors.push(issue(at, "invalid_attachment", "Attachment must be a variable path or expression, not a raw path"));
+    if (typeof literal === "string" && (literal.includes("..") || literal.startsWith("/") || literal.includes("\\") || /^[A-Za-z]:[\\/]/.test(literal))) {
+      errors.push(issue(at, "invalid_attachment", "Attachment path escapes the workspace"));
+    }
+  }
+}
+
+function assignName(name: string | null, scope: Scope, at: string, errors: WorkflowIssue[], kind: VarKind = "unknown"): void {
   if (name === null) return;
   if (isBuiltin(name)) {
     errors.push(issue(at, "readonly_builtin", `Built-in ${name} is read-only`));
     return;
   }
-  scope.add(name);
+  scope.set(name, kind);
 }
 
 function walkBlocks(
@@ -300,6 +480,7 @@ function walkBlocks(
   ids: Set<string>,
   depth: number,
   counter: { count: number },
+  ctx: ValidateCtx,
 ): void {
   if (!Array.isArray(blocks)) {
     errors.push(issue(at, "invalid", "Blocks must be an array"));
@@ -343,17 +524,17 @@ function walkBlocks(
         errors.push(issue(`${path}.label`, "invalid", "Prompt label is required"));
       }
       checkTemplate(block.template, scope, `${path}.template`, errors);
-      checkModeOrInherit(block.nativeMode, `${path}.nativeMode`, errors);
-      checkModeOrInherit(block.model, `${path}.model`, errors);
-      checkModeOrInherit(block.speed, `${path}.speed`, errors);
-      checkModeOrInherit(block.effort, `${path}.effort`, errors);
+      checkModeOrInherit(block.nativeMode, `${path}.nativeMode`, errors, ctx.modes);
+      checkModelOrInherit(block.model, `${path}.model`, errors, ctx.models);
+      checkSpeedOrEffort(block.speed, `${path}.speed`, errors, ctx.speedExposed, "Speed");
+      checkSpeedOrEffort(block.effort, `${path}.effort`, errors, ctx.effortExposed, "Effort");
       if (block.attachments !== undefined) {
         const attachments = Array.isArray(block.attachments) ? block.attachments : [block.attachments];
         if (attachments.length > WORKFLOW_MAX_ATTACHMENTS) {
           errors.push(issue(`${path}.attachments`, "invalid", "Attachments must be a bounded array"));
         } else {
           attachments.forEach((item, attachIndex) => {
-            checkExpr(item, scope, `${path}.attachments[${attachIndex}]`, errors, 1);
+            checkAttachment(item, scope, `${path}.attachments[${attachIndex}]`, errors);
           });
         }
       }
@@ -399,7 +580,13 @@ function walkBlocks(
         }
       }
       if (block.saveResultAs !== undefined) {
-        assignName(requireIdent(block.saveResultAs, `${path}.saveResultAs`, errors, "Result variable"), scope, `${path}.saveResultAs`, errors);
+        assignName(
+          requireIdent(block.saveResultAs, `${path}.saveResultAs`, errors, "Result variable"),
+          scope,
+          `${path}.saveResultAs`,
+          errors,
+          block.resultType === "json" ? "unknown" : "string",
+        );
       }
       if (block.resultType !== undefined && block.resultType !== "text" && block.resultType !== "json") {
         errors.push(issue(`${path}.resultType`, "invalid", "Result type must be text or json"));
@@ -416,7 +603,7 @@ function walkBlocks(
       if (block.sort !== undefined && block.sort !== "natural" && block.sort !== "name" && block.sort !== "numeric") {
         errors.push(issue(`${path}.sort`, "invalid", "Discovery sort is invalid"));
       }
-      assignName(requireIdent(block.saveAs, `${path}.saveAs`, errors, "Discovery variable"), scope, `${path}.saveAs`, errors);
+      assignName(requireIdent(block.saveAs, `${path}.saveAs`, errors, "Discovery variable"), scope, `${path}.saveAs`, errors, "refArray");
       for (const key of ["minItems", "maxItems"] as const) {
         if (block[key] !== undefined && (!Number.isInteger(block[key]) || (block[key] as number) < 0)) {
           errors.push(issue(`${path}.${key}`, "invalid", "Item bound is invalid"));
@@ -433,27 +620,41 @@ function walkBlocks(
       if (name !== null && isBuiltin(name)) {
         errors.push(issue(`${path}.name`, "readonly_builtin", `Built-in ${name} is read-only`));
       } else {
-        assignName(name, scope, `${path}.name`, errors);
+        assignName(name, scope, `${path}.name`, errors, inferExprKind(block.value, scope));
       }
       checkExpr(block.value, scope, `${path}.value`, errors, 1);
       return;
     }
     if (type === "for_each") {
+      if (!isVarPath(block.items)) {
+        errors.push(issue(`${path}.items`, "invalid_path", "for_each items must be a variable path"));
+      }
       checkExpr(block.items, scope, `${path}.items`, errors, 1);
+      const itemsKind = inferExprKind(block.items, scope);
+      if (isVarPath(block.items) && !isArrayKind(itemsKind)) {
+        errors.push(issue(`${path}.items`, "invalid_path", "for_each items must resolve to an array"));
+      }
+      const itemKind: VarKind = itemsKind === "refArray" ? "ref" : "unknown";
       const itemVar = requireIdent(block.itemVar, `${path}.itemVar`, errors, "Loop item variable");
-      const child = new Set(scope);
+      const child = new Map(scope);
       if (itemVar !== null) {
         if (isBuiltin(itemVar)) {
           errors.push(issue(`${path}.itemVar`, "readonly_builtin", `Built-in ${itemVar} is read-only`));
         } else {
-          child.add(itemVar);
+          child.set(itemVar, itemKind);
         }
       }
-      for (const field of WORKFLOW_LOOP_FIELDS) child.add(field);
+      child.set("iterationIndex", "number");
+      child.set("totalIterations", "number");
+      child.set("completedIterations", "number");
+      child.set("currentItem", itemKind);
       if (block.maxItems !== undefined && (!Number.isInteger(block.maxItems) || (block.maxItems as number) < 1 || (block.maxItems as number) > 200)) {
         errors.push(issue(`${path}.maxItems`, "invalid", "Loop maxItems is invalid"));
       }
-      walkBlocks(block.blocks, child, `${path}.blocks`, errors, ids, depth + 1, counter);
+      if (ctx.publish && (!Array.isArray(block.blocks) || block.blocks.length === 0)) {
+        errors.push(issue(`${path}.blocks`, "empty_branch", "for_each must contain child blocks"));
+      }
+      walkBlocks(block.blocks, child, `${path}.blocks`, errors, ids, depth + 1, counter, ctx);
       if (block.exportVars !== undefined) {
         if (!Array.isArray(block.exportVars) || block.exportVars.length > 32) {
           errors.push(issue(`${path}.exportVars`, "invalid", "Loop export variables are invalid"));
@@ -463,7 +664,7 @@ function walkBlocks(
             if (ident !== null && !child.has(ident)) {
               errors.push(issue(`${path}.exportVars[${exportIndex}]`, "unknown_variable", `Unknown variable ${ident}`));
             }
-            if (ident !== null) scope.add(ident);
+            if (ident !== null) scope.set(ident, child.get(ident) ?? "unknown");
           });
         }
       }
@@ -471,9 +672,23 @@ function walkBlocks(
     }
     if (type === "if") {
       checkExpr(block.condition, scope, `${path}.condition`, errors, 1);
-      walkBlocks(block.then, new Set(scope), `${path}.then`, errors, ids, depth + 1, counter);
+      if (block.condition !== undefined && !isBooleanExpr(block.condition, scope)) {
+        errors.push(issue(`${path}.condition`, "invalid_expression", "if condition must be a boolean expression"));
+      }
+      const thenBlocks = Array.isArray(block.then) ? block.then : [];
+      const elseBlocks = Array.isArray(block.else) ? block.else : [];
+      if (ctx.publish && thenBlocks.length === 0 && elseBlocks.length === 0) {
+        errors.push(issue(path, "impossible_branch", "if must contain a then or else block"));
+      }
+      if (isRecord(block.condition) && block.condition.literal === false && thenBlocks.length > 0) {
+        errors.push(issue(`${path}.condition`, "impossible_branch", "A false condition cannot reach the then branch"));
+      }
+      if (isRecord(block.condition) && block.condition.literal === true && elseBlocks.length > 0) {
+        errors.push(issue(`${path}.condition`, "impossible_branch", "A true condition cannot reach the else branch"));
+      }
+      walkBlocks(block.then, new Map(scope), `${path}.then`, errors, ids, depth + 1, counter, ctx);
       if (block.else !== undefined) {
-        walkBlocks(block.else, new Set(scope), `${path}.else`, errors, ids, depth + 1, counter);
+        walkBlocks(block.else, new Map(scope), `${path}.else`, errors, ids, depth + 1, counter, ctx);
       }
       return;
     }
@@ -481,7 +696,10 @@ function walkBlocks(
       checkTemplate(block.template, scope, `${path}.template`, errors);
     }
     if (block.saveAs !== undefined) {
-      assignName(requireIdent(block.saveAs, `${path}.saveAs`, errors, "Approval variable"), scope, `${path}.saveAs`, errors);
+      assignName(requireIdent(block.saveAs, `${path}.saveAs`, errors, "Approval variable"), scope, `${path}.saveAs`, errors, "string");
+    }
+    if (ctx.publish && (block.decisions === undefined || (Array.isArray(block.decisions) && block.decisions.length === 0))) {
+      errors.push(issue(`${path}.decisions`, "invalid", "Approval decisions are required"));
     }
     if (block.decisions !== undefined) {
       if (!Array.isArray(block.decisions) || block.decisions.length < 1 || block.decisions.length > 8) {
@@ -516,7 +734,7 @@ function checkInputs(inputs: unknown, scope: Scope, errors: WorkflowIssue[]): vo
       if (isBuiltin(name)) errors.push(issue(`${path}.name`, "invalid_input", "Input name cannot reuse a built-in"));
       if (names.has(name)) errors.push(issue(`${path}.name`, "invalid_input", "Duplicate input name"));
       names.add(name);
-      scope.add(name);
+      scope.set(name, inputKind(input.type));
     }
     if (typeof input.type !== "string" || !INPUT_TYPES.has(input.type)) {
       errors.push(issue(`${path}.type`, "invalid_input", "Input type is invalid"));
@@ -542,8 +760,9 @@ export function emptyWorkflowDraft(name = "Untitled workflow"): Record<string, u
   };
 }
 
-export function validateWorkflowProgram(program: unknown, options?: { publish?: boolean }): WorkflowValidation {
+export function validateWorkflowProgram(program: unknown, options?: WorkflowValidateOptions): WorkflowValidation {
   const errors: WorkflowIssue[] = [];
+  const ctx = resolveCtx(options);
   if (!isRecord(program)) {
     return { ok: false, errors: [issue("", "invalid", "Workflow program must be an object")] };
   }
@@ -556,7 +775,7 @@ export function validateWorkflowProgram(program: unknown, options?: { publish?: 
   }
   optionalText(program.name, WORKFLOW_MAX_NAME, "name", errors);
   optionalText(program.description, WORKFLOW_MAX_DESCRIPTION, "description", errors);
-  const scope: Scope = new Set(WORKFLOW_BUILTINS);
+  const scope: Scope = builtinScope();
   if (!Array.isArray(program.inputs)) {
     errors.push(issue("inputs", "invalid_input", "Inputs must be an array"));
   } else {
@@ -564,9 +783,135 @@ export function validateWorkflowProgram(program: unknown, options?: { publish?: 
   }
   const ids = new Set<string>();
   const counter = { count: 0 };
-  walkBlocks(program.blocks, scope, "blocks", errors, ids, 1, counter);
-  if (options?.publish && (!Array.isArray(program.blocks) || program.blocks.length === 0)) {
+  walkBlocks(program.blocks, scope, "blocks", errors, ids, 1, counter, ctx);
+  if (ctx.publish && (!Array.isArray(program.blocks) || program.blocks.length === 0)) {
     errors.push(issue("blocks", "empty_publish", "A published workflow needs at least one block"));
   }
   return { ok: errors.length === 0, errors };
+}
+
+export function validateSampleInputs(program: unknown, sampleInputs: unknown): WorkflowIssue[] {
+  const errors: WorkflowIssue[] = [];
+  if (sampleInputs === undefined || sampleInputs === null) return errors;
+  if (!isRecord(sampleInputs)) {
+    errors.push(issue("sampleInputs", "invalid_input", "Sample inputs must be an object"));
+    return errors;
+  }
+  const declared = new Map<string, string>();
+  if (isRecord(program) && Array.isArray(program.inputs)) {
+    for (const input of program.inputs) {
+      if (isRecord(input) && typeof input.name === "string" && typeof input.type === "string") {
+        declared.set(input.name, input.type);
+      }
+    }
+  }
+  for (const [name, value] of Object.entries(sampleInputs)) {
+    const type = declared.get(name);
+    if (!type) {
+      errors.push(issue(`sampleInputs.${name}`, "unknown_input", `Unknown input ${name}`));
+      continue;
+    }
+    if (!defaultMatchesType(type, value)) {
+      errors.push(issue(`sampleInputs.${name}`, "invalid_input", `Sample input ${name} does not match the declared type`));
+    }
+  }
+  return errors;
+}
+
+export function countWorkflowBlocks(blocks: unknown): number {
+  if (!Array.isArray(blocks)) return 0;
+  let count = 0;
+  for (const block of blocks) {
+    count += 1;
+    if (!isRecord(block)) continue;
+    if (block.type === "for_each") count += countWorkflowBlocks(block.blocks);
+    if (block.type === "if") {
+      count += countWorkflowBlocks(block.then);
+      count += countWorkflowBlocks(block.else);
+    }
+  }
+  return count;
+}
+
+function sampleLength(items: unknown, samples: Record<string, unknown>): number | null {
+  if (!isVarPath(items)) return null;
+  const root = rootName(items.var);
+  const value = samples[root];
+  if (Array.isArray(value) && items.var === root) return value.length;
+  return null;
+}
+
+function previewBlocks(
+  blocks: unknown,
+  at: string,
+  samples: Record<string, unknown>,
+  totals: { prompts: number; estimate: boolean },
+): WorkflowPreviewStep[] {
+  if (!Array.isArray(blocks)) return [];
+  const steps: WorkflowPreviewStep[] = [];
+  blocks.forEach((block, index) => {
+    if (!isRecord(block)) return;
+    const path = `${at}[${index}]`;
+    const step: WorkflowPreviewStep = {
+      path,
+      id: typeof block.id === "string" ? block.id : "",
+      type: typeof block.type === "string" ? block.type : "",
+      label: typeof block.label === "string" && block.label !== "" ? block.label : typeof block.id === "string" ? block.id : path,
+    };
+    if (block.type === "prompt") totals.prompts += 1;
+    if (block.type === "for_each") {
+      const length = sampleLength(block.items, samples);
+      step.iterations = length;
+      step.estimate = length === null;
+      if (length === null) {
+        totals.estimate = true;
+        step.note = "Loop length is unknown. Totals that include this loop are estimates.";
+      } else {
+        step.note = `Loop length from sample input: ${length}.`;
+        totals.prompts += Math.max(0, length - 1) * countPrompts(block.blocks);
+      }
+      step.children = previewBlocks(block.blocks, `${path}.blocks`, samples, totals);
+    }
+    if (block.type === "if") {
+      step.children = [
+        ...previewBlocks(block.then, `${path}.then`, samples, totals).map((child) => ({ ...child, note: child.note ?? "then" })),
+        ...previewBlocks(block.else, `${path}.else`, samples, totals).map((child) => ({ ...child, note: child.note ?? "else" })),
+      ];
+    }
+    steps.push(step);
+  });
+  return steps;
+}
+
+function countPrompts(blocks: unknown): number {
+  if (!Array.isArray(blocks)) return 0;
+  let count = 0;
+  for (const block of blocks) {
+    if (!isRecord(block)) continue;
+    if (block.type === "prompt") count += 1;
+    if (block.type === "for_each") count += countPrompts(block.blocks);
+    if (block.type === "if") {
+      count += countPrompts(block.then);
+      count += countPrompts(block.else);
+    }
+  }
+  return count;
+}
+
+export function previewWorkflowProgram(program: unknown, sampleInputs?: unknown, sampleResults?: unknown): WorkflowPreview {
+  const samples: Record<string, unknown> = {};
+  if (isRecord(sampleInputs)) Object.assign(samples, sampleInputs);
+  if (isRecord(sampleResults)) Object.assign(samples, sampleResults);
+  const totals = { prompts: 0, estimate: false };
+  const steps = isRecord(program) ? previewBlocks(program.blocks, "blocks", samples, totals) : [];
+  return {
+    name: isRecord(program) && typeof program.name === "string" ? program.name : "",
+    schemaVersion: isRecord(program) && typeof program.schemaVersion === "number" ? program.schemaVersion : 0,
+    blockCount: isRecord(program) ? countWorkflowBlocks(program.blocks) : 0,
+    steps,
+    promptCount: totals.estimate ? null : totals.prompts,
+    estimate: totals.estimate,
+    estimateLabel: totals.estimate ? "Dynamic totals are estimates until loop lengths are known." : null,
+    createdRun: false,
+  };
 }

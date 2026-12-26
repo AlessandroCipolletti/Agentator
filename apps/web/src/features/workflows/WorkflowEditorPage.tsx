@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  previewWorkflowProgram,
+  validateSampleInputs,
   validateWorkflowProgram,
   type CapabilityCatalogue,
   type WorkflowDefinition,
   type WorkflowInput,
+  type WorkflowIssue,
+  type WorkflowPreview,
+  type WorkflowPreviewStep,
   type WorkflowProgram,
   type WorkflowVersionRecord,
 } from "@agentator/contracts";
@@ -17,6 +22,7 @@ import {
   fetchWorkflow,
   fetchWorkflowVersion,
   patchWorkflow,
+  validateWorkflow,
 } from "../../api/client";
 import { BlockEditor } from "./BlockEditor";
 import { asProgram, programWithMeta } from "./program";
@@ -24,6 +30,32 @@ import { asBlocks } from "./tree";
 
 function cleanProgram(program: WorkflowProgram): WorkflowProgram {
   return JSON.parse(JSON.stringify(program)) as WorkflowProgram;
+}
+
+function downloadJson(filename: string, value: unknown) {
+  const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function PreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
+  return (
+    <ol>
+      {steps.map((step) => (
+        <li key={step.path}>
+          {step.type} · {step.label}
+          {step.estimate ? " · estimate" : ""}
+          {step.iterations != null ? ` · ${step.iterations} items` : ""}
+          {step.note ? ` · ${step.note}` : ""}
+          {step.children && step.children.length > 0 ? <PreviewSteps steps={step.children} /> : null}
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export function WorkflowEditorPage() {
@@ -40,12 +72,27 @@ export function WorkflowEditorPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [serverErrors, setServerErrors] = useState<WorkflowIssue[]>([]);
+  const [sampleText, setSampleText] = useState("{}");
+  const [sampleResultText, setSampleResultText] = useState("{}");
+  const [preview, setPreview] = useState<WorkflowPreview | null>(null);
+  const [exportVersion, setExportVersion] = useState(1);
   const dirtyRef = useRef(false);
   const cursorRef = useRef(0);
 
   const draft = useMemo(() => programWithMeta(program, name, description), [program, name, description]);
-  const validation = useMemo(() => validateWorkflowProgram(draft), [draft]);
-  const publishValidation = useMemo(() => validateWorkflowProgram(draft, { publish: true }), [draft]);
+  const catalogueOptions = useMemo(
+    () => ({
+      modes: catalogue?.modes.map((item) => item.id),
+      models: catalogue?.models.map((item) => item.id),
+      speedExposed: catalogue?.speedExposed ?? false,
+      effortExposed: catalogue?.effortExposed ?? false,
+    }),
+    [catalogue],
+  );
+  const validation = useMemo(() => validateWorkflowProgram(draft, catalogueOptions), [draft, catalogueOptions]);
+  const publishValidation = useMemo(() => validateWorkflowProgram(draft, { ...catalogueOptions, publish: true }), [draft, catalogueOptions]);
+  const displayErrors = serverErrors.length > 0 ? serverErrors : validation.errors;
 
   async function load(id: string) {
     const loaded = await fetchWorkflow(id);
@@ -61,6 +108,7 @@ export function WorkflowEditorPage() {
       history.push(await fetchWorkflowVersion(id, version));
     }
     setVersions(history);
+    if (loaded.currentVersion > 0) setExportVersion(loaded.currentVersion);
   }
 
   useEffect(() => {
@@ -102,12 +150,53 @@ export function WorkflowEditorPage() {
       setDefinition(updated);
       setNotice(publish ? `Published version ${updated.currentVersion}.` : "Draft saved.");
       setError(null);
+      setServerErrors([]);
       await load(updated.id);
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
+      const details = (caught as Error & { details?: { errors?: WorkflowIssue[] } }).details;
+      if (Array.isArray(details?.errors)) setServerErrors(details.errors);
       setError(status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Save failed.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function parsedObject(text: string): Record<string, unknown> | null {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      return parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  async function runValidate(publish = false) {
+    const samples = parsedObject(sampleText);
+    const results = parsedObject(sampleResultText);
+    if (samples === null) {
+      setError("Sample inputs must be a JSON object.");
+      return;
+    }
+    if (results === null) {
+      setError("Sample results must be a JSON object.");
+      return;
+    }
+    const sampleErrors = validateSampleInputs(draft, samples);
+    try {
+      const report = await validateWorkflow({
+        program: cleanProgram(draft),
+        publish,
+        sampleInputs: samples,
+        sampleResults: results,
+      });
+      setServerErrors(report.errors);
+      setPreview(report.preview ?? previewWorkflowProgram(draft, samples, results));
+      setError(report.valid && sampleErrors.length === 0 ? null : "Server validation found errors.");
+      setNotice(report.valid ? "Server validation passed. Preview is not a run." : null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Validation failed.");
     }
   }
 
@@ -202,16 +291,18 @@ export function WorkflowEditorPage() {
         blocks={asBlocks(program.blocks)}
         program={draft}
         catalogue={catalogue}
+        errors={displayErrors}
         onBlocks={(blocks) => {
           dirtyRef.current = true;
+          setServerErrors([]);
           setProgram({ ...program, blocks });
         }}
       />
-      {validation.errors.length > 0 ? (
+      {displayErrors.length > 0 ? (
         <div className="banner banner-error" role="alert">
           <p>Draft validation</p>
           <ul>
-            {validation.errors.map((issue) => (
+            {displayErrors.map((issue) => (
               <li key={`${issue.path}:${issue.code}:${issue.message}`}>
                 {issue.path || "program"}: {issue.message}
               </li>
@@ -221,6 +312,37 @@ export function WorkflowEditorPage() {
       ) : (
         <p>Draft structure is valid.</p>
       )}
+      <section className="stack">
+        <h2>Dry-run preview</h2>
+        <p>Preview walks the static block tree. Unknown loop totals are labeled estimates. It does not start a run, call the native agent, or invent a progress percentage.</p>
+        <label>
+          Sample inputs JSON
+          <textarea value={sampleText} onChange={(event) => setSampleText(event.target.value)} />
+        </label>
+        <label>
+          Sample results JSON
+          <textarea value={sampleResultText} onChange={(event) => setSampleResultText(event.target.value)} />
+        </label>
+        <div className="row">
+          <button type="button" onClick={() => void runValidate(false)}>
+            Validate draft
+          </button>
+          <button type="button" onClick={() => void runValidate(true)}>
+            Validate for publish
+          </button>
+        </div>
+        {preview ? (
+          <div>
+            <p>
+              {preview.blockCount} blocks.{" "}
+              {preview.estimate
+                ? (preview.estimateLabel ?? "Dynamic totals are estimates until loop lengths are known.")
+                : `Prompt total: ${preview.promptCount ?? 0}.`}
+            </p>
+            <PreviewSteps steps={preview.steps} />
+          </div>
+        ) : null}
+      </section>
       <div className="row">
         <button type="button" onClick={() => void save(false)} disabled={saving}>
           Save draft
@@ -318,6 +440,7 @@ export function WorkflowEditorPage() {
             void exportWorkflow(definition.id, "draft")
               .then((exported) => {
                 setJsonText(JSON.stringify(exported.program, null, 2));
+                downloadJson(`${definition.name || "workflow"}-draft.json`, exported.program);
                 setNotice("Exported the current draft.");
               })
               .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
@@ -325,6 +448,34 @@ export function WorkflowEditorPage() {
         >
           Export draft
         </button>
+        {definition.currentVersion > 0 ? (
+          <>
+            <label>
+              Published version
+              <select value={exportVersion} onChange={(event) => setExportVersion(Number(event.target.value))}>
+                {versions.map((item) => (
+                  <option key={item.version} value={item.version}>
+                    Version {item.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                void exportWorkflow(definition.id, "version", exportVersion)
+                  .then((exported) => {
+                    setJsonText(JSON.stringify(exported.program, null, 2));
+                    downloadJson(`${definition.name || "workflow"}-v${exportVersion}.json`, exported.program);
+                    setNotice(`Exported published version ${exportVersion}.`);
+                  })
+                  .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
+              }}
+            >
+              Export published version
+            </button>
+          </>
+        ) : null}
       </div>
       <p>Run history stays empty until workflow execution exists.</p>
     </section>

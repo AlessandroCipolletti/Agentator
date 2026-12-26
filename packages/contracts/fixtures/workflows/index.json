@@ -5,7 +5,9 @@
     "valid-example.json",
     "valid-prompt-flags.json",
     "valid-expressiveness.json",
-    "valid-object-default.json"
+    "valid-object-default.json",
+    "valid-three-prompt.json",
+    "valid-foreach-sample.json"
   ],
   "invalid": [
     { "file": "invalid-duplicate-ids.json", "code": "duplicate_id" },
@@ -19,6 +21,15 @@
     { "file": "invalid-expr-key.json", "code": "unknown_field" },
     { "file": "invalid-input-default.json", "code": "invalid_input" },
     { "file": "invalid-forbidden-prompt.json", "code": "forbidden_field" },
-    { "file": "invalid-readonly-builtin.json", "code": "readonly_builtin" }
+    { "file": "invalid-readonly-builtin.json", "code": "readonly_builtin" },
+    { "file": "invalid-unsupported-mode.json", "code": "unsupported_mode" },
+    { "file": "invalid-mod-zero.json", "code": "division_by_zero" },
+    { "file": "invalid-attachment-escape.json", "code": "invalid_attachment" },
+    { "file": "invalid-foreach-items.json", "code": "invalid_path" },
+    { "file": "invalid-script-expression.json", "code": "invalid_expression" },
+    { "file": "invalid-unknown-input.json", "code": "unknown_variable" },
+    { "file": "invalid-nested-path.json", "code": "invalid_path" },
+    { "file": "invalid-if-condition.json", "code": "invalid_expression" },
+    { "file": "invalid-foreach-scalar.json", "code": "invalid_path" }
   ]
 }

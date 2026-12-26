@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "name": "Script expression",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "v1",
+      "type": "set_variable",
+      "name": "result",
+      "value": "eval('1')"
+    }
+  ]
+}

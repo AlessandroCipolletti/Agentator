@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "name": "Modulo zero",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "c1",
+      "type": "if",
+      "condition": {
+        "op": "eq",
+        "left": {
+          "op": "mod",
+          "left": { "literal": 4 },
+          "right": { "literal": 0 }
+        },
+        "right": { "literal": 0 }
+      },
+      "then": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Ask",
+          "template": "Do the work for {{userPrompt}}"
+        }
+      ]
+    }
+  ]
+}

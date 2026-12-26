@@ -2018,3 +2018,108 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 17 until the owner accepts this receipt.
 
+## Step 17 — Workflow validation, preview and publication acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: server-authoritative workflow validation, `POST /api/v1/workflows/validate`, client-mirrored draft errors, contextual variable picker, attachment-expression errors, reviewed import/export, dry-run preview with estimate labels, and publication gated on full server validation. Invalid definitions do not publish. Nested dynamic execution remains Steps 21–23. Execution has not been claimed.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Valid three-prompt publish | PASS | Fixture `valid-three-prompt.json` validates for publish. UI workflow `2b47a918-b0e6-4b8e-87cf-174dd6d975b4` (`Step 17 three prompts`) validated and published version 1. |
+| Version update | PASS | Editing the first prompt and publishing created version 2. GET and read-only UI for version 1 still contained `Draft a plan for {{userPrompt}}`. |
+| Duplicate and reimport | PASS | Duplicate created `Step 17 three prompts copy` (`11c49988-6ccb-4b35-93b8-b185166f9dd9`) at published version 0. Export of published version 1 was reviewed, written as draft `Step 17 reimport` (`1e5e0577-4a60-4355-ae25-c620a1c64414`), then published. |
+| Malformed import | PASS | Review of `{ "schemaVersion": 1, "inputs": [], "blocks": "nope" }` showed validation errors and left **Write reviewed draft** disabled. HTTP malformed import returns 422. Nothing was published. |
+| Unsupported native mode | PASS | Stored mode `ask` stayed visible as unsupported, Publish stayed disabled, and a failed publish left the current published version unchanged. No fallback mode was stored as valid. |
+| Duplicate ids, bad refs, unknown inputs, bounds, scripts | PASS | Shared invalid fixtures cover duplicate ids, unknown variables, unknown sample inputs, oversize/nesting, attachment escapes, non-path `for_each.items`, script-like expressions, and modulo by zero. PHP and TypeScript validators agree. |
+| Client mirrors server errors | PASS | The editor showed `blocks[0].nativeMode` for the unsupported mode and kept Publish disabled. Server 422 details are shown on the offending block and in the summary. |
+| Dry-run estimates | PASS | A `for_each` without sample length labeled totals as estimates. Preview of the three-prompt program showed `3 blocks. Prompt total: 3.` Dry-run created no turns or commands. `workflow_runs` does not exist. |
+| Composer custom mode | PASS | After publication, the composer listed `Step 17 three prompts · workflow` at version 2 and `Step 17 reimport · workflow`. Start stayed disabled. The page stated that execution is unavailable until the interpreter exists and that no run was created. |
+| No seed | PASS | Auto Plan count is 0. Seven owner-created definitions remain. Schema version is 12. Migrate still inserts zero workflows. |
+| Desktop and mobile | PASS | Desktop and a 390×844 viewport validated the published three-prompt workflow. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. Mobile `scrollWidth` stayed 390. |
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS after a settled rerun. Contracts 13, web 17, worker 49. PHP WorkflowTest, smoke, auth, worker, turns, and secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite. The first full runs failed `HTTP Agent send while plan review is pending` because two enrolled test workers shared the same `updated_at` second and the UUID tie-break made the session look missing. InteractionTest now re-heartbeats when it is not the primary worker, matching the existing CapabilityTest settle. The rerun passed.
+
+### Limitations
+
+- Workflow execution is unavailable until Step 18. Start does not create a run.
+- Nested dynamic execution UI remains Steps 21–23.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; conversation workflow send still 422.
+
+### Tests not run
+
+- Workflow execution and native prompt dispatch from a custom mode (Steps 18–19)
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 18 until the owner accepts this receipt.
+
+## Step 17 control pass — Workflow validation, preview and publication acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining in-scope Step 17 gaps around typed variable paths, file-ref picker paths, boolean `if` conditions, publish-time approval decisions, nested dry-run preview, sample results, import-review preview, and versioned export download. Invalid definitions still do not publish. Nested dynamic execution remains Steps 21–23. Execution has not been claimed.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Typed paths | PASS | `{{step.relativePath}}` remains valid on the nested file-ref fixture. `{{userPrompt.missing}}` and `{{subplans.relativePath}}` are rejected. Shared fixtures `invalid-nested-path.json` and `invalid-foreach-scalar.json` fail in PHP and TypeScript. |
+| Boolean conditions and approval decisions | PASS | `invalid-if-condition.json` is rejected. Publish requires approval decisions; a draft without decisions remains valid. Nested fixture `valid-nested.json` validates for publish. |
+| Picker paths | PASS | The nested editor listed `step.relativePath` and did not offer `userPrompt.relativePath`. An unresolved nested path disabled Publish. |
+| Nested preview and sample results | PASS | Import review of the nested program showed 7 blocks, an estimate, and nested loop/branch children. Sample results of three items produced `Prompt total: 6.` with loop length 3. Preview created no run. |
+| Import/export review | PASS | Malformed import showed `blocks: Blocks must be an array` and left **Write reviewed draft** disabled. Draft export reported `Exported the current draft.` Validate by stored draft id and published version 1 succeeded. |
+| Composer custom mode | PASS | The composer listed `Step 17 three prompts · workflow` at version 2. The unpublished nested draft was absent. Start stayed disabled. The page stated that execution is unavailable until the interpreter exists and that no run was created. |
+| Desktop and mobile | PASS | Desktop and a 390×844 viewport kept `scrollWidth` 390. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+| No seed | PASS | Auto Plan count is 0. The unpublished nested control-pass draft was deleted after verification. Seven earlier owner definitions remain. Schema version is 12. |
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 49. PHP WorkflowTest, smoke, auth, worker, turns, and secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 24 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Workflow execution is unavailable until Step 18. Start does not create a run.
+- Nested dynamic execution UI remains Steps 21–23.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; conversation workflow send still 422.
+
+### Tests not run
+
+- Workflow execution and native prompt dispatch from a custom mode (Steps 18–19)
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 18 until the owner accepts this receipt.
+

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { validateWorkflowProgram } from "../dist/index.js";
+import { previewWorkflowProgram, validateSampleInputs, validateWorkflowProgram } from "../dist/index.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixtureRoot = resolve(root, "fixtures/workflows");
@@ -29,4 +29,51 @@ test("publish rejects an empty draft", () => {
   const result = validateWorkflowProgram({ schemaVersion: 1, inputs: [], blocks: [] }, { publish: true });
   assert.equal(result.ok, false);
   assert.equal(result.errors.some((error) => error.code === "empty_publish"), true);
+});
+
+test("dry-run preview labels unknown loop totals as estimates", async () => {
+  const program = await readJson("valid-foreach-sample.json");
+  const unknown = previewWorkflowProgram(program);
+  assert.equal(unknown.createdRun, false);
+  assert.equal(unknown.estimate, true);
+  assert.equal(unknown.promptCount, null);
+  assert.match(unknown.estimateLabel ?? "", /estimates/);
+  const known = previewWorkflowProgram(program, { subplans: ["a", "b"] });
+  assert.equal(known.estimate, false);
+  assert.equal(known.promptCount, 2);
+});
+
+test("sample inputs reject unknown names", async () => {
+  const program = await readJson("valid-foreach-sample.json");
+  const errors = validateSampleInputs(program, { missing: "x" });
+  assert.equal(errors.some((error) => error.code === "unknown_input"), true);
+});
+
+test("nested file-ref paths resolve and scalar paths do not", async () => {
+  const nested = await readJson("valid-nested.json");
+  assert.equal(validateWorkflowProgram(nested).ok, true);
+  const bad = await readJson("invalid-nested-path.json");
+  const result = validateWorkflowProgram(bad);
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.some((error) => error.code === "invalid_path"), true);
+});
+
+test("sample results can supply a loop length for preview", async () => {
+  const program = await readJson("valid-foreach-sample.json");
+  const preview = previewWorkflowProgram(program, {}, { subplans: ["a", "b", "c"] });
+  assert.equal(preview.estimate, false);
+  assert.equal(preview.promptCount, 3);
+});
+
+test("publish requires approval decisions", () => {
+  const program = {
+    schemaVersion: 1,
+    name: "Approval draft",
+    inputs: [],
+    blocks: [{ id: "a1", type: "approval", label: "Gate", template: "Approve?" }],
+  };
+  assert.equal(validateWorkflowProgram(program).ok, true);
+  const published = validateWorkflowProgram(program, { publish: true });
+  assert.equal(published.ok, false);
+  assert.equal(published.errors.some((error) => error.path === "blocks[0].decisions"), true);
 });

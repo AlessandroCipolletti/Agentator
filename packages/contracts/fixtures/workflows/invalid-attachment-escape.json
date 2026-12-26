@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "name": "Attachment escape",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Do the work for {{userPrompt}}",
+      "attachments": [{ "literal": "../secret.txt" }]
+    }
+  ]
+}

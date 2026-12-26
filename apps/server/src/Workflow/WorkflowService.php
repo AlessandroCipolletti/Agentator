@@ -13,8 +13,17 @@ final class WorkflowService
     public const MAX_NAME = 191;
     public const MAX_DESCRIPTION = 1000;
 
+    /** @var array<string, mixed>|null */
+    private ?array $catalogue = null;
+
     public function __construct(private PDO $pdo, private ChangeLog $changes)
     {
+    }
+
+    /** @param array<string, mixed> $catalogue */
+    public function setCatalogue(array $catalogue): void
+    {
+        $this->catalogue = $catalogue;
     }
 
     /**
@@ -362,10 +371,43 @@ final class WorkflowService
 
     private function assertValid(mixed $program, bool $publish): void
     {
-        $result = WorkflowValidator::validate($program, $publish);
+        $result = WorkflowValidator::validate($program, $publish, $this->catalogue);
         if ($result['ok'] !== true) {
             throw new WorkflowInvalidException($result['errors']);
         }
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array{valid: bool, errors: list<array{path: string, code: string, message: string}>, preview: array<string, mixed>}
+     */
+    public function validateRequest(array $input): array
+    {
+        $program = $input['program'] ?? null;
+        if ($program === null && isset($input['definitionId']) && is_string($input['definitionId']) && $input['definitionId'] !== '') {
+            $source = isset($input['source']) && is_string($input['source']) ? $input['source'] : 'draft';
+            if ($source === 'version') {
+                $version = isset($input['version']) ? (int) $input['version'] : 0;
+                $program = $this->version($input['definitionId'], $version)['program'];
+            } else {
+                $row = $this->requireRow($input['definitionId']);
+                $program = $this->decode((string) $row['draft_json']);
+            }
+        }
+        if ($program === null) {
+            throw new \InvalidArgumentException('invalid_workflow');
+        }
+        $publish = ($input['publish'] ?? false) === true;
+        $result = WorkflowValidator::validate($program, $publish, $this->catalogue);
+        $errors = $result['errors'];
+        if (array_key_exists('sampleInputs', $input)) {
+            $errors = array_merge($errors, WorkflowValidator::validateSampleInputs($program, $input['sampleInputs']));
+        }
+        return [
+            'valid' => $errors === [],
+            'errors' => $errors,
+            'preview' => WorkflowValidator::preview($program, $input['sampleInputs'] ?? null, $input['sampleResults'] ?? null),
+        ];
     }
 
     private function encode(mixed $value): string

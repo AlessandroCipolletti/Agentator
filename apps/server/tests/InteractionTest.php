@@ -569,6 +569,14 @@ $workers->heartbeat($worker, [
     'version' => '0.0.0',
     'capabilities' => ['heartbeat', 'inventory', 'fixture'],
 ]);
+$primary = $workers->primaryWorker();
+if (!is_array($primary) || (string) ($primary['id'] ?? '') !== $workerId) {
+    sleep(1);
+    $workers->heartbeat($worker, [
+        'version' => '0.0.0',
+        'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+    ]);
+}
 $sessionDFresh = $sessions->get($sessionD['id']) ?? $sessionD;
 $planAgentHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionD['id'] . '/messages', [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],

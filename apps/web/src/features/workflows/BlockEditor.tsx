@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import type { CapabilityCatalogue } from "@agentator/contracts";
+import type { CapabilityCatalogue, WorkflowIssue } from "@agentator/contracts";
 import {
   allocateBlockId,
   asBlocks,
   defaultBlock,
   deleteBlock,
   insertBlock,
+  issuesForBlock,
   moveBlock,
   supportedBlockTypes,
   updateBlock,
@@ -210,13 +211,14 @@ function ConditionField({
   return (
     <fieldset className="workflow-fieldset">
       <legend>Condition</legend>
+      <p>Conditions must be boolean. Nest modulo or length inside a comparison when needed.</p>
       <label>
         Operator
         <select
-          value={op}
+          value={["present", "eq", "ne", "gt", "gte", "lt", "lte", "and", "or", "not"].includes(op) ? op : "present"}
           onChange={(event) => {
             const nextOp = event.target.value;
-            if (nextOp === "present" || nextOp === "length") {
+            if (nextOp === "present") {
               onChange({ op: nextOp, value: left });
               return;
             }
@@ -231,7 +233,7 @@ function ConditionField({
             onChange({ op: nextOp, left, right });
           }}
         >
-          {["present", "eq", "ne", "gt", "gte", "lt", "lte", "mod", "and", "or", "not", "length"].map((item) => (
+          {["present", "eq", "ne", "gt", "gte", "lt", "lte", "and", "or", "not"].map((item) => (
             <option key={item} value={item}>
               {item}
             </option>
@@ -243,13 +245,13 @@ function ConditionField({
         value={left}
         variables={variables}
         onChange={(next) => {
-          if (op === "present" || op === "length") onChange({ op, value: next });
+          if (op === "present") onChange({ op, value: next });
           else if (op === "not") onChange({ op: "not", arg: { op: "present", value: next } });
           else if (op === "and" || op === "or") onChange({ op, args: [next, right] });
           else onChange({ op, left: next, right });
         }}
       />
-      {op !== "present" && op !== "length" && op !== "not" ? (
+      {op !== "present" && op !== "not" ? (
         <ExprField
           label="Right value"
           value={right}
@@ -293,6 +295,7 @@ function PromptForm({
           onChange={(event) => onChange({ template: event.target.value })}
         />
       </label>
+      <p>In-scope variables: {variables.join(", ")}</p>
       <label>
         Insert variable
         <select
@@ -327,6 +330,11 @@ function PromptForm({
           ) : null}
         </select>
       </label>
+      {currentMode !== "inherit" && advertisedModes.length > 0 && !advertisedModes.includes(currentMode) ? (
+        <p className="banner banner-error" role="alert">
+          Native mode {currentMode} is not currently advertised. Choose inherit or an advertised mode. The stored value is not substituted.
+        </p>
+      ) : null}
       <label>
         Model override
         <select
@@ -481,6 +489,7 @@ function BlockCard({
   blocks,
   program,
   catalogue,
+  errors,
   siblingCount,
   onBlocks,
   onFocus,
@@ -490,6 +499,7 @@ function BlockCard({
   blocks: WorkflowBlock[];
   program: { inputs?: unknown; blocks?: unknown };
   catalogue: CapabilityCatalogue | null;
+  errors: WorkflowIssue[];
   siblingCount: number;
   onBlocks: (next: WorkflowBlock[]) => void;
   onFocus: (id: string) => void;
@@ -499,6 +509,7 @@ function BlockCard({
   const parentPath = path.slice(0, -1);
   const patch = (next: Record<string, unknown>) => onBlocks(updateBlock(blocks, path, next));
   const exportVars = Array.isArray(block.exportVars) ? block.exportVars.filter((item): item is string => typeof item === "string") : [];
+  const blockErrors = issuesForBlock(errors, path) as WorkflowIssue[];
   return (
     <article className="workflow-block" data-block-id={block.id} style={{ marginLeft: `${Math.max(0, path.length - 1) * 16}px` }}>
       <details open>
@@ -507,6 +518,15 @@ function BlockCard({
         </summary>
         <div className="stack">
           <p>Stable id: {block.id}</p>
+          {blockErrors.length > 0 ? (
+            <ul className="workflow-inline-error" role="alert">
+              {blockErrors.map((issue) => (
+                <li key={`${issue.path}:${issue.code}:${issue.message}`}>
+                  {issue.path}: {issue.message}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {block.type === "approval" ? <p>Application approval gate. This is not a native permission card or native plan review.</p> : null}
           <label>
             Label
@@ -696,6 +716,7 @@ function BlockCard({
               branch="blocks"
               program={program}
               catalogue={catalogue}
+              errors={errors}
               onBlocks={onBlocks}
               onFocus={onFocus}
             />
@@ -710,6 +731,7 @@ function BlockCard({
                 branch="then"
                 program={program}
                 catalogue={catalogue}
+                errors={errors}
                 onBlocks={onBlocks}
                 onFocus={onFocus}
               />
@@ -721,6 +743,7 @@ function BlockCard({
                 branch="else"
                 program={program}
                 catalogue={catalogue}
+                errors={errors}
                 onBlocks={onBlocks}
                 onFocus={onFocus}
               />
@@ -784,6 +807,7 @@ function BlockList({
   branch,
   program,
   catalogue,
+  errors,
   onBlocks,
   onFocus,
 }: {
@@ -793,6 +817,7 @@ function BlockList({
   branch: BranchKey;
   program: { inputs?: unknown; blocks?: unknown };
   catalogue: CapabilityCatalogue | null;
+  errors: WorkflowIssue[];
   onBlocks: (next: WorkflowBlock[]) => void;
   onFocus: (id: string) => void;
 }) {
@@ -806,6 +831,7 @@ function BlockList({
           blocks={rootBlocks}
           program={program}
           catalogue={catalogue}
+          errors={errors}
           siblingCount={blocks.length}
           onBlocks={onBlocks}
           onFocus={onFocus}
@@ -819,11 +845,13 @@ export function BlockEditor({
   blocks,
   program,
   catalogue,
+  errors = [],
   onBlocks,
 }: {
   blocks: WorkflowBlock[];
   program: { inputs?: unknown; blocks?: unknown };
   catalogue: CapabilityCatalogue | null;
+  errors?: WorkflowIssue[];
   onBlocks: (next: WorkflowBlock[]) => void;
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -842,7 +870,7 @@ export function BlockEditor({
       <h2>Blocks</h2>
       <p>Insert, delete, and move with buttons. Drag-and-drop is not required.</p>
       <InsertControls blocks={blocks} containerPath={[]} branch="blocks" onBlocks={onBlocks} onFocus={setFocusId} label="Add block" />
-      <BlockList blocks={blocks} rootBlocks={blocks} parentPath={[]} branch="blocks" program={program} catalogue={catalogue} onBlocks={onBlocks} onFocus={setFocusId} />
+      <BlockList blocks={blocks} rootBlocks={blocks} parentPath={[]} branch="blocks" program={program} catalogue={catalogue} errors={errors} onBlocks={onBlocks} onFocus={setFocusId} />
     </section>
   );
 }

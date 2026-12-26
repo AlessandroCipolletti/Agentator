@@ -118,6 +118,9 @@ final class App
         $notifications = new NotificationService($pdo, $changes);
         $inbox = new InboxService($pdo, $workers);
         $workflows = new WorkflowService($pdo, $changes);
+        $primary = $workers->primaryWorker();
+        $workerId = is_array($primary) && isset($primary['id']) ? (string) $primary['id'] : null;
+        $workflows->setCatalogue($capabilities->current($workerId));
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -935,6 +938,10 @@ final class App
                 $imported = $workflows->import($parsed);
                 $audit->record('workflow_import', 'owner', 'ok', 'workflow', (string) $imported['id']);
                 return new ApiResult(Envelope::success($imported, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/workflows/validate') {
+                $report = $workflows->validateRequest($parsed);
+                return new ApiResult(Envelope::success($report, $requestId), 200, $requestId);
             }
             if (preg_match('#^/api/v1/workflows/([0-9a-f-]{36})$#', $path, $matches) === 1) {
                 $workflow = $workflows->get($matches[1]);

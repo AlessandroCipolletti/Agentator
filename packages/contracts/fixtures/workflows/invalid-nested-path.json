@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "Bad nested path",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "d1",
+      "type": "discover_files",
+      "root": "primary",
+      "glob": "plans/*.plan.md",
+      "sort": "natural",
+      "saveAs": "subplans"
+    },
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Use {{userPrompt.missing}} and {{subplans.relativePath}}"
+    }
+  ]
+}

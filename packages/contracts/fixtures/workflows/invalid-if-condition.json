@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "Non-boolean condition",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "i1",
+      "type": "if",
+      "label": "Maybe",
+      "condition": { "literal": 1 },
+      "then": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Then",
+          "template": "Then {{userPrompt}}"
+        }
+      ]
+    }
+  ]
+}

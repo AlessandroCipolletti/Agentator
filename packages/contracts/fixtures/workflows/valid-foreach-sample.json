@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "Loop preview",
+  "inputs": [
+    { "name": "subplans", "type": "array", "required": false, "default": [] }
+  ],
+  "blocks": [
+    {
+      "id": "l1",
+      "type": "for_each",
+      "label": "Each subplan",
+      "items": { "var": "subplans" },
+      "itemVar": "step",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Implement",
+          "template": "Implement {{step}}",
+          "nativeMode": "agent"
+        }
+      ]
+    }
+  ]
+}

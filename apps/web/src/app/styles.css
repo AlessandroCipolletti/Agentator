@@ -304,6 +304,12 @@ textarea {
   gap: 8px;
 }
 
+.workflow-inline-error {
+  margin: 0;
+  padding-left: 18px;
+  color: #7a1f1f;
+}
+
 .transcript-item,
 .queue-item {
   border: 1px solid var(--line);

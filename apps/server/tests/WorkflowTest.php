@@ -70,6 +70,34 @@ foreach (($index['invalid'] ?? []) as $entry) {
 $emptyPublish = WorkflowValidator::validate(WorkflowValidator::emptyDraft('Draft'), true);
 expect($emptyPublish['ok'] === false, 'publish rejects an empty draft');
 
+$three = json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true);
+$threeValid = WorkflowValidator::validate($three, true);
+expect($threeValid['ok'] === true, 'valid three-prompt workflow validates for publish');
+$loopPreview = WorkflowValidator::preview(json_decode((string) file_get_contents($fixtureRoot . '/valid-foreach-sample.json'), true));
+expect(($loopPreview['estimate'] ?? false) === true && array_key_exists('promptCount', $loopPreview) && $loopPreview['promptCount'] === null && ($loopPreview['createdRun'] ?? true) === false, 'dry-run of a for_each without sample length labels the total as estimate');
+$knownPreview = WorkflowValidator::preview(json_decode((string) file_get_contents($fixtureRoot . '/valid-foreach-sample.json'), true), ['subplans' => ['a', 'b']]);
+expect(($knownPreview['estimate'] ?? true) === false && ($knownPreview['promptCount'] ?? 0) === 2, 'sample loop length produces a known prompt total');
+$unknownSample = WorkflowValidator::validateSampleInputs($three, ['missing' => 'x']);
+expect(in_array('unknown_input', array_column($unknownSample, 'code'), true), 'unknown sample input names are rejected');
+$emptyLoop = [
+    'schemaVersion' => 1,
+    'name' => 'Empty loop',
+    'inputs' => [['name' => 'subplans', 'type' => 'array', 'required' => false, 'default' => []]],
+    'blocks' => [['id' => 'l1', 'type' => 'for_each', 'items' => ['var' => 'subplans'], 'itemVar' => 'step', 'blocks' => []]],
+];
+expect(WorkflowValidator::validate($emptyLoop, false)['ok'] === true, 'empty for_each children remain valid on a draft');
+expect(in_array('empty_branch', array_column(WorkflowValidator::validate($emptyLoop, true)['errors'], 'code'), true), 'publish rejects an empty for_each');
+$approvalDraft = [
+    'schemaVersion' => 1,
+    'name' => 'Approval draft',
+    'inputs' => [],
+    'blocks' => [['id' => 'a1', 'type' => 'approval', 'label' => 'Gate', 'template' => 'Approve?']],
+];
+expect(WorkflowValidator::validate($approvalDraft, false)['ok'] === true, 'approval without decisions remains valid on a draft');
+expect(in_array('invalid', array_column(WorkflowValidator::validate($approvalDraft, true)['errors'], 'code'), true), 'publish requires approval decisions');
+$nestedPublish = WorkflowValidator::validate(json_decode((string) file_get_contents($fixtureRoot . '/valid-nested.json'), true), true);
+expect($nestedPublish['ok'] === true, 'nested file-ref workflow validates for publish');
+
 $suffix = bin2hex(random_bytes(4));
 $created = $workflows->create([
     'name' => 'WFTEST minimal ' . $suffix,
@@ -367,6 +395,167 @@ $nestHttp = $app->handle(
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 expect($nestHttp->status === 422, 'HTTP nesting beyond the cap is rejected');
+
+$unauthValidate = $app->handle('POST', '/api/v1/workflows/validate', ['Content-Type' => 'application/json', 'Idempotency-Key' => 'workflow-validate-unauth-' . $suffix], '{}');
+expect($unauthValidate->status === 401, 'validate requires owner login');
+
+$validateHeaders = $httpHeaders;
+$validateHeaders['Idempotency-Key'] = 'workflow-validate-' . $suffix;
+$turnsBefore = (int) $pdo->query('SELECT COUNT(*) FROM turns')->fetchColumn();
+$commandsBefore = (int) $pdo->query('SELECT COUNT(*) FROM commands')->fetchColumn();
+$validateHttp = $app->handle(
+    'POST',
+    '/api/v1/workflows/validate',
+    $validateHeaders,
+    json_encode([
+        'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true),
+        'publish' => true,
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($validateHttp->status === 200 && ($validateHttp->payload['data']['valid'] ?? false) === true, 'POST /workflows/validate accepts a valid three-prompt program');
+expect(($validateHttp->payload['data']['preview']['createdRun'] ?? true) === false, 'validate preview does not claim a run');
+
+$loopValidateHeaders = $httpHeaders;
+$loopValidateHeaders['Idempotency-Key'] = 'workflow-validate-loop-' . $suffix;
+$loopValidateHttp = $app->handle(
+    'POST',
+    '/api/v1/workflows/validate',
+    $loopValidateHeaders,
+    json_encode([
+        'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-foreach-sample.json'), true),
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($loopValidateHttp->status === 200 && ($loopValidateHttp->payload['data']['preview']['estimate'] ?? false) === true, 'HTTP dry-run labels unknown loop totals as estimates');
+expect((int) $pdo->query('SELECT COUNT(*) FROM turns')->fetchColumn() === $turnsBefore, 'dry-run does not create turns');
+expect((int) $pdo->query('SELECT COUNT(*) FROM commands')->fetchColumn() === $commandsBefore, 'dry-run does not create commands');
+
+$modeHeaders = $httpHeaders;
+$modeHeaders['Idempotency-Key'] = 'workflow-mode-' . $suffix;
+$modeCreate = $app->handle(
+    'POST',
+    '/api/v1/workflows',
+    $modeHeaders,
+    json_encode([
+        'name' => 'WFTEST mode ' . $suffix,
+        'draft' => json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true),
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+$modeId = (string) ($modeCreate->payload['data']['id'] ?? '');
+$modePublishHeaders = $httpHeaders;
+$modePublishHeaders['Idempotency-Key'] = 'workflow-mode-publish-' . $suffix;
+$modePublish = $app->handle(
+    'PATCH',
+    '/api/v1/workflows/' . $modeId,
+    $modePublishHeaders,
+    json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($modePublish->status === 200 && ($modePublish->payload['data']['currentVersion'] ?? 0) === 1, 'valid three-prompt workflow publishes');
+$unsupportedDraft = json_decode((string) file_get_contents($fixtureRoot . '/invalid-unsupported-mode.json'), true);
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :draft WHERE id = :id')->execute([
+    'draft' => json_encode($unsupportedDraft, JSON_UNESCAPED_SLASHES),
+    'id' => $modeId,
+]);
+$badPublishHeaders = $httpHeaders;
+$badPublishHeaders['Idempotency-Key'] = 'workflow-mode-bad-' . $suffix;
+$badPublish = $app->handle(
+    'PATCH',
+    '/api/v1/workflows/' . $modeId,
+    $badPublishHeaders,
+    json_encode(['expectedRevision' => 2, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($badPublish->status === 422 && ($badPublish->payload['error']['code'] ?? '') === 'invalid_workflow', 'unsupported native mode does not publish');
+$modeAfter = $workflows->get($modeId);
+expect(($modeAfter['currentVersion'] ?? 0) === 1, 'failed publish leaves the current published version unchanged');
+$storedMode = $workflows->version($modeId, 1);
+expect(($storedMode['program']['blocks'][0]['nativeMode'] ?? '') === 'plan', 'published version is not rewritten with an unsupported fallback mode');
+
+$restored = json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true);
+$restored['blocks'][0]['template'] = 'Updated {{userPrompt}}';
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :draft WHERE id = :id')->execute([
+    'draft' => json_encode($restored, JSON_UNESCAPED_SLASHES),
+    'id' => $modeId,
+]);
+$v2Headers = $httpHeaders;
+$v2Headers['Idempotency-Key'] = 'workflow-mode-v2-' . $suffix;
+$v2Publish = $app->handle(
+    'PATCH',
+    '/api/v1/workflows/' . $modeId,
+    $v2Headers,
+    json_encode(['expectedRevision' => 2, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($v2Publish->status === 200 && ($v2Publish->payload['data']['currentVersion'] ?? 0) === 2, 'second publish creates version 2');
+$v1AfterV2 = $workflows->version($modeId, 1);
+expect(($v1AfterV2['program']['blocks'][0]['template'] ?? '') === 'Draft a plan for {{userPrompt}}', 'version 1 stays immutable after version 2 publish');
+
+$dupReimportHeaders = $httpHeaders;
+$dupReimportHeaders['Idempotency-Key'] = 'workflow-reimport-dup-' . $suffix;
+$dupReimport = $app->handle('POST', '/api/v1/workflows/' . $modeId . '/duplicate', $dupReimportHeaders, '{}');
+$dupId = (string) ($dupReimport->payload['data']['id'] ?? '');
+$exportVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $modeId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $modeId . '/export?source=version&version=2']);
+$reimportHeaders = $httpHeaders;
+$reimportHeaders['Idempotency-Key'] = 'workflow-reimport-' . $suffix;
+$reimportedHttp = $app->handle(
+    'POST',
+    '/api/v1/workflows/import',
+    $reimportHeaders,
+    json_encode([
+        'name' => 'WFTEST reimport ' . $suffix,
+        'program' => $exportVersionHttp->payload['data']['program'] ?? [],
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($reimportedHttp->status === 200 && ($reimportedHttp->payload['data']['currentVersion'] ?? -1) === 0, 'reimport writes a new draft and does not publish');
+$reimportId = (string) ($reimportedHttp->payload['data']['id'] ?? '');
+$reimportPublishHeaders = $httpHeaders;
+$reimportPublishHeaders['Idempotency-Key'] = 'workflow-reimport-publish-' . $suffix;
+$reimportPublish = $app->handle(
+    'PATCH',
+    '/api/v1/workflows/' . $reimportId,
+    $reimportPublishHeaders,
+    json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($reimportPublish->status === 200 && ($reimportPublish->payload['data']['currentVersion'] ?? 0) === 1, 'reimported draft can be published');
+expect($dupId !== '' && $dupId !== $modeId, 'duplicate still creates a new definition id');
+
+$scriptHeaders = $httpHeaders;
+$scriptHeaders['Idempotency-Key'] = 'workflow-script-' . $suffix;
+$scriptHttp = $app->handle(
+    'POST',
+    '/api/v1/workflows/validate',
+    $scriptHeaders,
+    json_encode(['program' => json_decode((string) file_get_contents($fixtureRoot . '/invalid-script-expression.json'), true)], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($scriptHttp->status === 200 && ($scriptHttp->payload['data']['valid'] ?? true) === false, 'script-like expression payload is rejected by validate');
+
+$storedValidateHeaders = $httpHeaders;
+$storedValidateHeaders['Idempotency-Key'] = 'workflow-validate-stored-' . $suffix;
+$storedValidate = $app->handle(
+    'POST',
+    '/api/v1/workflows/validate',
+    $storedValidateHeaders,
+    json_encode([
+        'definitionId' => $httpId,
+        'source' => 'draft',
+        'publish' => true,
+        'sampleResults' => new stdClass(),
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($storedValidate->status === 200 && ($storedValidate->payload['data']['valid'] ?? false) === true, 'validate can check a stored draft by definition id');
+expect(($storedValidate->payload['data']['preview']['createdRun'] ?? true) === false, 'stored-draft preview does not claim a run');
+
+$versionValidateHeaders = $httpHeaders;
+$versionValidateHeaders['Idempotency-Key'] = 'workflow-validate-version-' . $suffix;
+$versionValidate = $app->handle(
+    'POST',
+    '/api/v1/workflows/validate',
+    $versionValidateHeaders,
+    json_encode([
+        'definitionId' => $httpId,
+        'source' => 'version',
+        'version' => 1,
+        'publish' => true,
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($versionValidate->status === 200 && ($versionValidate->payload['data']['valid'] ?? false) === true, 'validate can check a stored published version');
 
 $ids = $pdo->query("SELECT id, current_version FROM workflow_definitions WHERE name LIKE 'WFTEST %'")->fetchAll();
 foreach ($ids as $row) {

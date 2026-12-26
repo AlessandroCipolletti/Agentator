@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "Unknown input",
+  "inputs": [
+    { "name": "topic", "type": "string", "required": false }
+  ],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Use {{missingInput}}"
+    }
+  ]
+}

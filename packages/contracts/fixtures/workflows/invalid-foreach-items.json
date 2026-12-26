@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "name": "Loop items literal",
+  "inputs": [
+    { "name": "subplans", "type": "array", "required": false, "default": [] }
+  ],
+  "blocks": [
+    {
+      "id": "l1",
+      "type": "for_each",
+      "items": { "literal": ["a"] },
+      "itemVar": "step",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Ask",
+          "template": "Use {{step}}"
+        }
+      ]
+    }
+  ]
+}

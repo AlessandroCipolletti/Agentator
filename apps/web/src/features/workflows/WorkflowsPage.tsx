@@ -1,7 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { WorkflowDefinition } from "@agentator/contracts";
-import { createWorkflow, fetchChanges, fetchWorkflows, importWorkflow } from "../../api/client";
+import { countWorkflowBlocks, type WorkflowDefinition, type WorkflowIssue, type WorkflowPreview, type WorkflowPreviewStep } from "@agentator/contracts";
+import { createWorkflow, fetchChanges, fetchWorkflows, importWorkflow, validateWorkflow } from "../../api/client";
+
+function ImportPreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
+  return (
+    <ol>
+      {steps.map((step) => (
+        <li key={step.path}>
+          {step.type} · {step.label}
+          {step.estimate ? " · estimate" : ""}
+          {step.iterations != null ? ` · ${step.iterations} items` : ""}
+          {step.note ? ` · ${step.note}` : ""}
+          {step.children && step.children.length > 0 ? <ImportPreviewSteps steps={step.children} /> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function WorkflowsPage() {
   const navigate = useNavigate();
@@ -14,6 +30,15 @@ export function WorkflowsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [importReview, setImportReview] = useState<{
+    program: unknown;
+    name: string;
+    schemaVersion: number;
+    blockCount: number;
+    valid: boolean;
+    errors: WorkflowIssue[];
+    preview: WorkflowPreview | null;
+  } | null>(null);
   const cursorRef = useRef(0);
   const createKeyRef = useRef<string | null>(null);
 
@@ -68,11 +93,36 @@ export function WorkflowsPage() {
     }
   }
 
-  async function importDraft() {
+  async function reviewImport() {
     try {
       const parsed: unknown = JSON.parse(importText);
-      const created = await importWorkflow({ program: parsed });
+      const report = await validateWorkflow({ program: parsed, publish: false });
+      const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+      setImportReview({
+        program: parsed,
+        name: typeof record.name === "string" ? record.name : "Untitled workflow",
+        schemaVersion: typeof record.schemaVersion === "number" ? record.schemaVersion : 0,
+        blockCount: countWorkflowBlocks(record.blocks),
+        valid: report.valid,
+        errors: report.errors,
+        preview: report.preview ?? null,
+      });
+      setError(report.valid ? null : "Import review found validation errors. Nothing was written.");
+    } catch (caught) {
+      setImportReview(null);
+      setError(caught instanceof Error ? caught.message : "Import JSON could not be reviewed.");
+    }
+  }
+
+  async function importDraft() {
+    if (!importReview || !importReview.valid) {
+      setError("Review the import and fix validation errors before writing a draft.");
+      return;
+    }
+    try {
+      const created = await importWorkflow({ program: importReview.program });
       setImportText("");
+      setImportReview(null);
       navigate(`/workflows/${created.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Import writes a draft only and was rejected.");
@@ -143,11 +193,48 @@ export function WorkflowsPage() {
         <p>Import writes a draft only. It does not publish or seed a built-in workflow.</p>
         <label>
           Workflow JSON
-          <textarea value={importText} onChange={(event) => setImportText(event.target.value)} />
+          <textarea
+            value={importText}
+            onChange={(event) => {
+              setImportText(event.target.value);
+              setImportReview(null);
+            }}
+          />
         </label>
-        <button type="button" onClick={() => void importDraft()} disabled={importText.trim() === ""}>
-          Import draft
+        <button type="button" onClick={() => void reviewImport()} disabled={importText.trim() === ""}>
+          Review import
         </button>
+        {importReview ? (
+          <div className="stack">
+            <p>
+              Review: {importReview.name} · schemaVersion {importReview.schemaVersion} · {importReview.blockCount} blocks
+            </p>
+            {importReview.errors.length > 0 ? (
+              <ul>
+                {importReview.errors.map((issue) => (
+                  <li key={`${issue.path}:${issue.code}:${issue.message}`}>
+                    {issue.path || "program"}: {issue.message}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Import validation passed. Writing a draft will not publish.</p>
+            )}
+            {importReview.preview ? (
+              <div>
+                <p>
+                  Preview: {importReview.preview.blockCount} blocks
+                  {importReview.preview.estimate ? " · dynamic totals are estimates" : ` · prompt total ${importReview.preview.promptCount ?? 0}`}.
+                  Preview is not a run.
+                </p>
+                <ImportPreviewSteps steps={importReview.preview.steps} />
+              </div>
+            ) : null}
+            <button type="button" onClick={() => void importDraft()} disabled={!importReview.valid}>
+              Write reviewed draft
+            </button>
+          </div>
+        ) : null}
       </details>
       <p>Run history stays empty until workflow execution exists.</p>
     </section>

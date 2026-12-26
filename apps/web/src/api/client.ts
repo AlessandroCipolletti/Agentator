@@ -25,6 +25,7 @@ import {
   isWorkflowDeleted,
   isWorkflowExport,
   isWorkflowPage,
+  isWorkflowValidateResult,
   isWorkflowVersionRecord,
   type AuthDevicesData,
   type AuthSessionData,
@@ -44,6 +45,7 @@ import {
   type WorkspaceData,
   type WorkflowDefinition,
   type WorkflowExport,
+  type WorkflowValidateResult,
   type WorkflowVersionRecord,
 } from "@agentator/contracts";
 
@@ -77,6 +79,9 @@ async function parseEnvelope<T>(response: Response, guard: (value: unknown) => v
     const reason = !payload.ok && payload.error.details && typeof payload.error.details.reason === "string" ? payload.error.details.reason : undefined;
     if (reason) {
       (error as Error & { reason?: string }).reason = reason;
+    }
+    if (!payload.ok && payload.error.details) {
+      (error as Error & { details?: unknown }).details = payload.error.details;
     }
     throw error;
   }
@@ -396,6 +401,10 @@ export async function exportWorkflow(id: string, source: "draft" | "version" = "
 
 export async function importWorkflow(body: Record<string, unknown>): Promise<WorkflowDefinition> {
   return mutateJson("/api/v1/workflows/import", body, isWorkflowDefinition);
+}
+
+export async function validateWorkflow(body: Record<string, unknown>): Promise<WorkflowValidateResult> {
+  return mutateJson("/api/v1/workflows/validate", body, isWorkflowValidateResult);
 }
 
 async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {

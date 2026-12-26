@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "name": "Three prompts",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Draft plan",
+      "template": "Draft a plan for {{userPrompt}}",
+      "nativeMode": "plan"
+    },
+    {
+      "id": "p2",
+      "type": "prompt",
+      "label": "Expand plan",
+      "template": "Expand {{userPrompt}} with more detail",
+      "nativeMode": "inherit"
+    },
+    {
+      "id": "p3",
+      "type": "prompt",
+      "label": "Review plan",
+      "template": "Review the plan for {{userPrompt}}",
+      "nativeMode": "agent",
+      "model": "grok-4.7"
+    }
+  ]
+}
