@@ -9,6 +9,8 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
+Step 18 makes PHP the only workflow interpreter. Custom-mode send pins the published version, inserts the original user message once, and creates a frozen `workflow_runs` row with block-run and variable snapshots. Sequential `set_variable`, application `approval`, and prompt-job materialization advance on bounded ticks. Worker heartbeat, claim, and events trigger those ticks. Browser `GET /changes` only reads. JS does not advance runs. Prompt jobs are stored as non-claimable `workflow.prompt` placeholders; template resolution and native dispatch remain Step 19. Deferred `discover_files`, `for_each`, and `if` blocks fail closed at start, and the composer keeps Start disabled for those published programs. Cancelled workflow prompt messages are repaired if a leftover queued status remains. Schema version is 13.
+
 Step 17 makes the server the authority for workflow validation. `POST /api/v1/workflows/validate` checks a program or stored draft/version and returns field-level errors plus a dry-run preview. Publish, import, and save re-run the same checks. Native mode and model overrides must match the verified catalogue; unsupported values are errors. Variable paths resolve by type: file refs expose known fields, and scalars cannot be walked as objects. `if` conditions must be boolean. Dry-run walks the nested static tree, accepts sample inputs and results, labels unknown loop totals as estimates, and creates no run. Import requires review and writes a draft only. Published version JSON stays immutable. Schema version remains 12. The interpreter is not part of this step, so custom-mode start stays unavailable.
 
 Step 16 adds the Workflows editor and composer custom modes on top of the Step 15 store. Schema-versioned drafts and immutable published versions stay in `workflow_definitions` and `workflow_versions`. PHP and TypeScript validators share the same fixtures. Publish copies a validated draft into the next version integer; later draft edits do not rewrite published JSON. Archive keeps historical versions. Hard delete is allowed only before the first publish. Migrate inserts zero workflow rows. Schema version is 12. Enabled published definitions appear in the composer with selection ids distinct from native modes. The interpreter is not part of this step, so custom-mode start stays unavailable.
@@ -51,7 +53,9 @@ Created through Step 11: interactions, notifications, notification_outbox.
 
 Created through Step 15: workflow_definitions, workflow_versions.
 
-Still later: workflow_runs, workflow_block_runs, workflow_variables, attachments, credentials_metadata, usage_records, push_subscriptions.
+Created through Step 18: workflow_runs, workflow_block_runs, workflow_variables.
+
+Still later: attachments, credentials_metadata, usage_records, push_subscriptions.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

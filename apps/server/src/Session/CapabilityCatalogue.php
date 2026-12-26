@@ -118,7 +118,7 @@ final class CapabilityCatalogue
         $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
         $kind = isset($selection['kind']) && is_string($selection['kind']) ? $selection['kind'] : 'native';
         if ($kind === 'workflow') {
-            throw new \InvalidArgumentException('workflow_unsupported');
+            throw new \InvalidArgumentException('invalid_workflow');
         }
         if ($kind !== 'native') {
             throw new \InvalidArgumentException('invalid_selection');

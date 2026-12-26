@@ -2123,3 +2123,119 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 18 until the owner accepts this receipt.
 
+## Step 18 — Durable interpreter, execution state and run creation
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: PHP workflow interpreter, frozen durable runs, idempotent custom-mode start, sequential traversal, application approval gating, bounded ticks on worker poll, pause/resume/cancel, and persisted cursor. Prompt jobs are materialized as non-claimable `workflow.prompt` placeholders. Template resolution and native dispatch remain Step 19.  
+Out of scope and not started: Step 19 real agent dispatch, run-control UI polish, `discover_files`, full expression/loop/condition runtime, nested loop UI, crash-safe dispatch reconciliation.
+
+PASS here means the Step 18 exit gate was met with recorded limitations. It does not mean live 3+ Grok prompt workflows have run.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Run tables and no seed | PASS | Migration `20261226_0013_workflow_runs` creates `workflow_runs`, `workflow_block_runs`, and `workflow_variables` with unique execution keys and no cascade-delete. Schema version is 13. Fresh migrate still inserts zero workflow definitions. Auto Plan count is 0. |
+| Idempotent custom-mode start | PASS | Custom-mode send inserts one original user message and one frozen run. Replay with the same Idempotency-Key returns the same ids. Invalid inputs create neither message nor run. Duplicated HTTP start returns one run. |
+| Pinned version | PASS | The run stores the published version JSON at start. Publishing v+1 does not change the pinned program. |
+| Sequential fixture and approval | PASS | `set_variable` then `approval` then a prompt placeholder stops at approval until answered. Repeated ticks do not duplicate block runs. Deny/cancel of the gate marks the run cancelled and does not continue as success. |
+| Pause, resume, cancel | PASS | Pause at a boundary persists `paused_user`. Resume continues. Cancel marks the run cancelled, cancels generated prompt messages, and does not start later jobs. |
+| Restart and ticks | PASS | A new App handle GET returns the same cursor and status. Authorized worker heartbeat ticks the scheduler. Browser `GET /changes` only reads and does not advance a waiting run. |
+| Queue reservation and built-ins | PASS | A manual message during a reserved workflow segment stays behind the run and is released after the run ends. Built-in overwrite is rejected. Unique execution keys reject a duplicate insert. |
+| No native wait | PASS | Interpreter source has no `proc_open`, `curl_`, or `session/prompt`. No database transaction remains open after interpreter work. Materialized prompt jobs are not claimable native turns. |
+| Browser start | PASS | Session `Step 18 run check` started `Step 17 three prompts` v2. The original prompt appeared once. The run showed pinned version 2 and a queued `Draft plan` placeholder that the live ACP worker did not claim. Pause, resume, and cancel worked from the conversation page. |
+| Application approval UI | PASS | Published `Step 18 approval` (`d04e9e54-81e0-4977-8ae0-c98e7dc38631`) stopped at `waiting_interaction`. The card is labeled Application approval and states it is not a native permission or native plan review. Approve completed the run at cursor index 2. |
+| Desktop and mobile | PASS | Desktop and a 390×844 viewport kept `scrollWidth` 390. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+| Deferred blocks | PASS | Nested `discover_files` / `for_each` / `if` programs fail closed at start rather than skip as success. |
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 49. PHP WorkflowRunTest, smoke, auth, worker, turns, and secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 27 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Prompt jobs are only materialized. Live Grok serial execution of 3+ prompts is Step 19. Fixture prompt completion is interpreter plumbing, not production Grok proof.
+- Run progress UI polish and pause/resume acceptance across clients remain Step 20.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- One earlier cancelled browser placeholder had shown transcript status `queued` because it was cancelled before generated messages were marked cancelled. The control pass repairs leftover queued cancelled messages.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25.
+
+### Tests not run
+
+- Live Grok 3+ prompt workflow dispatch (Step 19)
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 19 until the owner accepts this receipt.
+
+## Step 18 control pass — Durable interpreter, execution state and run creation
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope: closed remaining in-scope interpreter, transcript, composer, and run-control gaps. Step 19 native dispatch was not started.
+
+PASS here means the Step 18 exit gate still holds after the control-pass repairs. It does not mean live 3+ Grok prompt workflows have run.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Cancelled transcript repair | PASS | Session `Step 18 run check` now shows generated message `#2 Draft plan` as `cancelled`. `tickDue` repairs leftover queued workflow messages on cancelled runs. |
+| Fixture completion messages | PASS | Fixture prompt completion marks the generated message `succeeded`. Three sequential fixture prompts finish with one block run per prompt. |
+| Deferred Start | PASS | Published `Step 18 deferred` kept Start disabled and showed the fail-closed copy. HTTP deferred start returns 422 `deferred_block` and creates no run. The temporary deferred definition was archived after the check. |
+| Executable Start | PASS | Selecting published `Step 18 approval` enabled Start and kept the pin-and-materialize copy. |
+| Run controls | PASS | Pause, resume, and cancel stay disabled on the cancelled run. Pause during approval rejects an answer until resume. |
+| Approval and failure | PASS | Approval `saveAs` stores the accepted decision. Runtime `division_by_zero` marks the run `failed`. Secret-like variable names are rejected. |
+| Auth and restart | PASS | Workflow-run GET fails closed without login. Worker credentials cannot read a run. GET run includes builtin snapshots and block runs. |
+| Desktop and mobile | PASS | Desktop and a 390×844 viewport kept `scrollWidth` 390. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+
+### Commands
+
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 49. PHP WorkflowRunTest, smoke, auth, worker, turns, and secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190` at desktop width and 390×844
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 30 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Prompt jobs are only materialized. Live Grok serial execution of 3+ prompts is Step 19. Fixture prompt completion is interpreter plumbing, not production Grok proof.
+- Run progress UI polish and pause/resume acceptance across clients remain Step 20.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25.
+
+### Tests not run
+
+- Live Grok 3+ prompt workflow dispatch (Step 19)
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 19 until the owner accepts this receipt.
+

@@ -356,6 +356,38 @@ export type SessionRecord = {
   blockedReason?: string | null;
   currentModel?: string | null;
   gitSummary?: GitTurnSummary | null;
+  workflowRun?: WorkflowRunSummary | null;
+};
+
+export type WorkflowRunSummary = {
+  id: string;
+  definitionId: string;
+  version: number;
+  status: string;
+  cursor: Record<string, unknown>;
+  revision: number;
+  activeTurnId: string | null;
+  pendingApproval: {
+    kind: string;
+    blockId: string | null;
+    decisions: string[];
+    template: string | null;
+  } | null;
+};
+
+export type WorkflowRunRecord = WorkflowRunSummary & {
+  sessionId: string;
+  createdAt: string;
+  finishedAt: string | null;
+  program?: Record<string, unknown>;
+  originalText?: string;
+  modelDefaults?: Record<string, unknown>;
+  scopeSnapshot?: Record<string, unknown>;
+  counts?: Record<string, unknown>;
+  policy?: Record<string, unknown>;
+  variables?: Array<{ frame: string; name: string; value: unknown; revision: number }>;
+  blockRuns?: Array<Record<string, unknown>>;
+  schemaVersion: number;
 };
 
 export type GitRepoReceipt = {
@@ -452,6 +484,7 @@ export type MessageAcceptance = {
   session: SessionRecord | null;
   message: TranscriptMessage | null;
   turn: TurnRecord | null;
+  run?: WorkflowRunRecord | null;
 };
 
 export type InteractionOption = {
@@ -612,7 +645,13 @@ export function isSessionQueue(value: unknown): value is SessionQueue {
 export function isMessageAcceptance(value: unknown): value is MessageAcceptance {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
-  return !!data.message && !!data.turn;
+  return !!data.message && (!!data.turn || !!data.run);
+}
+
+export function isWorkflowRunRecord(value: unknown): value is WorkflowRunRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.status === "string" && typeof data.version === "number";
 }
 
 export function isInteractionRecord(value: unknown): value is InteractionRecord {

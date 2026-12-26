@@ -54,6 +54,42 @@ export function validateWorkflowParams(inputs: WorkflowInput[], values: Record<s
   return issues;
 }
 
+export function encodeWorkflowInputs(inputs: WorkflowInput[], values: Record<string, string>): Record<string, unknown> {
+  const encoded: Record<string, unknown> = {};
+  for (const input of inputs) {
+    const raw = values[input.name] ?? "";
+    if (raw.trim() === "" && !input.required) continue;
+    if (input.type === "string") encoded[input.name] = raw;
+    else if (input.type === "bool") encoded[input.name] = raw === "true";
+    else if (input.type === "number") encoded[input.name] = Number(raw);
+    else encoded[input.name] = JSON.parse(raw) as unknown;
+  }
+  return encoded;
+}
+
+const EXECUTABLE_BLOCKS = new Set(["prompt", "set_variable", "approval"]);
+const DEFERRED_BLOCKS = new Set(["discover_files", "for_each", "if"]);
+
+export function programHasDeferredBlocks(program: unknown): boolean {
+  if (!program || typeof program !== "object") return true;
+  const blocks = (program as { blocks?: unknown }).blocks;
+  return walkDeferred(blocks);
+}
+
+function walkDeferred(blocks: unknown): boolean {
+  if (!Array.isArray(blocks)) return true;
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") return true;
+    const record = block as Record<string, unknown>;
+    const type = typeof record.type === "string" ? record.type : "";
+    if (DEFERRED_BLOCKS.has(type) || !EXECUTABLE_BLOCKS.has(type)) return true;
+    for (const child of ["blocks", "then", "else"]) {
+      if (child in record && walkDeferred(record[child])) return true;
+    }
+  }
+  return false;
+}
+
 export function publishedInputs(program: unknown): WorkflowInput[] {
   if (!program || typeof program !== "object") return [];
   const inputs = (program as { inputs?: unknown }).inputs;

@@ -31,9 +31,13 @@ import {
   pauseSession,
   resumeSession,
   sendMessage,
+  answerWorkflowRun,
+  cancelWorkflowRun,
+  pauseWorkflowRun,
+  resumeWorkflowRun,
 } from "../../api/client";
 import { InteractionCards } from "../interactions";
-import { defaultParamValues, publishedInputs, validateWorkflowParams } from "../workflows";
+import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../workflows";
 
 const DRAFT_PREFIX = "agentator.draft.";
 
@@ -68,6 +72,7 @@ export function SessionPage() {
   const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
   const [workflowInputs, setWorkflowInputs] = useState<WorkflowInput[]>([]);
   const [workflowParams, setWorkflowParams] = useState<Record<string, string>>({});
+  const [workflowDeferred, setWorkflowDeferred] = useState(false);
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
@@ -267,6 +272,7 @@ export function SessionPage() {
       setMode("agent");
       setWorkflowInputs([]);
       setWorkflowParams({});
+      setWorkflowDeferred(false);
       setError("The selected workflow is no longer available in the composer.");
       return;
     }
@@ -283,6 +289,7 @@ export function SessionPage() {
       setMode(next?.kind === "native" ? next.mode : "agent");
       setWorkflowInputs([]);
       setWorkflowParams({});
+      setWorkflowDeferred(false);
       return;
     }
     try {
@@ -291,11 +298,13 @@ export function SessionPage() {
       const inputs = publishedInputs(published.program);
       setWorkflowInputs(inputs);
       setWorkflowParams(defaultParamValues(inputs));
+      setWorkflowDeferred(programHasDeferredBlocks(published.program));
       setError(null);
     } catch {
       if (seq !== chooseSeqRef.current) return;
       setWorkflowInputs([]);
       setWorkflowParams({});
+      setWorkflowDeferred(true);
       setError("The selected workflow version could not be loaded.");
     }
   }
@@ -303,7 +312,7 @@ export function SessionPage() {
   async function send(nextModel = modelId, nextMode = mode) {
     if (!session || sending || draft.trim() === "") return;
     if (workflowSelected) {
-      setError("Workflow execution is unavailable until the interpreter exists. No run was created.");
+      await startWorkflow();
       return;
     }
     if (session.state === "awaiting_plan_review" && nextMode === "agent") {
@@ -360,6 +369,51 @@ export function SessionPage() {
           ? `The selected model or mode is not available (${reason}).`
           : requestError(caught, "Send failed. Retry uses the same idempotency key"),
       );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function startWorkflow() {
+    if (!session || sending || draft.trim() === "" || selected?.kind !== "workflow") return;
+    if (workflowDeferred) {
+      setError("This workflow contains blocks whose runtime is not available yet (deferred_block).");
+      return;
+    }
+    if (paramIssues.length > 0) {
+      setError(paramIssues[0]?.message ?? "Workflow inputs are invalid.");
+      return;
+    }
+    const key = pendingKey ?? crypto.randomUUID();
+    const clientMessageId = pendingClientId ?? crypto.randomUUID();
+    setPendingKey(key);
+    setPendingClientId(clientMessageId);
+    setSending(true);
+    const payload = {
+      text: draft,
+      selection: {
+        kind: "workflow",
+        definitionId: selected.definitionId,
+        version: selected.version,
+        inputs: encodeWorkflowInputs(workflowInputs, workflowParams),
+      },
+      model: { id: modelId, speed: "standard" },
+      catalogueRevision: catalogue?.revision,
+      attachmentIds: [],
+      clientMessageId,
+    };
+    try {
+      const fresh = await fetchConversation(session.id);
+      await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
+      setDraft("");
+      localStorage.removeItem(draftKey(session.id));
+      setPendingKey(null);
+      setPendingClientId(null);
+      await loadSession(session.id);
+      setError(null);
+    } catch (caught) {
+      const reason = (caught as Error & { reason?: string }).reason;
+      setError(reason ? `Workflow start was rejected (${reason}).` : requestError(caught, "Workflow start failed. Retry uses the same idempotency key"));
     } finally {
       setSending(false);
     }
@@ -601,6 +655,75 @@ export function SessionPage() {
             }}
           />
 
+          {session.workflowRun ? (
+            <section className="stack">
+              <h2>Workflow run</h2>
+              <p>
+                Status {session.workflowRun.status}. Pinned version {session.workflowRun.version}. Cursor index{" "}
+                {String(session.workflowRun.cursor.index ?? 0)}.
+              </p>
+              {session.workflowRun.pendingApproval ? (
+                <section className="stack">
+                  <h3>Application approval</h3>
+                  <p>This is an application gate. It is not a native permission and not a native plan review.</p>
+                  {session.workflowRun.pendingApproval.template ? <p>{session.workflowRun.pendingApproval.template}</p> : null}
+                  <div className="row">
+                    {session.workflowRun.pendingApproval.decisions.map((decision) => (
+                      <button
+                        key={decision}
+                        type="button"
+                        onClick={() => {
+                          void answerWorkflowRun(session.workflowRun!.id, decision, session.workflowRun!.revision)
+                            .then(() => loadSession(session.id))
+                            .catch((caught) => setError(requestError(caught, "Approval was rejected")));
+                        }}
+                      >
+                        {decision}
+                      </button>
+                    ))}
+                  </div>
+                  <p>Cancel is not approve. A denied decision does not continue the run as success.</p>
+                </section>
+              ) : null}
+              <div className="row">
+                <button
+                  type="button"
+                  disabled={!["queued", "running", "waiting_interaction"].includes(session.workflowRun.status)}
+                  onClick={() => {
+                    void pauseWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision)
+                      .then(() => loadSession(session.id))
+                      .catch((caught) => setError(requestError(caught, "Workflow pause was rejected")));
+                  }}
+                >
+                  Pause workflow
+                </button>
+                <button
+                  type="button"
+                  disabled={session.workflowRun.status !== "paused_user"}
+                  onClick={() => {
+                    void resumeWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision)
+                      .then(() => loadSession(session.id))
+                      .catch((caught) => setError(requestError(caught, "Workflow resume was rejected")));
+                  }}
+                >
+                  Resume workflow
+                </button>
+                <button
+                  type="button"
+                  disabled={["failed", "completed", "cancelled"].includes(session.workflowRun.status)}
+                  onClick={() => {
+                    void cancelWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision)
+                      .then(() => loadSession(session.id))
+                      .catch((caught) => setError(requestError(caught, "Workflow cancel was rejected")));
+                  }}
+                >
+                  Cancel workflow
+                </button>
+              </div>
+              <p>Pause waits at the next durable boundary. Cancel does not roll back work already changed.</p>
+            </section>
+          ) : null}
+
           <h2>Transcript</h2>
           <p>This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
           {messages.length === 0 ? <p>No messages yet.</p> : null}
@@ -780,10 +903,18 @@ export function SessionPage() {
                   <p>Declared inputs match the required types.</p>
                 )}
                 <p>Allowed actions stay within this session and the frozen project scope. Workflow execution cannot change credential or project scope.</p>
-                <button type="button" disabled>
+                <button
+                  type="button"
+                  disabled={sending || draft.trim() === "" || session.archivedAt !== null || paramIssues.length > 0 || workflowDeferred}
+                  onClick={() => void startWorkflow()}
+                >
                   Start workflow
                 </button>
-                <p>Workflow execution is unavailable until the interpreter exists. No run was created and no progress is simulated.</p>
+                {workflowDeferred ? (
+                  <p>This published workflow contains deferred blocks. Start fails closed until those runtimes exist.</p>
+                ) : (
+                  <p>Start pins the published version and creates one durable run. Prompt jobs stay materialized until native dispatch.</p>
+                )}
               </section>
             ) : null}
             <label>

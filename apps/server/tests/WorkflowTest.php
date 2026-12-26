@@ -563,6 +563,16 @@ foreach ($ids as $row) {
         continue;
     }
     $id = (string) $row['id'];
+    $runIds = $pdo->prepare('SELECT id FROM workflow_runs WHERE definition_id = :id');
+    $runIds->execute(['id' => $id]);
+    foreach ($runIds->fetchAll() as $run) {
+        if (!is_array($run)) {
+            continue;
+        }
+        $pdo->prepare('DELETE FROM workflow_variables WHERE run_id = :id')->execute(['id' => $run['id']]);
+        $pdo->prepare('DELETE FROM workflow_block_runs WHERE run_id = :id')->execute(['id' => $run['id']]);
+        $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
+    }
     $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }

@@ -1,0 +1,1483 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Agentator\Server\Workflow;
+
+use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Session\CapabilityCatalogue;
+use Agentator\Server\Session\TurnService;
+use PDO;
+
+final class WorkflowRunService
+{
+    public const MAX_TRANSITIONS = 16;
+    public const FRAME = 'root';
+    public const EXECUTABLE_BLOCKS = ['prompt', 'set_variable', 'approval'];
+    public const DEFERRED_BLOCKS = ['discover_files', 'for_each', 'if'];
+    public const TERMINAL = ['failed', 'completed', 'cancelled'];
+    public const ACTIVE = ['queued', 'running', 'waiting_interaction', 'paused_user', 'paused_quota', 'paused_worker', 'recovering'];
+    public const STATUSES = [
+        'queued',
+        'running',
+        'waiting_interaction',
+        'paused_user',
+        'paused_quota',
+        'paused_worker',
+        'recovering',
+        'failed',
+        'completed',
+        'cancelled',
+    ];
+
+    public function __construct(
+        private PDO $pdo,
+        private ChangeLog $changes,
+        private TurnService $turns,
+    ) {
+    }
+
+    /**
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function start(array $session, array $input): array
+    {
+        if (($session['archivedAt'] ?? null) !== null) {
+            throw new \InvalidArgumentException('session_archived');
+        }
+        $text = isset($input['text']) && is_string($input['text']) ? trim($input['text']) : '';
+        if ($text === '' || strlen($text) > TurnService::MAX_PROMPT) {
+            throw new \InvalidArgumentException('invalid_prompt');
+        }
+        $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
+            ? trim($input['clientMessageId'])
+            : '';
+        if ($clientMessageId === '' || strlen($clientMessageId) > 64 || preg_match('/^[A-Za-z0-9._:-]+$/', $clientMessageId) !== 1) {
+            throw new \InvalidArgumentException('invalid_client_message_id');
+        }
+        if (!isset($input['expectedSessionRevision'])) {
+            throw new \InvalidArgumentException('expected_revision');
+        }
+        $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
+        if ($attachments !== []) {
+            throw new \InvalidArgumentException('attachments_unsupported');
+        }
+
+        $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
+        $definitionId = isset($selection['definitionId']) && is_string($selection['definitionId']) ? $selection['definitionId'] : '';
+        $version = isset($selection['version']) ? (int) $selection['version'] : 0;
+        if (preg_match('/^[0-9a-f-]{36}$/i', $definitionId) !== 1 || $version < 1) {
+            throw new \InvalidArgumentException('invalid_workflow');
+        }
+
+        $workerLookup = $this->pdo->prepare('SELECT worker_id, project_id, scope_snapshot, model_default, mode_default FROM sessions WHERE id = :id');
+        $workerLookup->execute(['id' => $session['id']]);
+        $sessionRow = $workerLookup->fetch();
+        if (!is_array($sessionRow)) {
+            throw new \InvalidArgumentException('missing');
+        }
+        $workerId = is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null;
+        $catalogue = (new CapabilityCatalogue($this->pdo))->current($workerId);
+        $modelInput = $input;
+        $modelInput['selection'] = ['kind' => 'native', 'mode' => 'agent'];
+        $choice = CapabilityCatalogue::validateSelection($modelInput, $catalogue, $this->workerAllowsFixture($workerId));
+
+        $definition = $this->definitionRow($definitionId);
+        if ($definition === null) {
+            throw new \InvalidArgumentException('missing');
+        }
+        if ((int) $definition['enabled'] !== 1 || $definition['archived_at'] !== null || (int) $definition['current_version'] < 1) {
+            throw new \InvalidArgumentException('workflow_unavailable');
+        }
+        if ((int) $definition['current_version'] !== $version) {
+            throw new \InvalidArgumentException('stale_workflow_version');
+        }
+        $program = $this->publishedProgram($definitionId, $version);
+        $this->assertExecutable($program);
+        $inputs = $this->normalizeInputs($selection['inputs'] ?? []);
+        $resolvedInputs = $this->resolveInputs($program, $inputs);
+
+        $payloadHash = hash('sha256', json_encode([
+            'text' => $text,
+            'definitionId' => $definitionId,
+            'version' => $version,
+            'inputs' => $resolvedInputs,
+            'model' => $choice['modelId'],
+            'speed' => $choice['speed'],
+        ], JSON_UNESCAPED_SLASHES) ?: '');
+
+        $existing = $this->pdo->prepare(
+            'SELECT * FROM messages WHERE session_id = :session_id AND client_message_id = :client_message_id LIMIT 1'
+        );
+        $existing->execute(['session_id' => $session['id'], 'client_message_id' => $clientMessageId]);
+        $prior = $existing->fetch();
+        if (is_array($prior)) {
+            if ((string) $prior['payload_hash'] !== $payloadHash) {
+                throw new \RuntimeException('conflict');
+            }
+            $run = $this->runByMessage((string) $session['id'], (string) $prior['id']);
+            return $this->acceptance((string) $session['id'], (string) $prior['id'], $run);
+        }
+
+        if ((int) $input['expectedSessionRevision'] !== (int) $session['revision']) {
+            throw new \RuntimeException('conflict');
+        }
+        if ($this->activeRunId((string) $session['id']) !== null) {
+            throw new \RuntimeException('conflict');
+        }
+
+        $messageId = Ids::uuid();
+        $runId = Ids::uuid();
+        $startedAt = gmdate('Y-m-d H:i:s');
+        $scope = $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}'));
+        $modelDefaults = [
+            'modelId' => $choice['modelId'],
+            'speed' => $choice['speed'],
+            'effort' => $choice['effort'],
+            'catalogueRevision' => $choice['catalogueRevision'],
+            'mode' => is_string($sessionRow['mode_default'] ?? null) ? (string) $sessionRow['mode_default'] : 'agent',
+        ];
+
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT revision, state, worker_id, title, project_id, scope_snapshot FROM sessions WHERE id = :id FOR UPDATE');
+            $lock->execute(['id' => $session['id']]);
+            $locked = $lock->fetch();
+            if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
+                throw new \RuntimeException('conflict');
+            }
+            if ($this->activeRunId((string) $session['id']) !== null) {
+                throw new \RuntimeException('conflict');
+            }
+            $sequenceStatement = $this->pdo->prepare(
+                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
+            );
+            $sequenceStatement->execute(['session_id' => $session['id']]);
+            $sequence = (int) $sequenceStatement->fetchColumn();
+            $insertMessage = $this->pdo->prepare(
+                'INSERT INTO messages
+                 (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
+                 VALUES
+                 (:id, :session_id, :sequence, :role, :origin, :content, NULL, :client_message_id, :payload_hash, NULL, :final_status, UTC_TIMESTAMP())'
+            );
+            $insertMessage->execute([
+                'id' => $messageId,
+                'session_id' => $session['id'],
+                'sequence' => $sequence,
+                'role' => 'owner',
+                'origin' => 'manual',
+                'content' => $text,
+                'client_message_id' => $clientMessageId,
+                'payload_hash' => $payloadHash,
+                'final_status' => 'accepted',
+            ]);
+            $insertRun = $this->pdo->prepare(
+                'INSERT INTO workflow_runs
+                 (id, session_id, definition_id, version, program_json, original_text, attachment_refs, model_defaults, scope_snapshot,
+                  status, cursor_json, policy_json, counts_json, active_turn_id, revision, created_at, finished_at, updated_at)
+                 VALUES
+                 (:id, :session_id, :definition_id, :version, :program_json, :original_text, NULL, :model_defaults, :scope_snapshot,
+                  :status, :cursor_json, :policy_json, :counts_json, NULL, 1, :created_at, NULL, UTC_TIMESTAMP())'
+            );
+            $insertRun->execute([
+                'id' => $runId,
+                'session_id' => $session['id'],
+                'definition_id' => $definitionId,
+                'version' => $version,
+                'program_json' => $this->encode($program),
+                'original_text' => $text,
+                'model_defaults' => $this->encode($modelDefaults),
+                'scope_snapshot' => $this->encode($scope),
+                'status' => 'queued',
+                'cursor_json' => $this->encode([
+                    'index' => 0,
+                    'frame' => self::FRAME,
+                    'messageId' => $messageId,
+                    'waiting' => null,
+                ]),
+                'policy_json' => $this->encode(['maxTransitions' => self::MAX_TRANSITIONS]),
+                'counts_json' => $this->encode(['succeededTurns' => 0, 'generatedJobs' => 0, 'transitions' => 0]),
+                'created_at' => $startedAt,
+            ]);
+            $this->snapshotBuiltins($runId, [
+                'userPrompt' => $text,
+                'userAttachments' => [],
+                'runId' => $runId,
+                'sessionId' => (string) $session['id'],
+                'projectId' => $locked['project_id'] !== null ? (string) $locked['project_id'] : '',
+                'primaryRoot' => is_string($scope['primaryRootId'] ?? null) ? (string) $scope['primaryRootId'] : '',
+                'startedAt' => $startedAt,
+                'defaultModel' => $choice['modelId'],
+            ]);
+            foreach ($resolvedInputs as $name => $value) {
+                $this->writeVariable($runId, self::FRAME, (string) $name, $value, false);
+            }
+            $nextTitle = (string) $locked['title'];
+            if ($sequence === 1 && in_array($nextTitle, ['Global session', 'New session'], true)) {
+                $nextTitle = substr($text, 0, 80);
+            }
+            $updateSession = $this->pdo->prepare(
+                'UPDATE sessions
+                 SET state = :state, title = :title, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP(),
+                     model_default = :model_default
+                 WHERE id = :id'
+            );
+            $updateSession->execute([
+                'state' => (string) $locked['state'] === 'paused' ? 'paused' : 'queued',
+                'title' => $nextTitle,
+                'model_default' => $choice['modelId'],
+                'id' => $session['id'],
+            ]);
+            $this->changes->append('session', (string) $session['id'], (int) $locked['revision'] + 1, 'workflow_started');
+            $this->changes->append('workflow_run', $runId, 1, 'queued');
+            $this->tickLocked($runId);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+
+        return $this->acceptance((string) $session['id'], $messageId, $this->get($runId));
+    }
+
+    /** @return array<string, mixed>|null */
+    public function get(string $id): ?array
+    {
+        $row = $this->runRow($id);
+        return $row === null ? null : $this->publicRun($row, true);
+    }
+
+    /** @return array<string, mixed>|null */
+    public function summaryForSession(string $sessionId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM workflow_runs WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $row = $statement->fetch();
+        return is_array($row) ? $this->publicRun($row, false) : null;
+    }
+
+    public function activeRunId(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT id FROM workflow_runs
+             WHERE session_id = :session_id AND status NOT IN ('failed', 'completed', 'cancelled')
+             ORDER BY created_at DESC LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $id = $statement->fetchColumn();
+        return is_string($id) && $id !== '' ? $id : null;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function pause(string $id, array $input): array
+    {
+        return $this->control($id, $input, 'pause');
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function resume(string $id, array $input): array
+    {
+        return $this->control($id, $input, 'resume');
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function cancel(string $id, array $input): array
+    {
+        return $this->control($id, $input, 'cancel');
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function answer(string $id, array $input): array
+    {
+        $decision = isset($input['decision']) && is_string($input['decision']) ? trim($input['decision']) : '';
+        if ($decision === '') {
+            throw new \InvalidArgumentException('invalid_decision');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $run = $this->lockRun($id);
+            $this->requireRevision($run, $input);
+            if ((string) $run['status'] !== 'waiting_interaction') {
+                throw new \RuntimeException('conflict');
+            }
+            $cursor = $this->decode((string) $run['cursor_json']);
+            $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+            if ($waiting === null || ($waiting['kind'] ?? '') !== 'approval') {
+                throw new \RuntimeException('conflict');
+            }
+            $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+            $decisions = isset($block['decisions']) && is_array($block['decisions']) ? $block['decisions'] : [];
+            if (!in_array($decision, $decisions, true)) {
+                throw new \InvalidArgumentException('invalid_decision');
+            }
+            $executionKey = (string) ($waiting['executionKey'] ?? '');
+            $blockRun = $this->blockRunByKey($executionKey);
+            if ($blockRun === null || (string) $blockRun['status'] !== 'waiting') {
+                throw new \RuntimeException('conflict');
+            }
+            $existingOutput = $this->decodeNullable($blockRun['output_json'] ?? null);
+            if (is_array($existingOutput) && isset($existingOutput['decision'])) {
+                throw new \RuntimeException('conflict');
+            }
+            $approved = !$this->isNegativeDecision($decision);
+            $this->updateBlockRun($executionKey, $approved ? 'succeeded' : 'cancelled', [
+                'decision' => $decision,
+                'approved' => $approved,
+            ]);
+            if (isset($block['saveAs']) && is_string($block['saveAs']) && $block['saveAs'] !== '') {
+                $this->writeVariable((string) $run['id'], self::FRAME, $block['saveAs'], $decision, false);
+            }
+            if (!$approved) {
+                $this->finishRun($run, 'cancelled', $cursor, 'approval_denied');
+                $this->releaseHeldTurns((string) $run['session_id']);
+                $this->pdo->commit();
+                return $this->get($id) ?? [];
+            }
+            $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+            $cursor['waiting'] = null;
+            $this->storeRun($run, 'running', $cursor, null);
+            $this->tickLocked($id);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return $this->get($id) ?? [];
+    }
+
+    public function tickDue(): int
+    {
+        $this->reconcileCancelledMessages();
+        $statement = $this->pdo->query(
+            "SELECT id FROM workflow_runs
+             WHERE status IN ('queued', 'running', 'recovering')
+             ORDER BY updated_at ASC, id ASC
+             LIMIT 8"
+        );
+        $count = 0;
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $this->tick((string) $row['id']);
+            $count++;
+        }
+        return $count;
+    }
+
+    public function tick(string $runId): void
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $this->tickLocked($runId);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    public function completeFixturePrompt(string $runId, ?string $resultText = 'fixture prompt complete'): array
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $run = $this->lockRun($runId);
+            if (!in_array((string) $run['status'], ['running', 'queued'], true)) {
+                throw new \RuntimeException('conflict');
+            }
+            $cursor = $this->decode((string) $run['cursor_json']);
+            $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+            if ($waiting === null || ($waiting['kind'] ?? '') !== 'prompt') {
+                throw new \RuntimeException('conflict');
+            }
+            $executionKey = (string) ($waiting['executionKey'] ?? '');
+            $turnId = isset($waiting['turnId']) && is_string($waiting['turnId']) ? $waiting['turnId'] : null;
+            $commandId = isset($waiting['commandId']) && is_string($waiting['commandId']) ? $waiting['commandId'] : null;
+            $this->updateBlockRun($executionKey, 'succeeded', ['result' => $resultText, 'fixture' => true]);
+            if ($turnId !== null) {
+                $updateTurn = $this->pdo->prepare(
+                    "UPDATE turns SET status = 'succeeded', result_text = :result_text, finished_at = UTC_TIMESTAMP(),
+                            revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND status = 'queued'"
+                );
+                $updateTurn->execute(['result_text' => $resultText, 'id' => $turnId]);
+                $updateMessage = $this->pdo->prepare(
+                    "UPDATE messages SET final_status = 'succeeded' WHERE turn_id = :turn_id AND final_status = 'queued'"
+                );
+                $updateMessage->execute(['turn_id' => $turnId]);
+            }
+            if ($commandId !== null) {
+                $updateCommand = $this->pdo->prepare(
+                    "UPDATE commands SET status = 'succeeded', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND type = 'workflow.prompt' AND status = 'queued'"
+                );
+                $updateCommand->execute(['id' => $commandId]);
+            }
+            $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+            if (isset($block['saveResultAs']) && is_string($block['saveResultAs']) && $block['saveResultAs'] !== '') {
+                $this->writeVariable($runId, self::FRAME, $block['saveResultAs'], $resultText, false);
+            }
+            $counts = $this->decode((string) $run['counts_json']);
+            $counts['succeededTurns'] = (int) ($counts['succeededTurns'] ?? 0) + 1;
+            $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+            $cursor['waiting'] = null;
+            $this->storeRun($run, 'running', $cursor, null, $counts);
+            $this->tickLocked($runId);
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return $this->get($runId) ?? [];
+    }
+
+    public function writeBuiltin(string $runId, string $name, mixed $value): void
+    {
+        if (in_array($name, WorkflowValidator::BUILTINS, true)) {
+            throw new \InvalidArgumentException('readonly_builtin');
+        }
+        $this->writeVariable($runId, self::FRAME, $name, $value, false);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private function control(string $id, array $input, string $action): array
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $run = $this->lockRun($id);
+            $this->requireRevision($run, $input);
+            $status = (string) $run['status'];
+            $cursor = $this->decode((string) $run['cursor_json']);
+            if ($action === 'pause') {
+                if (!in_array($status, ['queued', 'running', 'waiting_interaction'], true)) {
+                    throw new \RuntimeException('conflict');
+                }
+                $cursor['pausedFrom'] = $status;
+                $this->storeRun($run, 'paused_user', $cursor, null);
+            } elseif ($action === 'resume') {
+                if ($status !== 'paused_user') {
+                    throw new \RuntimeException('conflict');
+                }
+                $resume = is_string($cursor['pausedFrom'] ?? null) ? (string) $cursor['pausedFrom'] : 'running';
+                unset($cursor['pausedFrom']);
+                if ($resume === 'waiting_interaction') {
+                    $this->storeRun($run, 'waiting_interaction', $cursor, null);
+                } else {
+                    $this->storeRun($run, 'running', $cursor, null);
+                    $this->tickLocked($id);
+                }
+            } else {
+                if (in_array($status, self::TERMINAL, true)) {
+                    throw new \RuntimeException('conflict');
+                }
+                $this->cancelPendingJobs($run);
+                $this->finishRun($run, 'cancelled', $cursor, 'cancelled');
+                $this->releaseHeldTurns((string) $run['session_id']);
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return $this->get($id) ?? [];
+    }
+
+    private function tickLocked(string $runId): void
+    {
+        $run = $this->lockRun($runId);
+        $status = (string) $run['status'];
+        if (in_array($status, self::TERMINAL, true) || in_array($status, ['paused_user', 'paused_quota', 'paused_worker', 'waiting_interaction'], true)) {
+            return;
+        }
+        if ($this->sessionHasActiveNativeTurn((string) $run['session_id'])) {
+            if ($status !== 'queued') {
+                $this->storeRun($run, 'queued', $this->decode((string) $run['cursor_json']), $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null);
+            }
+            return;
+        }
+        $cursor = $this->decode((string) $run['cursor_json']);
+        if (is_array($cursor['waiting'] ?? null)) {
+            return;
+        }
+        $program = $this->decode((string) $run['program_json']);
+        $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        $counts = $this->decode((string) $run['counts_json']);
+        $transitions = 0;
+        $max = (int) (($this->decode((string) $run['policy_json'])['maxTransitions'] ?? self::MAX_TRANSITIONS));
+        $max = max(1, min(self::MAX_TRANSITIONS, $max));
+
+        while ($transitions < $max) {
+            $index = (int) ($cursor['index'] ?? 0);
+            if ($index >= count($blocks)) {
+                if ($this->hasPendingJobs($runId)) {
+                    $this->storeRun($run, 'running', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null, $counts);
+                    return;
+                }
+                $this->finishRun($run, 'completed', $cursor, null, $counts);
+                $this->releaseHeldTurns((string) $run['session_id']);
+                return;
+            }
+            $block = $blocks[$index] ?? null;
+            if (!is_array($block)) {
+                $this->finishRun($run, 'failed', $cursor, 'invalid_block', $counts);
+                $this->releaseHeldTurns((string) $run['session_id']);
+                return;
+            }
+            $type = isset($block['type']) && is_string($block['type']) ? $block['type'] : '';
+            $blockId = isset($block['id']) && is_string($block['id']) ? $block['id'] : '';
+            if ($blockId === '' || !in_array($type, self::EXECUTABLE_BLOCKS, true)) {
+                $this->finishRun($run, 'failed', $cursor, 'deferred_block', $counts);
+                $this->releaseHeldTurns((string) $run['session_id']);
+                return;
+            }
+            $executionKey = $this->executionKey($runId, $blockId, self::FRAME);
+            $existing = $this->blockRunByKey($executionKey);
+            if ($existing !== null && in_array((string) $existing['status'], ['succeeded', 'skipped'], true)) {
+                $cursor['index'] = $index + 1;
+                $transitions++;
+                continue;
+            }
+            if ($existing !== null && (string) $existing['status'] === 'waiting') {
+                $cursor['waiting'] = [
+                    'kind' => $type === 'approval' ? 'approval' : 'prompt',
+                    'executionKey' => $executionKey,
+                    'blockId' => $blockId,
+                    'turnId' => $existing['turn_id'],
+                ];
+                $this->storeRun($run, $type === 'approval' ? 'waiting_interaction' : 'running', $cursor, $existing['turn_id'] !== null ? (string) $existing['turn_id'] : null, $counts);
+                return;
+            }
+
+            if ($type === 'set_variable') {
+                try {
+                    $this->applySetVariable($run, $block, $executionKey);
+                } catch (\InvalidArgumentException $error) {
+                    $this->insertBlockRun($runId, $executionKey, $blockId, 'failed', ['error' => $error->getMessage()], null);
+                    $this->finishRun($run, 'failed', $cursor, $error->getMessage(), $counts);
+                    $this->releaseHeldTurns((string) $run['session_id']);
+                    return;
+                }
+                $cursor['index'] = $index + 1;
+                $transitions++;
+                $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
+                $run = $this->lockRun($runId);
+                continue;
+            }
+
+            if ($type === 'approval') {
+                $this->insertBlockRun($runId, $executionKey, $blockId, 'waiting', [
+                    'template' => $block['template'] ?? null,
+                    'decisions' => $block['decisions'] ?? [],
+                ], null);
+                $cursor['waiting'] = [
+                    'kind' => 'approval',
+                    'executionKey' => $executionKey,
+                    'blockId' => $blockId,
+                    'decisions' => $block['decisions'] ?? [],
+                    'template' => $block['template'] ?? null,
+                ];
+                $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
+                $this->storeRun($run, 'waiting_interaction', $cursor, null, $counts);
+                $this->setSessionState((string) $run['session_id'], 'running');
+                return;
+            }
+
+            $job = $this->materializePrompt($run, $block, $executionKey);
+            $cursor['waiting'] = [
+                'kind' => 'prompt',
+                'executionKey' => $executionKey,
+                'blockId' => $blockId,
+                'turnId' => $job['turnId'],
+                'commandId' => $job['commandId'],
+            ];
+            $counts['generatedJobs'] = (int) ($counts['generatedJobs'] ?? 0) + 1;
+            $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
+            $this->storeRun($run, 'running', $cursor, $job['turnId'], $counts);
+            $this->setSessionState((string) $run['session_id'], 'running');
+            return;
+        }
+
+        $this->storeRun($run, 'running', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null, $counts);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $block
+     */
+    private function applySetVariable(array $run, array $block, string $executionKey): void
+    {
+        $name = isset($block['name']) && is_string($block['name']) ? $block['name'] : '';
+        if ($name === '' || in_array($name, WorkflowValidator::BUILTINS, true)) {
+            throw new \InvalidArgumentException('readonly_builtin');
+        }
+        $scope = $this->variableScope((string) $run['id']);
+        $value = WorkflowExpression::evaluate($block['value'] ?? null, $scope);
+        WorkflowExpression::encode($value);
+        $this->writeVariable((string) $run['id'], self::FRAME, $name, $value, false);
+        $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'succeeded', ['value' => $value], null);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $block
+     * @return array{turnId: string, commandId: string, messageId: string}
+     */
+    private function materializePrompt(array $run, array $block, string $executionKey): array
+    {
+        $existing = $this->blockRunByKey($executionKey);
+        if ($existing !== null && is_string($existing['turn_id'] ?? null) && $existing['turn_id'] !== '') {
+            $command = $this->pdo->prepare('SELECT id FROM commands WHERE turn_id = :turn_id LIMIT 1');
+            $command->execute(['turn_id' => $existing['turn_id']]);
+            $commandId = $command->fetchColumn();
+            return [
+                'turnId' => (string) $existing['turn_id'],
+                'commandId' => is_string($commandId) ? $commandId : '',
+                'messageId' => '',
+            ];
+        }
+        $sessionId = (string) $run['session_id'];
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
+        $session->execute(['id' => $sessionId]);
+        $sessionRow = $session->fetch();
+        if (!is_array($sessionRow)) {
+            throw new \RuntimeException('missing');
+        }
+        $model = $this->decode((string) $run['model_defaults']);
+        $messageId = Ids::uuid();
+        $turnId = Ids::uuid();
+        $commandId = Ids::uuid();
+        $sequenceStatement = $this->pdo->prepare('SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id');
+        $sequenceStatement->execute(['session_id' => $sessionId]);
+        $sequence = (int) $sequenceStatement->fetchColumn();
+        $label = isset($block['label']) && is_string($block['label']) ? $block['label'] : (string) ($block['id'] ?? 'prompt');
+        $template = isset($block['template']) && is_string($block['template']) ? $block['template'] : '';
+        $insertMessage = $this->pdo->prepare(
+            'INSERT INTO messages
+             (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
+             VALUES
+             (:id, :session_id, :sequence, :role, :origin, :content, NULL, NULL, NULL, :turn_id, :final_status, UTC_TIMESTAMP())'
+        );
+        $insertMessage->execute([
+            'id' => $messageId,
+            'session_id' => $sessionId,
+            'sequence' => $sequence,
+            'role' => 'owner',
+            'origin' => 'workflow',
+            'content' => $label,
+            'turn_id' => $turnId,
+            'final_status' => 'queued',
+        ]);
+        $mode = isset($block['nativeMode']) && is_string($block['nativeMode']) && $block['nativeMode'] !== 'inherit'
+            ? $block['nativeMode']
+            : (string) ($model['mode'] ?? 'agent');
+        if (!in_array($mode, ['agent', 'plan'], true)) {
+            $mode = 'agent';
+        }
+        $modelId = isset($block['model']) && is_string($block['model']) && $block['model'] !== 'inherit'
+            ? $block['model']
+            : (string) ($model['modelId'] ?? 'grok-4.7');
+        $insertTurn = $this->pdo->prepare(
+            'INSERT INTO turns
+             (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, model_effort, catalogue_revision, status, profile_alias,
+              dispatch_id, native_id, result_text, error_summary, usage_json, artifact_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
+             VALUES
+             (:id, :session_id, :message_id, :run_id, :block_execution_key, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, NULL,
+              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+        );
+        $insertTurn->execute([
+            'id' => $turnId,
+            'session_id' => $sessionId,
+            'message_id' => $messageId,
+            'run_id' => $run['id'],
+            'block_execution_key' => $executionKey,
+            'mode' => $mode,
+            'model_id' => $modelId,
+            'model_speed' => $model['speed'] ?? 'standard',
+            'model_effort' => $model['effort'] ?? null,
+            'catalogue_revision' => $model['catalogueRevision'] ?? 1,
+            'status' => 'queued',
+        ]);
+        $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+        try {
+            $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+            $insertCommand = $this->pdo->prepare(
+                'INSERT INTO commands
+                 (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                  fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                 VALUES
+                 (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
+                  0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insertCommand->execute([
+                'id' => $commandId,
+                'type' => 'workflow.prompt',
+                'worker_id' => $sessionRow['worker_id'],
+                'session_id' => $sessionId,
+                'payload' => $this->encode([
+                    'runId' => $run['id'],
+                    'sessionId' => $sessionId,
+                    'turnId' => $turnId,
+                    'messageId' => $messageId,
+                    'executionKey' => $executionKey,
+                    'blockId' => $block['id'] ?? null,
+                    'template' => $template,
+                    'resolved' => false,
+                    'nativeMode' => $block['nativeMode'] ?? 'inherit',
+                    'model' => $block['model'] ?? 'inherit',
+                ]),
+                'turn_id' => $turnId,
+                'sequence' => $commandSequence,
+                'status' => 'queued',
+                'dedup_key' => 'workflow.prompt:' . $executionKey,
+            ]);
+        } finally {
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+        }
+        $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'waiting', [
+            'template' => $template,
+            'resolved' => false,
+        ], $turnId);
+        $this->changes->append('turn', $turnId, 1, 'queued');
+        $this->changes->append('command', $commandId, 1, 'queued');
+        return ['turnId' => $turnId, 'commandId' => $commandId, 'messageId' => $messageId];
+    }
+
+    /** @param array<string, mixed> $run */
+    private function cancelPendingJobs(array $run): void
+    {
+        $turns = $this->pdo->prepare(
+            "UPDATE turns SET status = 'cancelled', finished_at = UTC_TIMESTAMP(), revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE run_id = :run_id AND status = 'queued'"
+        );
+        $turns->execute(['run_id' => $run['id']]);
+        $messages = $this->pdo->prepare(
+            "UPDATE messages m
+             JOIN turns t ON t.message_id = m.id
+             SET m.final_status = 'cancelled'
+             WHERE t.run_id = :run_id AND t.status = 'cancelled' AND m.final_status = 'queued'"
+        );
+        $messages->execute(['run_id' => $run['id']]);
+        $commands = $this->pdo->prepare(
+            "UPDATE commands c
+             JOIN turns t ON t.id = c.turn_id
+             SET c.status = 'cancelled', c.revision = c.revision + 1, c.updated_at = UTC_TIMESTAMP()
+             WHERE t.run_id = :run_id AND c.type = 'workflow.prompt' AND c.status = 'queued'"
+        );
+        $commands->execute(['run_id' => $run['id']]);
+        $blocks = $this->pdo->prepare(
+            "UPDATE workflow_block_runs SET status = 'cancelled', updated_at = UTC_TIMESTAMP()
+             WHERE run_id = :run_id AND status = 'waiting'"
+        );
+        $blocks->execute(['run_id' => $run['id']]);
+        $this->reconcileCancelledMessages();
+    }
+
+    private function reconcileCancelledMessages(): void
+    {
+        $this->pdo->exec(
+            "UPDATE messages m
+             JOIN turns t ON t.message_id = m.id
+             JOIN workflow_runs r ON r.id = t.run_id
+             SET m.final_status = 'cancelled'
+             WHERE r.status = 'cancelled' AND t.status = 'cancelled' AND m.final_status = 'queued'"
+        );
+    }
+
+    private function releaseHeldTurns(string $sessionId): void
+    {
+        if ($this->activeRunId($sessionId) !== null) {
+            return;
+        }
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
+        $session->execute(['id' => $sessionId]);
+        $sessionRow = $session->fetch();
+        if (!is_array($sessionRow)) {
+            return;
+        }
+        $held = $this->pdo->prepare(
+            "SELECT t.*, m.content, m.client_message_id
+             FROM turns t
+             JOIN messages m ON m.id = t.message_id
+             LEFT JOIN commands c ON c.turn_id = t.id
+             WHERE t.session_id = :session_id AND t.status = 'queued' AND t.run_id IS NULL AND c.id IS NULL
+             ORDER BY m.sequence ASC"
+        );
+        $held->execute(['session_id' => $sessionId]);
+        foreach ($held->fetchAll() as $turn) {
+            if (!is_array($turn)) {
+                continue;
+            }
+            $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+            try {
+                $commandId = Ids::uuid();
+                $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+                $insert = $this->pdo->prepare(
+                    'INSERT INTO commands
+                     (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                      fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                     VALUES
+                     (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
+                      0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                );
+                $clientId = is_string($turn['client_message_id'] ?? null) ? (string) $turn['client_message_id'] : (string) $turn['id'];
+                $insert->execute([
+                    'id' => $commandId,
+                    'type' => 'session.turn',
+                    'worker_id' => $sessionRow['worker_id'],
+                    'session_id' => $sessionId,
+                    'payload' => $this->encode([
+                        'sessionId' => $sessionId,
+                        'turnId' => $turn['id'],
+                        'messageId' => $turn['message_id'],
+                        'text' => $turn['content'],
+                        'mode' => $turn['mode'],
+                        'model' => $turn['model_id'],
+                        'speed' => $turn['model_speed'],
+                        'effort' => $turn['model_effort'],
+                        'catalogueRevision' => $turn['catalogue_revision'],
+                        'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
+                    ]),
+                    'turn_id' => $turn['id'],
+                    'sequence' => $commandSequence,
+                    'status' => 'queued',
+                    'dedup_key' => 'session.turn:' . $sessionId . ':' . $clientId,
+                ]);
+                $this->changes->append('command', $commandId, 1, 'queued');
+            } finally {
+                $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+            }
+        }
+        $this->turns->refreshAfterWorkflow($sessionId);
+    }
+
+    private function hasPendingJobs(string $runId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM workflow_block_runs WHERE run_id = :run_id AND status IN ('waiting', 'queued', 'running') LIMIT 1"
+        );
+        $statement->execute(['run_id' => $runId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function sessionHasActiveNativeTurn(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM turns
+             WHERE session_id = :session_id AND run_id IS NULL
+               AND status IN ('claimed', 'dispatching', 'running', 'waiting_interaction')
+             LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    /**
+     * @param array<string, mixed> $program
+     */
+    private function assertExecutable(array $program): void
+    {
+        $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        $this->walkExecutable($blocks);
+    }
+
+    /** @param list<mixed>|array<int|string, mixed> $blocks */
+    private function walkExecutable(array $blocks): void
+    {
+        foreach ($blocks as $block) {
+            if (!is_array($block)) {
+                throw new \InvalidArgumentException('invalid_workflow');
+            }
+            $type = isset($block['type']) && is_string($block['type']) ? $block['type'] : '';
+            if (in_array($type, self::DEFERRED_BLOCKS, true)) {
+                throw new \InvalidArgumentException('deferred_block');
+            }
+            if (!in_array($type, self::EXECUTABLE_BLOCKS, true)) {
+                throw new \InvalidArgumentException('deferred_block');
+            }
+            foreach (['blocks', 'then', 'else'] as $child) {
+                if (isset($block[$child]) && is_array($block[$child])) {
+                    $this->walkExecutable($block[$child]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $program
+     * @param array<string, mixed> $inputs
+     * @return array<string, mixed>
+     */
+    private function resolveInputs(array $program, array $inputs): array
+    {
+        $declared = isset($program['inputs']) && is_array($program['inputs']) ? $program['inputs'] : [];
+        $resolved = [];
+        $known = [];
+        foreach ($declared as $input) {
+            if (!is_array($input) || !isset($input['name'], $input['type']) || !is_string($input['name']) || !is_string($input['type'])) {
+                continue;
+            }
+            $known[$input['name']] = $input;
+        }
+        foreach ($inputs as $name => $value) {
+            if (!is_string($name) || !isset($known[$name])) {
+                throw new \InvalidArgumentException('unknown_input');
+            }
+        }
+        foreach ($known as $name => $input) {
+            if (array_key_exists($name, $inputs)) {
+                $value = $inputs[$name];
+            } elseif (array_key_exists('default', $input)) {
+                $value = $input['default'];
+            } elseif (($input['required'] ?? false) === true) {
+                throw new \InvalidArgumentException('invalid_input');
+            } else {
+                continue;
+            }
+            if (!$this->valueMatchesType((string) $input['type'], $value)) {
+                throw new \InvalidArgumentException('invalid_input');
+            }
+            $resolved[$name] = $value;
+        }
+        return $resolved;
+    }
+
+    private function valueMatchesType(string $type, mixed $value): bool
+    {
+        return match ($type) {
+            'string' => is_string($value),
+            'bool' => is_bool($value),
+            'number' => is_int($value) || is_float($value),
+            'array' => is_array($value) && array_is_list($value),
+            'object' => is_array($value) && !array_is_list($value),
+            default => false,
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function normalizeInputs(mixed $inputs): array
+    {
+        if ($inputs === null || $inputs === []) {
+            return [];
+        }
+        if (!is_array($inputs) || array_is_list($inputs)) {
+            throw new \InvalidArgumentException('invalid_input');
+        }
+        return $inputs;
+    }
+
+    /** @param array<string, mixed> $values */
+    private function snapshotBuiltins(string $runId, array $values): void
+    {
+        foreach ($values as $name => $value) {
+            $this->writeVariable($runId, self::FRAME, (string) $name, $value, true);
+        }
+    }
+
+    private function writeVariable(string $runId, string $frame, string $name, mixed $value, bool $builtin): void
+    {
+        if (!$builtin && in_array($name, WorkflowValidator::BUILTINS, true)) {
+            throw new \InvalidArgumentException('readonly_builtin');
+        }
+        if (!$builtin && preg_match('/secret|token|password|credential|api[_-]?key/i', $name) === 1) {
+            throw new \InvalidArgumentException('secret_variable');
+        }
+        $encoded = WorkflowExpression::encode($value);
+        $existing = $this->pdo->prepare(
+            'SELECT id, revision FROM workflow_variables WHERE run_id = :run_id AND frame_scope = :frame_scope AND name = :name'
+        );
+        $existing->execute(['run_id' => $runId, 'frame_scope' => $frame, 'name' => $name]);
+        $row = $existing->fetch();
+        if (is_array($row)) {
+            if (in_array($name, WorkflowValidator::BUILTINS, true)) {
+                throw new \InvalidArgumentException('readonly_builtin');
+            }
+            $update = $this->pdo->prepare(
+                'UPDATE workflow_variables SET value_json = :value_json, revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id'
+            );
+            $update->execute(['value_json' => $encoded, 'id' => $row['id']]);
+            return;
+        }
+        $insert = $this->pdo->prepare(
+            'INSERT INTO workflow_variables (id, run_id, frame_scope, name, value_json, revision, updated_at)
+             VALUES (:id, :run_id, :frame_scope, :name, :value_json, 1, UTC_TIMESTAMP())'
+        );
+        $insert->execute([
+            'id' => Ids::uuid(),
+            'run_id' => $runId,
+            'frame_scope' => $frame,
+            'name' => $name,
+            'value_json' => $encoded,
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function variableScope(string $runId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT name, value_json FROM workflow_variables WHERE run_id = :run_id AND frame_scope = :frame_scope'
+        );
+        $statement->execute(['run_id' => $runId, 'frame_scope' => self::FRAME]);
+        $scope = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $scope[(string) $row['name']] = json_decode((string) $row['value_json'], true);
+            }
+        }
+        return $scope;
+    }
+
+    private function insertBlockRun(string $runId, string $executionKey, string $blockId, string $status, mixed $output, ?string $turnId): void
+    {
+        $existing = $this->blockRunByKey($executionKey);
+        if ($existing !== null) {
+            return;
+        }
+        $insert = $this->pdo->prepare(
+            'INSERT INTO workflow_block_runs
+             (id, run_id, execution_key, block_id, frame_json, input_json, output_json, refs_json, status, turn_id, created_at, updated_at)
+             VALUES
+             (:id, :run_id, :execution_key, :block_id, :frame_json, NULL, :output_json, NULL, :status, :turn_id, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+        );
+        try {
+            $insert->execute([
+                'id' => Ids::uuid(),
+                'run_id' => $runId,
+                'execution_key' => $executionKey,
+                'block_id' => $blockId,
+                'frame_json' => $this->encode(['id' => self::FRAME, 'indices' => []]),
+                'output_json' => $output === null ? null : $this->encode($output),
+                'status' => $status,
+                'turn_id' => $turnId,
+            ]);
+        } catch (\PDOException $error) {
+            if (!str_contains($error->getMessage(), 'Duplicate') && (string) $error->getCode() !== '23000') {
+                throw $error;
+            }
+        }
+    }
+
+    private function updateBlockRun(string $executionKey, string $status, mixed $output): void
+    {
+        $update = $this->pdo->prepare(
+            'UPDATE workflow_block_runs SET status = :status, output_json = :output_json, updated_at = UTC_TIMESTAMP()
+             WHERE execution_key = :execution_key'
+        );
+        $update->execute([
+            'status' => $status,
+            'output_json' => $this->encode($output),
+            'execution_key' => $executionKey,
+        ]);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function blockRunByKey(string $executionKey): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM workflow_block_runs WHERE execution_key = :execution_key');
+        $statement->execute(['execution_key' => $executionKey]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed>|null $counts
+     */
+    private function storeRun(array $run, string $status, array $cursor, ?string $activeTurnId, ?array $counts = null): void
+    {
+        $revision = (int) $run['revision'] + 1;
+        $update = $this->pdo->prepare(
+            'UPDATE workflow_runs
+             SET status = :status, cursor_json = :cursor_json, counts_json = :counts_json, active_turn_id = :active_turn_id,
+                 revision = :revision, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id'
+        );
+        $update->execute([
+            'status' => $status,
+            'cursor_json' => $this->encode($cursor),
+            'counts_json' => $this->encode($counts ?? $this->decode((string) $run['counts_json'])),
+            'active_turn_id' => $activeTurnId,
+            'revision' => $revision,
+            'id' => $run['id'],
+        ]);
+        $this->changes->append('workflow_run', (string) $run['id'], $revision, $status);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed>|null $counts
+     */
+    private function finishRun(array $run, string $status, array $cursor, ?string $reason, ?array $counts = null): void
+    {
+        $cursor['waiting'] = null;
+        if ($reason !== null) {
+            $cursor['reason'] = $reason;
+        }
+        $revision = (int) $run['revision'] + 1;
+        $update = $this->pdo->prepare(
+            'UPDATE workflow_runs
+             SET status = :status, cursor_json = :cursor_json, counts_json = :counts_json, active_turn_id = NULL,
+                 revision = :revision, finished_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+             WHERE id = :id'
+        );
+        $update->execute([
+            'status' => $status,
+            'cursor_json' => $this->encode($cursor),
+            'counts_json' => $this->encode($counts ?? $this->decode((string) $run['counts_json'])),
+            'revision' => $revision,
+            'id' => $run['id'],
+        ]);
+        $this->changes->append('workflow_run', (string) $run['id'], $revision, $status);
+        $sessionState = $status === 'completed' ? 'idle' : ($status === 'cancelled' ? 'idle' : 'failed');
+        $this->setSessionState((string) $run['session_id'], $sessionState);
+    }
+
+    private function setSessionState(string $sessionId, string $state): void
+    {
+        $current = $this->pdo->prepare('SELECT state, revision FROM sessions WHERE id = :id');
+        $current->execute(['id' => $sessionId]);
+        $row = $current->fetch();
+        if (!is_array($row) || (string) $row['state'] === 'paused') {
+            return;
+        }
+        $update = $this->pdo->prepare(
+            'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+             WHERE id = :id'
+        );
+        $update->execute(['state' => $state, 'id' => $sessionId]);
+        $this->changes->append('session', $sessionId, (int) $row['revision'] + 1, 'workflow');
+    }
+
+    /** @return array<string, mixed> */
+    private function lockRun(string $id): array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM workflow_runs WHERE id = :id FOR UPDATE');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        if (!is_array($row)) {
+            throw new \InvalidArgumentException('missing');
+        }
+        return $row;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function runRow(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM workflow_runs WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function definitionRow(string $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM workflow_definitions WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function publishedProgram(string $definitionId, int $version): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT program_json FROM workflow_versions WHERE definition_id = :id AND version = :version'
+        );
+        $statement->execute(['id' => $definitionId, 'version' => $version]);
+        $json = $statement->fetchColumn();
+        if (!is_string($json) || $json === '') {
+            throw new \InvalidArgumentException('workflow_unavailable');
+        }
+        return $this->decode($json);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @return array<string, mixed>
+     */
+    private function blockAt(array $run, int $index): array
+    {
+        $program = $this->decode((string) $run['program_json']);
+        $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        $block = $blocks[$index] ?? null;
+        return is_array($block) ? $block : [];
+    }
+
+    private function executionKey(string $runId, string $blockId, string $frame): string
+    {
+        return $runId . ':' . $blockId . ':' . $frame;
+    }
+
+    private function isNegativeDecision(string $decision): bool
+    {
+        return preg_match('/^(reject|rejected|deny|denied|cancel|cancelled|abandoned|no)$/i', $decision) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $input
+     */
+    private function requireRevision(array $run, array $input): void
+    {
+        if (!isset($input['expectedRevision'])) {
+            throw new \InvalidArgumentException('expected_revision');
+        }
+        if ((int) $input['expectedRevision'] !== (int) $run['revision']) {
+            throw new \RuntimeException('conflict');
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function runByMessage(string $sessionId, string $messageId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM workflow_runs WHERE session_id = :session_id ORDER BY created_at DESC, id DESC'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $cursor = $this->decode((string) $row['cursor_json']);
+            if (($cursor['messageId'] ?? '') === $messageId) {
+                return $this->publicRun($row, true);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed>|null $run
+     * @return array<string, mixed>
+     */
+    private function acceptance(string $sessionId, string $messageId, ?array $run): array
+    {
+        $session = $this->pdo->prepare('SELECT * FROM sessions WHERE id = :id');
+        $session->execute(['id' => $sessionId]);
+        $sessionRow = $session->fetch();
+        $message = $this->pdo->prepare('SELECT * FROM messages WHERE id = :id');
+        $message->execute(['id' => $messageId]);
+        $messageRow = $message->fetch();
+        $turn = null;
+        if (is_array($run) && is_string($run['activeTurnId'] ?? null)) {
+            $turnStatement = $this->pdo->prepare('SELECT * FROM turns WHERE id = :id');
+            $turnStatement->execute(['id' => $run['activeTurnId']]);
+            $turnRow = $turnStatement->fetch();
+            $turn = is_array($turnRow) ? $this->publicTurn($turnRow) : null;
+        }
+        $projected = null;
+        if (is_array($sessionRow)) {
+            $projected = $this->turns->projection([
+                'id' => $sessionRow['id'],
+                'projectId' => $sessionRow['project_id'],
+                'workspaceId' => $sessionRow['workspace_id'],
+                'workerId' => $sessionRow['worker_id'],
+                'title' => $sessionRow['title'],
+                'mode' => $sessionRow['mode_default'],
+                'model' => $sessionRow['model_default'],
+                'state' => $sessionRow['state'],
+                'revision' => (int) $sessionRow['revision'],
+                'archivedAt' => $sessionRow['archived_at'],
+                'scopeSnapshot' => $this->decode((string) $sessionRow['scope_snapshot']),
+                'scopeRevision' => (int) $sessionRow['scope_revision'],
+                'nativeSessionRef' => $sessionRow['native_session_ref'],
+                'lastActivityAt' => $sessionRow['last_activity_at'],
+                'createdAt' => $sessionRow['created_at'],
+                'updatedAt' => $sessionRow['updated_at'],
+            ]);
+        }
+        return [
+            'session' => $projected,
+            'message' => is_array($messageRow) ? [
+                'id' => $messageRow['id'],
+                'sessionId' => $messageRow['session_id'],
+                'sequence' => (int) $messageRow['sequence'],
+                'role' => $messageRow['role'],
+                'origin' => $messageRow['origin'],
+                'content' => $messageRow['content'],
+                'turnId' => $messageRow['turn_id'],
+                'finalStatus' => $messageRow['final_status'],
+                'createdAt' => $messageRow['created_at'],
+            ] : null,
+            'turn' => $turn,
+            'run' => $run,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function publicRun(array $row, bool $detail): array
+    {
+        $cursor = $this->decode((string) $row['cursor_json']);
+        $payload = [
+            'id' => (string) $row['id'],
+            'sessionId' => (string) $row['session_id'],
+            'definitionId' => (string) $row['definition_id'],
+            'version' => (int) $row['version'],
+            'status' => (string) $row['status'],
+            'cursor' => $cursor,
+            'revision' => (int) $row['revision'],
+            'activeTurnId' => $row['active_turn_id'] !== null ? (string) $row['active_turn_id'] : null,
+            'createdAt' => (string) $row['created_at'],
+            'finishedAt' => $row['finished_at'] !== null ? (string) $row['finished_at'] : null,
+            'pendingApproval' => ($row['status'] ?? '') === 'waiting_interaction' && (($cursor['waiting']['kind'] ?? '') === 'approval')
+                ? [
+                    'kind' => 'workflow_approval',
+                    'blockId' => $cursor['waiting']['blockId'] ?? null,
+                    'decisions' => $cursor['waiting']['decisions'] ?? [],
+                    'template' => $cursor['waiting']['template'] ?? null,
+                ]
+                : null,
+            'schemaVersion' => 1,
+        ];
+        if ($detail) {
+            $payload['program'] = $this->decode((string) $row['program_json']);
+            $payload['originalText'] = (string) $row['original_text'];
+            $payload['modelDefaults'] = $this->decode((string) $row['model_defaults']);
+            $payload['scopeSnapshot'] = $this->decode((string) $row['scope_snapshot']);
+            $payload['counts'] = $this->decode((string) $row['counts_json']);
+            $payload['policy'] = $this->decode((string) $row['policy_json']);
+            $payload['variables'] = $this->publicVariables((string) $row['id']);
+            $payload['blockRuns'] = $this->publicBlockRuns((string) $row['id']);
+        }
+        return $payload;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function publicVariables(string $runId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT frame_scope, name, value_json, revision FROM workflow_variables WHERE run_id = :run_id ORDER BY name ASC'
+        );
+        $statement->execute(['run_id' => $runId]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $items[] = [
+                    'frame' => (string) $row['frame_scope'],
+                    'name' => (string) $row['name'],
+                    'value' => json_decode((string) $row['value_json'], true),
+                    'revision' => (int) $row['revision'],
+                ];
+            }
+        }
+        return $items;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function publicBlockRuns(string $runId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT * FROM workflow_block_runs WHERE run_id = :run_id ORDER BY created_at ASC, id ASC'
+        );
+        $statement->execute(['run_id' => $runId]);
+        $items = [];
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $items[] = [
+                    'id' => (string) $row['id'],
+                    'executionKey' => (string) $row['execution_key'],
+                    'blockId' => (string) $row['block_id'],
+                    'status' => (string) $row['status'],
+                    'turnId' => $row['turn_id'] !== null ? (string) $row['turn_id'] : null,
+                    'output' => $this->decodeNullable($row['output_json'] ?? null),
+                    'frame' => $this->decode((string) $row['frame_json']),
+                ];
+            }
+        }
+        return $items;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function publicTurn(array $row): array
+    {
+        return [
+            'id' => $row['id'],
+            'sessionId' => $row['session_id'],
+            'messageId' => $row['message_id'],
+            'status' => $row['status'],
+            'mode' => $row['mode'],
+            'modelId' => $row['model_id'],
+            'modelSpeed' => $row['model_speed'],
+            'modelEffort' => $row['model_effort'] ?? null,
+            'prompt' => null,
+            'resultText' => $row['result_text'],
+            'errorSummary' => $row['error_summary'],
+            'usage' => null,
+            'durationMs' => $row['duration_ms'] !== null ? (int) $row['duration_ms'] : null,
+            'startedAt' => $row['started_at'],
+            'finishedAt' => $row['finished_at'],
+        ];
+    }
+
+    private function workerAllowsFixture(?string $workerId): bool
+    {
+        if ($workerId === null || $workerId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare('SELECT capabilities FROM workers WHERE id = :id LIMIT 1');
+        $statement->execute(['id' => $workerId]);
+        $raw = $statement->fetchColumn();
+        $capabilities = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($capabilities) && in_array('fixture', $capabilities, true);
+    }
+
+    private function encode(mixed $value): string
+    {
+        $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (!is_string($encoded)) {
+            throw new \InvalidArgumentException('invalid_workflow');
+        }
+        return $encoded;
+    }
+
+    /** @return array<string, mixed> */
+    private function decode(string $json): array
+    {
+        $decoded = json_decode($json, true);
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    private function decodeNullable(mixed $json): mixed
+    {
+        if (!is_string($json) || $json === '') {
+            return null;
+        }
+        return json_decode($json, true);
+    }
+}

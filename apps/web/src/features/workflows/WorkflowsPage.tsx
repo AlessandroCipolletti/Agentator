@@ -236,7 +236,7 @@ export function WorkflowsPage() {
           </div>
         ) : null}
       </details>
-      <p>Run history stays empty until workflow execution exists.</p>
+      <p>Published executable workflows can start from the composer. Nested loop and file discovery runtime remain later steps.</p>
     </section>
   );
 }

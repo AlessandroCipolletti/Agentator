@@ -72,7 +72,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261226_0012_workflow_definitions', 'workflow definition migration applied');
+    expect($migrator->currentVersion() === '20261226_0013_workflow_runs', 'workflow run migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');
@@ -81,6 +81,8 @@ if ($config->isValid()) {
 
     $missing = $app->handle('GET', '/api/v1/sessions');
     expect($missing->status === 401 && ($missing->payload['error']['code'] ?? '') === 'auth', 'browser routes fail closed without login');
+    $missingRun = $app->handle('GET', '/api/v1/workflow-runs/00000000-0000-4000-8000-000000000018');
+    expect($missingRun->status === 401 && ($missingRun->payload['error']['code'] ?? '') === 'auth', 'workflow run routes fail closed without login');
 
     $worker = $app->handle('POST', '/api/v1/worker/heartbeat', ['Idempotency-Key' => 'idemp_test']);
     expect($worker->status === 401 && ($worker->payload['error']['code'] ?? '') === 'auth', 'worker routes fail closed without enrollment');

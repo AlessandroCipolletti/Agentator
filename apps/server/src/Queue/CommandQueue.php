@@ -9,7 +9,7 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt'];
     public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workspace.create_folder', 'workspace.clone_repo'];
     public const LEASE_SECONDS = 30;
 

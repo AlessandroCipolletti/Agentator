@@ -330,7 +330,7 @@ try {
         'expectedSessionRevision' => $sessionB['revision'],
     ]);
 } catch (InvalidArgumentException $error) {
-    $workflow = $error->getMessage() === 'workflow_unsupported';
+    $workflow = $error->getMessage() === 'invalid_workflow';
 }
 expect($workflow, 'workflow selection is rejected');
 

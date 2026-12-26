@@ -27,6 +27,7 @@ use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
 use Agentator\Server\Storage\PrivateStorage;
 use Agentator\Server\Workflow\WorkflowInvalidException;
+use Agentator\Server\Workflow\WorkflowRunService;
 use Agentator\Server\Workflow\WorkflowService;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
@@ -118,6 +119,7 @@ final class App
         $notifications = new NotificationService($pdo, $changes);
         $inbox = new InboxService($pdo, $workers);
         $workflows = new WorkflowService($pdo, $changes);
+        $runs = new WorkflowRunService($pdo, $changes, $turns);
         $primary = $workers->primaryWorker();
         $workerId = is_array($primary) && isset($primary['id']) ? (string) $primary['id'] : null;
         $workflows->setCatalogue($capabilities->current($workerId));
@@ -142,7 +144,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews, $runs);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -182,7 +184,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $runs, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -278,9 +280,11 @@ final class App
         CapabilityCatalogue $capabilities,
         InteractionService $interactions,
         PlanPreviewService $previews,
+        WorkflowRunService $runs,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
+        $runs->tickDue();
 
         if ($method === 'GET' && $path === '/api/v1/worker/session') {
             return new ApiResult(
@@ -411,6 +415,7 @@ final class App
                 }
                 $results[] = $accepted;
             }
+            $runs->tickDue();
             return new ApiResult(Envelope::success(['results' => $results], $requestId), 200, $requestId);
         }
 
@@ -483,6 +488,7 @@ final class App
         NotificationService $notifications,
         InboxService $inbox,
         WorkflowService $workflows,
+        WorkflowRunService $runs,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -696,6 +702,11 @@ final class App
             return $workflowResult;
         }
 
+        $runResult = $this->workflowRunRoute($method, $path, $requestId, $parsed, $runs, $audit);
+        if ($runResult !== null) {
+            return $runResult;
+        }
+
         $workspace = $this->requireWorkspace($workers, $queue, $inventory, $requestId);
         if ($workspace instanceof ApiResult) {
             if (
@@ -719,6 +730,7 @@ final class App
                 $queue,
                 $audit,
                 $turns,
+                $runs,
             );
             if ($handled !== null) {
                 return $handled;
@@ -762,6 +774,7 @@ final class App
         CommandQueue $queue,
         AuditLog $audit,
         TurnService $turns,
+        WorkflowRunService $runs,
     ): ?ApiResult {
         try {
             if ($method === 'GET' && $path === '/api/v1/projects') {
@@ -825,10 +838,15 @@ final class App
                 }
                 if ($method === 'POST' && $action === 'messages') {
                     try {
-                        $accepted = $turns->send($session, $parsed);
+                        $selection = isset($parsed['selection']) && is_array($parsed['selection']) ? $parsed['selection'] : [];
+                        $accepted = (($selection['kind'] ?? '') === 'workflow')
+                            ? $runs->start($session, $parsed)
+                            : $turns->send($session, $parsed);
                     } catch (\InvalidArgumentException $error) {
-                        if ($error->getMessage() === 'workflow_unsupported') {
-                            return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
+                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported'], true)) {
+                            return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
+                                'reason' => $error->getMessage(),
+                            ]);
                         }
                         if ($error->getMessage() === 'plan_review_pending') {
                             return Envelope::failure('invalid_workflow', 'Plan Mode stays until the native plan review is answered', false, $requestId, [
@@ -896,8 +914,10 @@ final class App
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
             }
-            if ($reason === 'workflow_unsupported') {
-                return Envelope::failure('invalid_workflow', 'Workflow invocation is not available yet', false, $requestId);
+            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported'], true)) {
+                return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
+                    'reason' => $reason,
+                ]);
             }
             if (in_array($reason, ['unsupported_capability', 'stale_catalogue', 'invalid_mode'], true)) {
                 return Envelope::failure('invalid', 'The selected model or mode is not available', false, $requestId, [
@@ -989,6 +1009,52 @@ final class App
         } catch (\InvalidArgumentException $error) {
             if ($error->getMessage() === 'missing') {
                 return Envelope::failure('missing', 'Workflow not found', false, $requestId);
+            }
+            return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $error->getMessage()]);
+        }
+        return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     */
+    private function workflowRunRoute(
+        string $method,
+        string $path,
+        string $requestId,
+        array $parsed,
+        WorkflowRunService $runs,
+        AuditLog $audit,
+    ): ?ApiResult {
+        if (!str_starts_with($path, '/api/v1/workflow-runs')) {
+            return null;
+        }
+        try {
+            if ($method === 'GET' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $run = $runs->get($matches[1]);
+                if ($run === null) {
+                    return Envelope::failure('missing', 'Workflow run not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($run, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})/(pause|resume|cancel|answer)$#', $path, $matches) === 1) {
+                $updated = match ($matches[2]) {
+                    'pause' => $runs->pause($matches[1], $parsed),
+                    'resume' => $runs->resume($matches[1], $parsed),
+                    'cancel' => $runs->cancel($matches[1], $parsed),
+                    default => $runs->answer($matches[1], $parsed),
+                };
+                $audit->record('workflow_run_' . $matches[2], 'owner', 'ok', 'workflow_run', $matches[1]);
+                return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+            }
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() === 'conflict') {
+                return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+            }
+            throw $error;
+        } catch (\InvalidArgumentException $error) {
+            if ($error->getMessage() === 'missing') {
+                return Envelope::failure('missing', 'Workflow run not found', false, $requestId);
             }
             return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $error->getMessage()]);
         }

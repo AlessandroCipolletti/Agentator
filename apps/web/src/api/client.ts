@@ -26,6 +26,7 @@ import {
   isWorkflowExport,
   isWorkflowPage,
   isWorkflowValidateResult,
+  isWorkflowRunRecord,
   isWorkflowVersionRecord,
   type AuthDevicesData,
   type AuthSessionData,
@@ -46,6 +47,7 @@ import {
   type WorkflowDefinition,
   type WorkflowExport,
   type WorkflowValidateResult,
+  type WorkflowRunRecord,
   type WorkflowVersionRecord,
 } from "@agentator/contracts";
 
@@ -405,6 +407,27 @@ export async function importWorkflow(body: Record<string, unknown>): Promise<Wor
 
 export async function validateWorkflow(body: Record<string, unknown>): Promise<WorkflowValidateResult> {
   return mutateJson("/api/v1/workflows/validate", body, isWorkflowValidateResult);
+}
+
+export async function fetchWorkflowRun(id: string): Promise<WorkflowRunRecord> {
+  const response = await fetch(`/api/v1/workflow-runs/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowRunRecord);
+}
+
+export async function pauseWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/pause`, { expectedRevision }, isWorkflowRunRecord);
+}
+
+export async function resumeWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/resume`, { expectedRevision }, isWorkflowRunRecord);
+}
+
+export async function cancelWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/cancel`, { expectedRevision }, isWorkflowRunRecord);
+}
+
+export async function answerWorkflowRun(id: string, decision: string, expectedRevision: number): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/answer`, { decision, expectedRevision }, isWorkflowRunRecord);
 }
 
 async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {

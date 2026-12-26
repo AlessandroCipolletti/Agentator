@@ -55,6 +55,10 @@ final class TurnService
         if (!isset($input['expectedSessionRevision'])) {
             throw new \InvalidArgumentException('expected_revision');
         }
+        $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
+        if (($selection['kind'] ?? '') === 'workflow') {
+            throw new \InvalidArgumentException('invalid_workflow');
+        }
         $workerLookup = $this->pdo->prepare('SELECT worker_id FROM sessions WHERE id = :id');
         $workerLookup->execute(['id' => $session['id']]);
         $workerId = $workerLookup->fetchColumn();
@@ -150,40 +154,43 @@ final class TurnService
                 'catalogue_revision' => $catalogueRevision,
                 'status' => 'queued',
             ]);
-            $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
-            $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
-            $insertCommand = $this->pdo->prepare(
-                'INSERT INTO commands
-                 (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
-                  fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
-                 VALUES
-                 (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
-                  0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
-            );
-            $insertCommand->execute([
-                'id' => $commandId,
-                'type' => 'session.turn',
-                'worker_id' => $session['workerId'] ?? $locked['worker_id'],
-                'session_id' => $session['id'],
-                'payload' => json_encode([
-                    'sessionId' => $session['id'],
-                    'turnId' => $turnId,
-                    'messageId' => $messageId,
-                    'text' => $text,
-                    'mode' => $mode,
-                    'model' => $modelId,
-                    'speed' => $speed,
-                    'effort' => $effort,
-                    'catalogueRevision' => $catalogueRevision,
-                    'nativeFileRef' => $this->latestArtifactPath((string) $session['id']),
-                    'scope' => $session['scopeSnapshot'] ?? null,
-                ], JSON_UNESCAPED_SLASHES),
-                'turn_id' => $turnId,
-                'sequence' => $commandSequence,
-                'status' => 'queued',
-                'dedup_key' => 'session.turn:' . $session['id'] . ':' . $clientMessageId,
-            ]);
-            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+            $held = $this->activeWorkflowRunId((string) $session['id']) !== null;
+            if (!$held) {
+                $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+                $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+                $insertCommand = $this->pdo->prepare(
+                    'INSERT INTO commands
+                     (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                      fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                     VALUES
+                     (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
+                      0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                );
+                $insertCommand->execute([
+                    'id' => $commandId,
+                    'type' => 'session.turn',
+                    'worker_id' => $session['workerId'] ?? $locked['worker_id'],
+                    'session_id' => $session['id'],
+                    'payload' => json_encode([
+                        'sessionId' => $session['id'],
+                        'turnId' => $turnId,
+                        'messageId' => $messageId,
+                        'text' => $text,
+                        'mode' => $mode,
+                        'model' => $modelId,
+                        'speed' => $speed,
+                        'effort' => $effort,
+                        'catalogueRevision' => $catalogueRevision,
+                        'nativeFileRef' => $this->latestArtifactPath((string) $session['id']),
+                        'scope' => $session['scopeSnapshot'] ?? null,
+                    ], JSON_UNESCAPED_SLASHES),
+                    'turn_id' => $turnId,
+                    'sequence' => $commandSequence,
+                    'status' => 'queued',
+                    'dedup_key' => 'session.turn:' . $session['id'] . ':' . $clientMessageId,
+                ]);
+                $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+            }
 
             $lockedState = (string) $locked['state'];
             $waiting = $this->waitingInteractionKind((string) $session['id']);
@@ -216,7 +223,9 @@ final class TurnService
             $freshRevision = (int) $locked['revision'] + 1;
             $this->changes->append('session', (string) $session['id'], $freshRevision, 'message_accepted');
             $this->changes->append('turn', $turnId, 1, 'queued');
-            $this->changes->append('command', $commandId, 1, 'queued');
+            if (!$held) {
+                $this->changes->append('command', $commandId, 1, 'queued');
+            }
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -666,7 +675,16 @@ final class TurnService
             : CapabilityCatalogue::DEFAULT_MODEL;
         $session['mode'] = ($session['mode'] ?? null) === 'plan' ? 'plan' : CapabilityCatalogue::DEFAULT_MODE;
         $session['currentModel'] = $session['model'];
+        $session['workflowRun'] = $this->workflowRunSummary($sessionId);
+        if (is_array($session['workflowRun']) && ($session['workflowRun']['status'] ?? '') === 'waiting_interaction') {
+            $session['blockedReason'] = 'workflow_approval';
+        }
         return $session;
+    }
+
+    public function refreshAfterWorkflow(string $sessionId): void
+    {
+        $this->refreshSessionState($sessionId);
     }
 
     /** @param array<string, mixed> $result */
@@ -967,6 +985,52 @@ final class TurnService
             'finishedAt' => !empty($row['finished_at']) ? gmdate('c', strtotime((string) $row['finished_at'] . ' UTC') ?: time()) : null,
             'commandId' => $row['command_id'] ?? null,
             'commandStatus' => $row['command_status'] ?? null,
+        ];
+    }
+
+    private function activeWorkflowRunId(string $sessionId): ?string
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT id FROM workflow_runs
+             WHERE session_id = :session_id AND status NOT IN ('failed', 'completed', 'cancelled')
+             LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $id = $statement->fetchColumn();
+        return is_string($id) && $id !== '' ? $id : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function workflowRunSummary(string $sessionId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id, definition_id, version, status, cursor_json, revision, active_turn_id, created_at, finished_at
+             FROM workflow_runs WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $row = $statement->fetch();
+        if (!is_array($row)) {
+            return null;
+        }
+        $cursor = json_decode((string) $row['cursor_json'], true);
+        $cursor = is_array($cursor) ? $cursor : [];
+        $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
+        return [
+            'id' => (string) $row['id'],
+            'definitionId' => (string) $row['definition_id'],
+            'version' => (int) $row['version'],
+            'status' => (string) $row['status'],
+            'cursor' => $cursor,
+            'revision' => (int) $row['revision'],
+            'activeTurnId' => $row['active_turn_id'] !== null ? (string) $row['active_turn_id'] : null,
+            'pendingApproval' => ($row['status'] ?? '') === 'waiting_interaction' && (($waiting['kind'] ?? '') === 'approval')
+                ? [
+                    'kind' => 'workflow_approval',
+                    'blockId' => $waiting['blockId'] ?? null,
+                    'decisions' => $waiting['decisions'] ?? [],
+                    'template' => $waiting['template'] ?? null,
+                ]
+                : null,
         ];
     }
 
