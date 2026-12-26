@@ -1,0 +1,14 @@
+---
+description: Do not run browser or click-through UI tests; verify with unit, API, and source checks
+alwaysApply: true
+---
+
+# No browser tests
+
+Do not open a browser, drive a viewport, take UI screenshots, or click through the web app to verify work.
+
+Verify with unit tests, integration tests, authenticated API checks, and source inspection.
+
+Product requirements that mention browser cookies, browser endpoints, or execution continuing after the browser closes remain in force. Those are product behaviors, not a request to run a browser test.
+
+If a remaining step still needs a physical iPhone or an owner-driven UI check, record it as not run by the agent unless the owner performs it.
