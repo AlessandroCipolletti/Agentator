@@ -1673,3 +1673,110 @@ Physical iPhone: not used. Mobile layout was verified in a 390×844 desktop-brow
 
 Wait for the owner. Do not start Step 14 until the owner accepts this receipt.
 
+## Step 14 — Multi-repository locking, commit and push safety
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Steps 09–13 PASS. Isolation guards from Steps 02 and 06 still hold.  
+Scope completed: canonical Git common-dir locks in sorted order; dirty baselines; overlapping serialization and disjoint parallel sessions; read-only enforcement; authorized normal commit and push; per-repo receipts from actual Git inspection; partial-failure pause; already-applied, lost-receipt, no-op, and orphan-lock handling. Direct working directories remained the execution mode.  
+Out of scope and not started: Step 15 workflow schema, same-repo parallel mutation via worktrees, crash injection beyond orphan-lock and lost-receipt handling, pushing this orchestrator repository.
+
+PASS here means the Step 14 exit gate was met with live native Git evidence on fixture repositories. Unit and PHP tests prove application logic only.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Worker tests: 48 passed, including common-dir identity for a normal clone and a linked worktree gitdir, sorted reverse lock acquisition, disjoint parallel locks, dirty/private/no-op/already-applied/destructive commands, wrong remote/branch/default-branch refusal, `git -C` push detection, authorized worker push reconcile, denied-push remote protection, `.grok` private-path handling, partial multi-repo failure, lost-receipt reconcile, orphan-lock reconcile, and git-guard dirty/overlap/read-only checks.
+- Web tests: 11 passed, including Git receipt rendering and dirty-baseline approval.
+- PHP tests passed, including partial multi-repo pause, compact receipt projection without raw diffs, dirty-baseline pause, approve-dirty-baseline resume, inbox dirty-baseline reason, and repository lock-wait projection.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Secret scan of public and built assets passed after the production build.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- Billing snapshot after the live Git run: Ultra weekly, `payAsYouGo.usedCents: 0`, `usedPercent` `37.266901344886726`. Dollar billed amount remains unknown.
+
+### Real UI and native Git evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step14-fixtures`, outside the owner's real repositories. Remotes were local bare repositories. The ACP worker used that fixture workspace. Browser checks ran on `http://localhost:5190` against PHP `8200`. Model `grok-4.7`. Default branch `main` stayed protected; live work used branch `step14`.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Two-repo native edits and commits | PASS | Conversation `dbe027ab-d8f4-427a-a386-4fa17b1db9ab`, native `118d820e-3209-4760-9810-4cb3189da8aa`. RepoA `step14-a.txt` committed as `c3ee7d81dab852b20d8691b5f8734a43c8aa1e2e` from baseline `a8a5a6afcb7a8ed5501bf3426c1c083c97d5cf2a`. RepoB `step14-b.txt` committed as `12925e52883a6c1c0048978a8126de242c5de9fb`. Each commit contained only the intended file. `.grok/` stayed untracked and unstaged. ReadOnlyLib HEAD stayed `a1585d46f25294fd85fef5679a0b112e495f5018`. |
+| First-turn push pause | PASS | Command `c5f9b75b-66ba-4d7f-a9c9-1295ab5407ce` kept both local commits and paused with `push_unreconciled` after the native sandbox could not write the fixture remotes. The UI showed Git receipts and `Blocked reason: push_unreconciled`. Successful commits were not rolled back. |
+| Authorized push | PASS | Follow-up command `931fb084-e3a0-45fd-a99f-30fd923afc2f` recorded `pushed: true` for both repos. Remote `origin/step14` matched local HEAD: RepoA `c3ee7d81dab852b20d8691b5f8734a43c8aa1e2e`, RepoB `12925e52883a6c1c0048978a8126de242c5de9fb`. Conversation UI showed `step14 · no-op · success · pushed` with those SHAs. No force push. |
+| Overlapping writable sessions | PASS | While the first session held RepoA/RepoB locks, overlap session `153af7e8-a47c-4311-b4a5-ba062a8100bb` was claimed, produced no native session id, and left `overlap.txt` absent. The overlap turn was later cancelled. |
+| Disjoint parallel sessions | PASS | RepoA-only session `fcc8e097-8a68-48ee-b8cb-a32c8129b2ea`, native `2f74fadc-6237-4e3b-b47f-f6cb140a5288`, and RepoC-only session `5ce891f1-4de2-4cd3-8e3d-5a8de2a006b6`, native `7dd2361f-940d-495c-88cd-a334ada21e43`, both reached `awaiting_answer` together. Journal locks for RepoA and RepoC were both `held`. Two native ACP processes ran at once. Locks stayed held while the questions waited, then released after cancel. |
+| Read-only root | PASS | Follow-up on `dbe027ab-…` asked to write `ReadOnlyLib/step14-ro.txt`. The native turn reported the write blocked by permission policy. The file stayed absent. ReadOnlyLib HEAD stayed `a1585d46f25294fd85fef5679a0b112e495f5018`. RepoA/RepoB HEADs were unchanged. |
+| Dirty baseline | PASS | Unrelated `RepoA/unrelated-dirty.txt` caused turn `c6adeb14-d570-47f0-832a-755a5210067e` to fail in 44 ms with `dirty_baseline` before any native process started. `step14-dirty.txt` stayed absent. UI showed the dirty-baseline explanation and **Approve dirty baseline**. Approval wrote the control message and journal row. The unrelated file was not stashed, reset, or cleaned. |
+| Worktrees not substituted | PASS | `git worktree list` on RepoA and RepoB showed only the original working trees. Direct mode plus serialization remained in use. |
+| No GitHub PAT on the server | PASS | Local `.env` has no GitHub token. Push used the Mac Git client against local bare remotes. |
+
+Physical iPhone: not used.
+
+### Migration
+
+No new remote migration. Schema version remains 11. Compact Git summaries are stored on existing `execution_receipts.git_summary`. The local SQLite journal gained `repo_locks`, `git_baselines`, `git_receipts`, and `dirty_approvals`.
+
+### Remaining limitations
+
+- Native sandbox `read_write` covers project roots only. Fixture remotes outside the workspace are not writable by the native process, so an authorized push is completed by the worker after permission approval and then reconciled against the remote SHA.
+- Global sessions discover nested Git roots under the workspace and lock every writable one, so two global sessions serialize.
+- Web Push delivery is Step 29.
+- Worker restart still loses the live ACP callback. Overnight crash recovery completeness is Steps 24–25.
+- After a faithful permission denial, the native runtime may end that turn as `cancelled`.
+- Claim still marks a turn `running` as soon as the online worker leases it.
+- An unexpected `elicitation/create` request is cancelled rather than mapped onto the proven question path.
+- macOS child network is still proxy-only.
+- Dollar billed amount remains unknown.
+- Full private upload/plan-preview productization remains Step 30.
+- Same-repo parallel mutation via worktrees was not enabled.
+
+### Tests not run
+
+- Physical iPhone UI
+- Phone notification delivery
+- Overnight crash recovery
+- Production host checks
+- Live partial multi-repo native failure (covered by worker and PHP tests)
+- Live force-push attempt (denied by launch policy and unit tests)
+
+### Control pass
+
+The owner asked whether Step 14 was complete and to add, improve, and finish remaining in-scope work. The control pass kept Step 15 unstarted and closed these gaps:
+
+- Commit and push are authorized only after the owner allows the native permission card. A denied push does not trigger a worker-side remote update.
+- Push detection now requires the `git push` verb. A commit message such as `deny-push-fixture` no longer counts as push authorization.
+- Approved remote and branch are taken from the allowed push command.
+- `git -C <path> reset|clean|stash|pull|push --force` is denied by policy and launch args.
+- Lock wait is visible as `repository_lock`. Remaining Git pause reasons have session explanations. Inbox paused rows surface the Git pause reason.
+- Dirty-baseline approval resumes the paused session. The failed turn is not retried automatically.
+- A later turn with an empty Git summary no longer hides earlier receipts. Dirty-baseline failure stores a pause summary.
+- An unchanged writable repo with a commit expectation records a no-op receipt instead of `missing_receipt`.
+
+The first live deny-push attempt exposed a false positive: allowing `git commit -m deny-push-fixture` treated the word `push` in the commit message as push authorization, so the worker updated the remote after the later denial. That path was fixed before the re-check below.
+
+Live re-check after the control pass, same fixture workspace, conversation `dbe027ab-d8f4-427a-a386-4fa17b1db9ab`:
+
+| Test | Result | Evidence |
+|---|---|---|
+| Denied push after commit | PASS | Allowed inspect/write/commit cards, then denied `git push origin step14`. Local RepoA HEAD became `68eae21e399cad3045512a240d57d965341bf13a` (`deny-push-retest`, only `step14-deny2.txt`). Remote `origin/step14` stayed `5e6d38ffd40d00c4469d83ad7405c698b08b00da`. Receipts: RepoA `changed` / `pushed: false`; RepoB `no-op` / success. The native turn ended `cancelled` after the denial. |
+| Dirty baseline resume | PASS | Unrelated `RepoA/unrelated-dirty.txt` failed turn `2570d925-549c-41b9-885e-0bc874574d52` in 133 ms with `dirty_baseline`. `step14-dirty2.txt` stayed absent. UI showed the dirty-baseline explanation, previous Git receipts, and **Approve dirty baseline**. Approval resumed the session to `idle`. The unrelated file was not stashed, reset, or cleaned, then removed after the check. |
+| Worktrees not substituted | PASS | `git worktree list` on RepoA and RepoB still showed only the original working trees. |
+
+Control-pass commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `node tests/e2e/secret-scan.mjs` succeeded. PHP `8200` was stopped before the full `pnpm test` because auth e2e shares the local database, then restarted. Grok Build CLI remained `2.0.21`. Billing snapshot after the live re-check: Ultra weekly, `payAsYouGo.usedCents: 0`, `usedPercent` `38.140626410325844`. Dollar billed amount remains unknown.
+
+### Next
+
+Wait for the owner. Do not start Step 15 until the owner accepts this receipt.
+

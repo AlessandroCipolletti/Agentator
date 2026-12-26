@@ -11,6 +11,7 @@ import {
   type NativeSessionRef,
   type NormalizedAgentEvent,
 } from "../provider/types.js";
+import { abortGitGuard, applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
 import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 
@@ -66,6 +67,14 @@ export async function runProductionTurn(options: {
 
   const adapter = new GrokAcpAdapter(options.journal, process.env);
   let native: NativeSessionRef | null = null;
+  let gitGuard: GitGuard | null = null;
+  const gitAuth = {
+    commit: payloadExpects(options.payload, "commit"),
+    push: payloadExpects(options.payload, "push"),
+    remote: typeof options.payload.approvedRemote === "string" ? options.payload.approvedRemote : null,
+    branch: typeof options.payload.approvedBranch === "string" ? options.payload.approvedBranch : null,
+  };
+  let lockWaitPosted = false;
   const renewTimer = options.renew
     ? setInterval(() => {
         void options.renew?.().catch((error: unknown) => {
@@ -84,6 +93,40 @@ export async function runProductionTurn(options: {
   try {
     const snapshot = parseScopeSnapshot(options.payload.scope);
     const scope = resolveSessionScope(options.workspaceRoot, options.journal, snapshot, options.agentDataDir);
+    try {
+      gitGuard = await beginGitGuard({
+        journal: options.journal,
+        scope,
+        workspaceRoot: options.workspaceRoot,
+        sessionId,
+        commandId: options.commandId,
+        turnId: options.turnId,
+        epoch: options.bridge?.epoch ?? 0,
+        cancelled: options.cancelled,
+        markWaiting: (waiting) => {
+          options.bridge?.markWaiting(waiting);
+          if (!options.bridge || lockWaitPosted === waiting) return;
+          lockWaitPosted = waiting;
+          void options.bridge.postEvent({
+            eventId: `${options.commandId}:lock:${waiting ? "wait" : "ready"}`,
+            commandId: options.commandId,
+            fencingGeneration: options.bridge.fencingGeneration,
+            attempt: options.bridge.attempt,
+            status: waiting ? "repository_lock_wait" : "repository_lock_ready",
+          });
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "git_guard_failed";
+      if (message === "cancelled") {
+        return finish(options, started, "cancelled", null, "cancelled", null, null, null, false);
+      }
+      return fail(options, started, message, false, null, {
+        pause: true,
+        error: message,
+        repos: [],
+      });
+    }
     const planBefore = mode === "plan" ? snapshotPlans(options.workspaceRoot, scope.cwd) : null;
     const probe = await adapter.probe("default");
     if (!probe.available) {
@@ -195,6 +238,7 @@ export async function runProductionTurn(options: {
           bridge: options.bridge,
           delivered,
           cancelled: options.cancelled,
+          gitAuth,
         });
       }
       if (event.type === "interaction_acknowledged") {
@@ -271,6 +315,40 @@ export async function runProductionTurn(options: {
         }
       }
     }
+    let gitSummary: Record<string, unknown> | null = null;
+    if (gitGuard) {
+      const finished = finishGitGuard({
+        journal: options.journal,
+        guard: gitGuard,
+        sessionId,
+        commandId: options.commandId,
+        turnId: options.turnId,
+        expectCommit: gitAuth.commit,
+        expectPush: gitAuth.push,
+        approvedRemote: gitAuth.remote,
+        approvedBranch: gitAuth.branch,
+      });
+      gitGuard = null;
+      gitSummary = finished.compact;
+      if (finished.summary.pause) {
+        return finish(
+          options,
+          started,
+          "failed",
+          outcome.text,
+          finished.summary.error ?? "missing_receipt",
+          native.nativeSessionId,
+          outcome.stopReason,
+          outcome.usage,
+          false,
+          outcome.diagnostic,
+          model,
+          mode,
+          artifact,
+          gitSummary,
+        );
+      }
+    }
     return finish(
       options,
       started,
@@ -285,6 +363,7 @@ export async function runProductionTurn(options: {
       model,
       mode,
       artifact,
+      gitSummary,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "adapter_failed";
@@ -295,12 +374,19 @@ export async function runProductionTurn(options: {
     return fail(options, started, message, retryable, native?.nativeSessionId ?? null);
   } finally {
     options.bridge?.markWaiting(false);
+    if (gitGuard) abortGitGuard(options.journal, options.commandId);
     if (renewTimer) clearInterval(renewTimer);
     clearInterval(cancelTimer);
     if (native) {
       await adapter.closeSession(native);
     }
   }
+}
+
+function payloadExpects(payload: Record<string, unknown>, key: "commit" | "push"): boolean {
+  const expectation = payload.gitExpectation;
+  if (!expectation || typeof expectation !== "object") return false;
+  return (expectation as Record<string, unknown>)[key] === true;
 }
 
 function enrichPlanReviewSchema(options: {
@@ -347,6 +433,7 @@ async function deliverWhenAnswered(options: {
   bridge?: InteractionBridge;
   delivered: Set<string>;
   cancelled: () => boolean;
+  gitAuth?: { commit: boolean; push: boolean; remote: string | null; branch: string | null };
 }): Promise<void> {
   if (!options.bridge) return;
   while (!options.cancelled()) {
@@ -369,6 +456,9 @@ async function deliverWhenAnswered(options: {
       }
       try {
         validateWorkerAnswer(options.kind, options.schema, answer);
+        if (options.gitAuth) {
+          applyGitPermissionDecision(options.gitAuth, options.kind, options.schema, answer);
+        }
         const result = nativeInteractionResult(options.kind, options.method, options.schema, answer);
         const receipt = await options.adapter.respondToInteraction(options.native, {
           nativeRequestId: options.nativeRequestId,
@@ -403,8 +493,9 @@ function fail(
   error: string,
   retryable: boolean,
   nativeSessionId: string | null = null,
+  gitSummary: Record<string, unknown> | null = null,
 ): ProductionTurnResult {
-  return finish(options, started, "failed", null, error, nativeSessionId, null, null, retryable);
+  return finish(options, started, "failed", null, error, nativeSessionId, null, null, retryable, null, null, null, null, gitSummary);
 }
 
 function finish(
@@ -421,6 +512,7 @@ function finish(
   model: string | null = null,
   mode: NativeMode | null = null,
   artifact: PlanArtifactRef | null = null,
+  gitSummary: Record<string, unknown> | null = null,
 ): ProductionTurnResult {
   const durationMs = Date.now() - started;
   return {
@@ -439,6 +531,7 @@ function finish(
       model,
       mode,
       artifact,
+      gitSummary,
     },
     receipt: {
       commandId: options.commandId,
@@ -448,6 +541,7 @@ function finish(
       status,
       nativeSessionId,
       diagnostic: diagnostic ? diagnostic.slice(0, 400) : null,
+      gitSummary,
     },
   };
 }

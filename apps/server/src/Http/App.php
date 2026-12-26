@@ -381,8 +381,10 @@ final class App
                 }
                 $accepted = $interactions->isInteractionEvent($event)
                     ? $interactions->acceptWorkerEvent($workerId, $epoch, $event)
-                    : $queue->acceptEvent($workerId, $epoch, $event);
-                if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false && !$interactions->isInteractionEvent($event)) {
+                    : ($interactions->isLockEvent($event)
+                        ? $interactions->acceptLockEvent($workerId, $epoch, $event)
+                        : $queue->acceptEvent($workerId, $epoch, $event));
+                if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false && !$interactions->isInteractionEvent($event) && !$interactions->isLockEvent($event)) {
                     $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
                     if (in_array((string) ($event['status'] ?? ''), ['cancelled', 'failed', 'rejected'], true)) {
                         $commandId = (string) ($event['commandId'] ?? '');
@@ -800,7 +802,7 @@ final class App
                     return new ApiResult(Envelope::success($turns->projection($updated), $requestId), 200, $requestId);
                 }
             }
-            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel)$#', $path, $matches) === 1) {
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline)$#', $path, $matches) === 1) {
                 $session = $conversations->get($matches[1]);
                 if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
@@ -838,7 +840,7 @@ final class App
                 if ($method === 'GET' && $action === 'queue') {
                     return new ApiResult(Envelope::success($turns->queue($matches[1]), $requestId), 200, $requestId);
                 }
-                if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel'], true)) {
+                if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel', 'approve-dirty-baseline'], true)) {
                     if (!isset($parsed['expectedSessionRevision']) && !isset($parsed['expectedRevision'])) {
                         return Envelope::failure('invalid', 'expectedSessionRevision is required', false, $requestId);
                     }
@@ -849,6 +851,7 @@ final class App
                     match ($action) {
                         'pause' => $turns->pause($session),
                         'resume' => $turns->resume($session),
+                        'approve-dirty-baseline' => $turns->approveDirtyBaseline($session),
                         default => $turns->cancel($session, $parsed),
                     };
                     $fresh = $conversations->get($matches[1]) ?? $session;

@@ -112,6 +112,11 @@ test("ACP launch pins model, disables auto-update, and applies the session sandb
   });
   assert.equal(policy.includes("--always-approve"), false);
   assert.equal(policy.includes("Bash(rm -rf *)"), true);
+  assert.equal(policy.includes("Bash(git push --force*)"), true);
+  assert.equal(policy.includes("Bash(git reset*)"), true);
+  assert.equal(policy.includes("Bash(git -C * reset*)"), true);
+  assert.equal(policy.includes("Bash(git -C * push --force*)"), true);
+  assert.equal(policy.includes("Bash(git push*)"), false);
   assert.equal(policy.includes("Edit(/fixtures/RepoA/**)"), true);
   assert.equal(policy.includes("Write(/fixtures/ReadOnlyLib/**)"), true);
   assert.equal(policy.includes("Bash"), false);

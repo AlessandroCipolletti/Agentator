@@ -141,3 +141,15 @@ test("plan review cards show native preview and keep cancel distinct from approv
   assert.equal(body.feedback, "Add rollback.");
   assert.equal(planAnswerBody({ revision: 2, nativeRequestId: "1" }, "abandoned").outcome, "abandoned");
 });
+
+test("session page shows git receipts and dirty-baseline approval", async () => {
+  const page = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  assert.match(page, /Git receipts/);
+  assert.match(page, /Approve dirty baseline/);
+  assert.match(page, /partial_git_failure/);
+  assert.match(page, /never stashed, reset, or cleaned automatically/);
+  assert.match(page, /repository_lock/);
+  assert.match(page, /push_unreconciled/);
+  assert.match(page, /default_branch_protected/);
+  assert.match(page, /read_only_git_mutation/);
+});

@@ -287,6 +287,19 @@ final class CommandQueue
                 'terminal_status' => $status,
                 'dedup_evidence' => $eventId,
             ]);
+            $gitSummary = $this->compactGitSummary($event);
+            if ($gitSummary !== null) {
+                $storeGit = $this->pdo->prepare(
+                    'UPDATE execution_receipts SET git_summary = :git_summary
+                     WHERE command_id = :command_id AND attempt = :attempt AND fencing_generation = :fencing_generation'
+                );
+                $storeGit->execute([
+                    'git_summary' => json_encode($gitSummary, JSON_UNESCAPED_SLASHES),
+                    'command_id' => $commandId,
+                    'attempt' => $attempt,
+                    'fencing_generation' => $fence,
+                ]);
+            }
             $update = $this->pdo->prepare(
                 'UPDATE commands
                  SET status = :status, result_json = :result_json, lease_owner = NULL, lease_expires_at = NULL,
@@ -520,7 +533,7 @@ final class CommandQueue
     private function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
@@ -537,6 +550,48 @@ final class CommandQueue
         if (isset($clean['text']) && is_string($clean['text'])) {
             $clean['text'] = substr($clean['text'], 0, 8000);
         }
+        if (isset($clean['gitSummary'])) {
+            $clean['gitSummary'] = $this->boundGitSummary($clean['gitSummary']);
+        }
         return $clean;
+    }
+
+    /** @param array<string, mixed> $event */
+    private function compactGitSummary(array $event): ?array
+    {
+        $receipt = isset($event['receipt']) && is_array($event['receipt']) ? $event['receipt'] : [];
+        $result = isset($event['result']) && is_array($event['result']) ? $event['result'] : [];
+        $summary = $receipt['gitSummary'] ?? $result['gitSummary'] ?? null;
+        return $this->boundGitSummary($summary);
+    }
+
+    private function boundGitSummary(mixed $summary): ?array
+    {
+        if (!is_array($summary)) {
+            return null;
+        }
+        $repos = [];
+        foreach (isset($summary['repos']) && is_array($summary['repos']) ? $summary['repos'] : [] as $repo) {
+            if (!is_array($repo) || count($repos) >= 16) {
+                continue;
+            }
+            $repos[] = [
+                'identity' => isset($repo['identity']) && is_string($repo['identity']) ? substr($repo['identity'], 0, 512) : '',
+                'baselineHead' => isset($repo['baselineHead']) && is_string($repo['baselineHead']) ? substr($repo['baselineHead'], 0, 64) : '',
+                'resultingHead' => isset($repo['resultingHead']) && is_string($repo['resultingHead']) ? substr($repo['resultingHead'], 0, 64) : '',
+                'branch' => isset($repo['branch']) && is_string($repo['branch']) ? substr($repo['branch'], 0, 191) : '',
+                'remote' => isset($repo['remote']) && is_string($repo['remote']) ? substr($repo['remote'], 0, 64) : null,
+                'outcome' => ($repo['outcome'] ?? '') === 'changed' ? 'changed' : 'no-op',
+                'success' => ($repo['success'] ?? false) === true,
+                'pushed' => ($repo['pushed'] ?? false) === true,
+                'pushSha' => isset($repo['pushSha']) && is_string($repo['pushSha']) ? substr($repo['pushSha'], 0, 64) : null,
+                'error' => isset($repo['error']) && is_string($repo['error']) ? substr($repo['error'], 0, 64) : null,
+            ];
+        }
+        return [
+            'pause' => ($summary['pause'] ?? false) === true,
+            'error' => isset($summary['error']) && is_string($summary['error']) ? substr($summary['error'], 0, 64) : null,
+            'repos' => $repos,
+        ];
     }
 }

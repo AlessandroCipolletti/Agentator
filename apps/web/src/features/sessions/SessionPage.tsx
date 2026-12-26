@@ -13,6 +13,7 @@ import {
   fetchQueue,
   fetchWorkspace,
   patchSession,
+  approveDirtyBaseline,
   pauseSession,
   resumeSession,
   sendMessage,
@@ -383,6 +384,53 @@ export function SessionPage() {
             <p>Current phase: {session.currentPhase ?? session.state}</p>
             <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
             <p>Blocked reason: {session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</p>
+            {session.gitSummary?.repos?.length ? (
+              <div className="git-summary">
+                <p>Git receipts</p>
+                <ul className="device-list">
+                  {session.gitSummary.repos.map((repo) => (
+                    <li key={`${repo.identity}:${repo.resultingHead}`}>
+                      <p>
+                        {repo.branch || "unknown branch"} · {repo.outcome} · {repo.success ? "success" : "failed"}
+                        {repo.pushed ? " · pushed" : ""}
+                      </p>
+                      <p>
+                        Baseline {repo.baselineHead || "none"} → {repo.resultingHead || "none"}
+                        {repo.remote ? ` · remote ${repo.remote}` : ""}
+                      </p>
+                      {repo.error ? <p>Git error: {repo.error}</p> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {session.blockedReason === "dirty_baseline" ? (
+              <p>Unrelated dirty files are present. Approve a safe separation strategy before mutating work continues. Existing changes are never stashed, reset, or cleaned automatically.</p>
+            ) : null}
+            {session.blockedReason === "partial_git_failure" ? (
+              <p>One repository succeeded and another failed. Successful commits were kept. The session is paused for reconcile.</p>
+            ) : null}
+            {session.blockedReason === "missing_receipt" ? (
+              <p>A required Git receipt is missing. The session stays blocked until the repository state is reconciled.</p>
+            ) : null}
+            {session.blockedReason === "repository_lock" ? (
+              <p>Another session holds a writable repository lock. This turn waits until that lock is released.</p>
+            ) : null}
+            {session.blockedReason === "wrong_remote" || session.blockedReason === "wrong_branch" ? (
+              <p>Push was refused because the remote or branch did not match the approved target.</p>
+            ) : null}
+            {session.blockedReason === "push_unreconciled" || session.blockedReason === "push_failed" ? (
+              <p>The remote ref did not match the approved local SHA. The session is paused. There is no blind retry and no force push.</p>
+            ) : null}
+            {session.blockedReason === "default_branch_protected" ? (
+              <p>The default branch is protected. Push stays blocked unless owner policy explicitly allows it.</p>
+            ) : null}
+            {session.blockedReason === "read_only_git_mutation" ? (
+              <p>A read-only repository changed during the turn. Writes and Git mutations in read-only roots are denied.</p>
+            ) : null}
+            {session.blockedReason === "unrelated_dirty_staged" || session.blockedReason === "private_file_staged" ? (
+              <p>The commit included unrelated dirty files or private worker state. Those files were not accepted.</p>
+            ) : null}
             {showRunning ? <p>Turn in progress.</p> : null}
             {showWaiting ? (
               <p>
@@ -611,6 +659,21 @@ export function SessionPage() {
               <button type="button" onClick={() => void mutateControl("resume")}>
                 Resume
               </button>
+              {session.blockedReason === "dirty_baseline" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void approveDirtyBaseline(session.id, session.revision)
+                      .then((updated) => {
+                        setSession(updated);
+                        setError(null);
+                      })
+                      .catch((caught) => setError(requestError(caught, "Dirty baseline approval was rejected")));
+                  }}
+                >
+                  Approve dirty baseline
+                </button>
+              ) : null}
               <button type="button" onClick={() => void mutateControl("cancel")}>
                 Stop / cancel
               </button>

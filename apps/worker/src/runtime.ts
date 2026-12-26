@@ -10,6 +10,7 @@ import { runFixtureTurn } from "./provider/fixture.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
+import { reconcileOrphanLocks } from "./git/index.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
 import { assertOwnedDirectory, assertPrivateDataDir } from "./security/paths.js";
@@ -78,7 +79,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
-        rememberControl(control, cancelledTurns, acceptedAnswers);
+        rememberControl(control, cancelledTurns, acceptedAnswers, journal);
       } catch {
         // the main loop records poll failures
       }
@@ -96,6 +97,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     epoch = Number(started.epoch ?? 1);
     journal.setInstallation(config.workerId, epoch, "started");
     applyHeartbeat(started);
+    reconcileOrphanLocks(journal);
     console.log(`worker start: epoch ${epoch}`);
     heartbeatTimer = setInterval(() => {
       if (stopping) return;
@@ -132,12 +134,12 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         if (typeof control.nextPollIntervalMs === "number") {
           suggestedPollMs = control.nextPollIntervalMs;
         }
-        rememberControl(control, cancelledTurns, acceptedAnswers);
+        rememberControl(control, cancelledTurns, acceptedAnswers, journal);
         await flushOutbox(client, journal, epoch);
         if (config.fixtureAdapter) {
           const liveControl = await client.control(controlCursor);
           controlCursor = Number(liveControl.nextCursor ?? controlCursor);
-          rememberControl(liveControl, cancelledTurns, acceptedAnswers);
+          rememberControl(liveControl, cancelledTurns, acceptedAnswers, journal);
         }
         if (Date.now() - lastInventoryAt >= 30000) {
           await client.inventory(scanWorkspace(workspaceRoot, journal));
@@ -272,7 +274,7 @@ async function runCommand(options: {
     const turnId = typeof options.command.payload.turnId === "string" ? options.command.payload.turnId : options.command.id;
     try {
       const liveControl = await options.client.control(0);
-      rememberControl(liveControl, options.cancelledTurns, options.acceptedAnswers);
+      rememberControl(liveControl, options.cancelledTurns, options.acceptedAnswers, options.journal);
     } catch {
       // cancel can still arrive from the control timer
     }
@@ -464,13 +466,22 @@ function rememberControl(
   control: Record<string, unknown>,
   cancelledTurns: Set<string>,
   acceptedAnswers: Map<string, Record<string, unknown>>,
+  journal?: WorkerJournal,
 ): void {
   const messages = Array.isArray(control.messages) ? control.messages : [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
-    const item = message as { kind?: unknown; turnId?: unknown; payload?: unknown };
+    const item = message as { kind?: unknown; turnId?: unknown; sessionId?: unknown; payload?: unknown };
     if (item.kind === "cancel" && typeof item.turnId === "string") {
       cancelledTurns.add(item.turnId);
+    }
+    if (item.kind === "approve_dirty_baseline" && journal) {
+      const sessionId = typeof item.sessionId === "string"
+        ? item.sessionId
+        : (item.payload && typeof item.payload === "object" && typeof (item.payload as { sessionId?: unknown }).sessionId === "string"
+          ? (item.payload as { sessionId: string }).sessionId
+          : "");
+      if (sessionId !== "") journal.approveDirtyBaseline(sessionId);
     }
     if (item.kind === "interaction_answer" && item.payload && typeof item.payload === "object") {
       const payload = item.payload as {

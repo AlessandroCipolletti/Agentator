@@ -114,7 +114,26 @@ export function permissionLaunchArgs(scope: ResolvedScope): string[] {
   for (const root of scope.deny) {
     args.push("--deny", `Read(${root}/**)`, "--deny", `Edit(${root}/**)`, "--deny", `Write(${root}/**)`);
   }
-  for (const rule of ["Bash(rm -rf *)", "Bash(sudo *)", "Bash(git push*)", "Bash(chmod *)", "Bash(chown *)"]) {
+  for (const rule of [
+    "Bash(rm -rf *)",
+    "Bash(sudo *)",
+    "Bash(git push --force*)",
+    "Bash(git push -f*)",
+    "Bash(git push --force-with-lease*)",
+    "Bash(git reset*)",
+    "Bash(git clean*)",
+    "Bash(git stash*)",
+    "Bash(git pull*)",
+    "Bash(git -C * push --force*)",
+    "Bash(git -C * push -f*)",
+    "Bash(git -C * push --force-with-lease*)",
+    "Bash(git -C * reset*)",
+    "Bash(git -C * clean*)",
+    "Bash(git -C * stash*)",
+    "Bash(git -C * pull*)",
+    "Bash(chmod *)",
+    "Bash(chown *)",
+  ]) {
     args.push("--deny", rule);
   }
   return args;

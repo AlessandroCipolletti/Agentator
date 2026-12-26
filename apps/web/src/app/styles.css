@@ -178,6 +178,12 @@ input[type="radio"] {
   border-left: 4px solid #0b3d91;
 }
 
+.git-summary,
+.git-summary li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .plan-preview {
   max-height: min(50vh, 28rem);
   max-width: 100%;

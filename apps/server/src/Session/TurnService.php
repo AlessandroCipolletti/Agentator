@@ -314,6 +314,49 @@ final class TurnService
         return $this->setSessionState($session, $next, 'resumed', 'resume');
     }
 
+    /** @param array<string, mixed> $session */
+    public function approveDirtyBaseline(array $session): array
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT revision, worker_id FROM sessions WHERE id = :id FOR UPDATE');
+            $lock->execute(['id' => $session['id']]);
+            $locked = $lock->fetch();
+            if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
+                throw new \RuntimeException('conflict');
+            }
+            $update = $this->pdo->prepare(
+                'UPDATE sessions SET revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+            );
+            $update->execute(['id' => $session['id']]);
+            $this->insertControl((string) ($locked['worker_id'] ?? ''), (string) $session['id'], null, 'approve_dirty_baseline', [
+                'sessionId' => $session['id'],
+            ]);
+            $this->changes->append('session', (string) $session['id'], (int) $session['revision'] + 1, 'dirty_baseline_approved');
+            $state = $this->pdo->prepare('SELECT state FROM sessions WHERE id = :id');
+            $state->execute(['id' => $session['id']]);
+            $lastError = $this->pdo->prepare(
+                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $lastError->execute(['session_id' => $session['id']]);
+            if ((string) $state->fetchColumn() === 'paused' && (string) $lastError->fetchColumn() === 'dirty_baseline') {
+                $resume = $this->pdo->prepare(
+                    'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+                );
+                $resume->execute(['state' => 'idle', 'id' => $session['id']]);
+                $this->changes->append('session', (string) $session['id'], (int) $session['revision'] + 2, 'resumed');
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        $fresh = $this->sessionRow((string) $session['id']);
+        return $this->projection($fresh ?? $session);
+    }
+
     /**
      * @param array<string, mixed> $session
      * @param array<string, mixed> $input
@@ -465,6 +508,13 @@ final class TurnService
                 'turn_id' => $turn['id'],
             ]);
             $this->refreshSessionState((string) $turn['session_id']);
+            if ($this->shouldPauseForGit($error, $result['gitSummary'] ?? null)) {
+                $pause = $this->pdo->prepare(
+                    'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+                );
+                $pause->execute(['state' => 'paused', 'id' => $turn['session_id']]);
+                $this->changes->append('session', (string) $turn['session_id'], 1, 'paused');
+            }
             $this->recordInboxOutcome((string) $turn['session_id'], (string) $turn['id'], $turnStatus, $error);
             $this->pdo->commit();
         } catch (\Throwable $error) {
@@ -568,6 +618,8 @@ final class TurnService
             $blocked = $waiting;
             $state = $waiting;
             $session['state'] = $waiting;
+        } elseif (is_array($current) && (string) ($current['error_summary'] ?? '') === 'repository_lock') {
+            $blocked = 'repository_lock';
         } elseif (in_array($state, ['awaiting_answer', 'awaiting_permission', 'awaiting_plan_review'], true)) {
             $blocked = $this->lastTurnFailed($sessionId) ? 'interaction_runtime_lost' : $state;
             if ($blocked === 'interaction_runtime_lost') {
@@ -593,6 +645,22 @@ final class TurnService
         $session['currentPhase'] = is_array($current) ? (string) $current['status'] : (string) ($session['state'] ?? 'idle');
         $session['elapsedMs'] = $elapsed;
         $session['blockedReason'] = $blocked;
+        $session['gitSummary'] = $this->latestGitSummary($sessionId);
+        if ($state === 'paused') {
+            $gitError = is_array($session['gitSummary']) && is_string($session['gitSummary']['error'] ?? null)
+                ? $session['gitSummary']['error']
+                : null;
+            $lastError = $this->pdo->prepare(
+                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $lastError->execute(['session_id' => $sessionId]);
+            $summary = $lastError->fetchColumn();
+            if (is_string($gitError) && $gitError !== '') {
+                $session['blockedReason'] = $gitError;
+            } elseif (is_string($summary) && $this->isGitPauseReason($summary)) {
+                $session['blockedReason'] = $summary;
+            }
+        }
         $session['model'] = is_string($session['model'] ?? null) && in_array($session['model'], CapabilityCatalogue::MODELS, true)
             ? $session['model']
             : CapabilityCatalogue::DEFAULT_MODEL;
@@ -605,7 +673,7 @@ final class TurnService
     public function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
@@ -953,5 +1021,65 @@ final class TurnService
             'contentHash' => $contentHash,
             'size' => $size,
         ];
+    }
+
+    private function shouldPauseForGit(?string $error, mixed $gitSummary): bool
+    {
+        if (is_string($error) && $this->isGitPauseReason($error)) {
+            return true;
+        }
+        return is_array($gitSummary) && (($gitSummary['pause'] ?? false) === true);
+    }
+
+    private function isGitPauseReason(string $reason): bool
+    {
+        return in_array($reason, [
+            'dirty_baseline',
+            'partial_git_failure',
+            'missing_receipt',
+            'wrong_remote',
+            'wrong_branch',
+            'read_only_git_mutation',
+            'unrelated_dirty_staged',
+            'private_file_staged',
+            'default_branch_protected',
+            'push_unreconciled',
+            'push_failed',
+            'destructive_git_denied',
+        ], true);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function latestGitSummary(string $sessionId): ?array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT result_json FROM commands
+             WHERE session_id = :session_id AND type = 'session.turn' AND result_json IS NOT NULL
+             ORDER BY sequence DESC LIMIT 20"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        $latest = null;
+        foreach ($statement->fetchAll() as $row) {
+            $raw = $row['result_json'] ?? null;
+            $result = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($result) || !isset($result['gitSummary']) || !is_array($result['gitSummary'])) {
+                continue;
+            }
+            if ($latest === null) {
+                $latest = $result['gitSummary'];
+            }
+            $latestRepos = isset($latest['repos']) && is_array($latest['repos']) ? $latest['repos'] : [];
+            if ($latestRepos !== []) {
+                return $latest;
+            }
+            $olderRepos = isset($result['gitSummary']['repos']) && is_array($result['gitSummary']['repos'])
+                ? $result['gitSummary']['repos']
+                : [];
+            if ($olderRepos !== []) {
+                $latest['repos'] = $olderRepos;
+                return $latest;
+            }
+        }
+        return $latest;
     }
 }

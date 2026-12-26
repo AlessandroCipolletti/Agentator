@@ -255,6 +255,10 @@ export async function resumeSession(sessionId: string, expectedSessionRevision: 
   return mutateJson(`/api/v1/sessions/${sessionId}/resume`, { expectedSessionRevision }, isSessionRecord);
 }
 
+export async function approveDirtyBaseline(sessionId: string, expectedSessionRevision: number): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/approve-dirty-baseline`, { expectedSessionRevision }, isSessionRecord);
+}
+
 export async function cancelSession(sessionId: string, body: Record<string, unknown>): Promise<SessionRecord> {
   return mutateJson(`/api/v1/sessions/${sessionId}/cancel`, body, isSessionRecord);
 }

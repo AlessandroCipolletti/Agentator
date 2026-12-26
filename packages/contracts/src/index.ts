@@ -324,6 +324,26 @@ export type SessionRecord = {
   elapsedMs?: number | null;
   blockedReason?: string | null;
   currentModel?: string | null;
+  gitSummary?: GitTurnSummary | null;
+};
+
+export type GitRepoReceipt = {
+  identity: string;
+  baselineHead: string;
+  resultingHead: string;
+  branch: string;
+  remote: string | null;
+  outcome: "changed" | "no-op";
+  success: boolean;
+  pushed: boolean;
+  pushSha: string | null;
+  error: string | null;
+};
+
+export type GitTurnSummary = {
+  pause: boolean;
+  error: string | null;
+  repos: GitRepoReceipt[];
 };
 
 export type TranscriptMessage = {

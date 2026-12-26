@@ -27,6 +27,78 @@ final class InteractionService
         return in_array($status, self::INTERACTION_EVENT_STATUSES, true);
     }
 
+    public function isLockEvent(array $event): bool
+    {
+        $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : '';
+        return in_array($status, ['repository_lock_wait', 'repository_lock_ready'], true);
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @return array{eventId: string, accepted: bool, duplicate: bool, reason?: string}
+     */
+    public function acceptLockEvent(string $workerId, int $epoch, array $event): array
+    {
+        $eventId = isset($event['eventId']) && is_string($event['eventId']) ? $event['eventId'] : '';
+        $commandId = isset($event['commandId']) && is_string($event['commandId']) ? $event['commandId'] : '';
+        $fence = isset($event['fencingGeneration']) ? (int) $event['fencingGeneration'] : 0;
+        $attempt = isset($event['attempt']) ? (int) $event['attempt'] : 0;
+        $status = isset($event['status']) && is_string($event['status']) ? $event['status'] : '';
+        if ($eventId === '' || $commandId === '' || !$this->isLockEvent($event)) {
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'invalid_event'];
+        }
+        $dup = $this->pdo->prepare('SELECT 1 FROM worker_events WHERE worker_id = :worker_id AND event_id = :event_id');
+        $dup->execute(['worker_id' => $workerId, 'event_id' => $eventId]);
+        if ($dup->fetchColumn()) {
+            return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => true];
+        }
+        $command = $this->commandRow($commandId);
+        if ($command === null || (string) $command['worker_id'] !== $workerId) {
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'missing'];
+        }
+        if ((int) $command['fencing_generation'] !== $fence || (int) $command['attempts'] !== $attempt) {
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_fence'];
+        }
+        if (!in_array((string) $command['status'], ['claimed', 'running'], true)) {
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_status'];
+        }
+        $worker = $this->pdo->prepare('SELECT epoch FROM workers WHERE id = :id');
+        $worker->execute(['id' => $workerId]);
+        if ((int) $worker->fetchColumn() !== $epoch) {
+            return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_epoch'];
+        }
+        $turnId = is_string($command['turn_id'] ?? null) ? (string) $command['turn_id'] : '';
+        if ($turnId !== '') {
+            if ($status === 'repository_lock_wait') {
+                $update = $this->pdo->prepare(
+                    'UPDATE turns SET error_summary = :error_summary, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+                );
+                $update->execute(['error_summary' => 'repository_lock', 'id' => $turnId]);
+            } else {
+                $clear = $this->pdo->prepare(
+                    "UPDATE turns SET error_summary = NULL, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND error_summary = 'repository_lock'"
+                );
+                $clear->execute(['id' => $turnId]);
+            }
+            $sessionId = is_string($command['session_id'] ?? null) ? (string) $command['session_id'] : '';
+            if ($sessionId !== '') {
+                $this->changes->append('session', $sessionId, 1, $status);
+            }
+        }
+        $insertEvent = $this->pdo->prepare(
+            'INSERT INTO worker_events (worker_id, event_id, command_id, payload, created_at)
+             VALUES (:worker_id, :event_id, :command_id, :payload, UTC_TIMESTAMP())'
+        );
+        $insertEvent->execute([
+            'worker_id' => $workerId,
+            'event_id' => $eventId,
+            'command_id' => $commandId,
+            'payload' => json_encode($event, JSON_UNESCAPED_SLASHES),
+        ]);
+        return ['eventId' => $eventId, 'accepted' => true, 'duplicate' => false];
+    }
+
     /**
      * @param array<string, mixed> $event
      * @return array{eventId: string, accepted: bool, duplicate: bool, reason?: string}

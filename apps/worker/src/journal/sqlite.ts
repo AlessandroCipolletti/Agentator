@@ -67,6 +67,34 @@ export class WorkerJournal {
         method TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS repo_locks (
+        identity TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        command_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        pid INTEGER NOT NULL,
+        epoch INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        baseline_json TEXT,
+        acquired_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS git_baselines (
+        command_id TEXT NOT NULL,
+        identity TEXT NOT NULL,
+        baseline_json TEXT NOT NULL,
+        PRIMARY KEY (command_id, identity)
+      );
+      CREATE TABLE IF NOT EXISTS git_receipts (
+        command_id TEXT NOT NULL,
+        identity TEXT NOT NULL,
+        receipt_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (command_id, identity)
+      );
+      CREATE TABLE IF NOT EXISTS dirty_approvals (
+        session_id TEXT PRIMARY KEY,
+        approved_at TEXT NOT NULL
+      );
     `);
     for (const statement of [
       "ALTER TABLE pending_interactions ADD COLUMN app_session_id TEXT NOT NULL DEFAULT ''",
@@ -352,6 +380,136 @@ export class WorkerJournal {
       receipt,
       interactionJournalKey(nativeSessionId, nativeRequestId),
     );
+  }
+
+  tryInsertRepoLock(input: {
+    identity: string;
+    sessionId: string;
+    commandId: string;
+    turnId: string;
+    pid: number;
+    epoch: number;
+  }): boolean {
+    const existing = this.getRepoLock(input.identity);
+    if (existing && existing.commandId !== input.commandId) return false;
+    this.db.prepare(
+      `INSERT INTO repo_locks (identity, session_id, command_id, turn_id, pid, epoch, state, baseline_json, acquired_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'held', NULL, ?)
+       ON CONFLICT(identity) DO UPDATE SET
+         session_id = excluded.session_id,
+         command_id = excluded.command_id,
+         turn_id = excluded.turn_id,
+         pid = excluded.pid,
+         epoch = excluded.epoch,
+         state = 'held',
+         acquired_at = excluded.acquired_at
+       WHERE repo_locks.command_id = excluded.command_id`,
+    ).run(input.identity, input.sessionId, input.commandId, input.turnId, input.pid, input.epoch, new Date().toISOString());
+    const stored = this.getRepoLock(input.identity);
+    return stored?.commandId === input.commandId;
+  }
+
+  getRepoLock(identity: string): {
+    identity: string;
+    sessionId: string;
+    commandId: string;
+    turnId: string;
+    pid: number;
+    epoch: number;
+    state: string;
+  } | null {
+    const row = this.db.prepare("SELECT * FROM repo_locks WHERE identity = ?").get(identity) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      identity: String(row.identity ?? ""),
+      sessionId: String(row.session_id ?? ""),
+      commandId: String(row.command_id ?? ""),
+      turnId: String(row.turn_id ?? ""),
+      pid: Number(row.pid ?? 0),
+      epoch: Number(row.epoch ?? 0),
+      state: String(row.state ?? "held"),
+    };
+  }
+
+  listRepoLocks(): Array<{
+    identity: string;
+    sessionId: string;
+    commandId: string;
+    turnId: string;
+    pid: number;
+    epoch: number;
+    state: string;
+  }> {
+    const rows = this.db.prepare("SELECT * FROM repo_locks").all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      identity: String(row.identity ?? ""),
+      sessionId: String(row.session_id ?? ""),
+      commandId: String(row.command_id ?? ""),
+      turnId: String(row.turn_id ?? ""),
+      pid: Number(row.pid ?? 0),
+      epoch: Number(row.epoch ?? 0),
+      state: String(row.state ?? "held"),
+    }));
+  }
+
+  releaseRepoLock(identity: string): void {
+    this.db.prepare("DELETE FROM repo_locks WHERE identity = ?").run(identity);
+  }
+
+  releaseRepoLocks(commandId: string): void {
+    this.db.prepare("DELETE FROM repo_locks WHERE command_id = ?").run(commandId);
+  }
+
+  markRepoLockOrphan(identity: string): void {
+    this.db.prepare("UPDATE repo_locks SET state = 'orphan' WHERE identity = ?").run(identity);
+  }
+
+  rememberGitBaseline(commandId: string, baseline: { identity: string } & Record<string, unknown>): void {
+    this.db.prepare(
+      `INSERT INTO git_baselines (command_id, identity, baseline_json) VALUES (?, ?, ?)
+       ON CONFLICT(command_id, identity) DO UPDATE SET baseline_json = excluded.baseline_json`,
+    ).run(commandId, baseline.identity, JSON.stringify(baseline));
+    this.db.prepare("UPDATE repo_locks SET baseline_json = ? WHERE command_id = ? AND identity = ?").run(
+      JSON.stringify(baseline),
+      commandId,
+      baseline.identity,
+    );
+  }
+
+  getGitBaseline(commandId: string, identity: string): Record<string, unknown> | null {
+    const row = this.db.prepare("SELECT baseline_json FROM git_baselines WHERE command_id = ? AND identity = ?").get(commandId, identity) as
+      | { baseline_json: string }
+      | undefined;
+    return row ? parseJsonObject(row.baseline_json) : null;
+  }
+
+  rememberGitReceipt(receipt: { commandId: string; identity: string } & Record<string, unknown>): void {
+    this.db.prepare(
+      `INSERT INTO git_receipts (command_id, identity, receipt_json, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(command_id, identity) DO UPDATE SET receipt_json = excluded.receipt_json`,
+    ).run(receipt.commandId, receipt.identity, JSON.stringify(receipt), new Date().toISOString());
+  }
+
+  getGitReceipt(commandId: string, identity: string): Record<string, unknown> | null {
+    const row = this.db.prepare("SELECT receipt_json FROM git_receipts WHERE command_id = ? AND identity = ?").get(commandId, identity) as
+      | { receipt_json: string }
+      | undefined;
+    if (!row) return null;
+    return parseJsonObject(row.receipt_json);
+  }
+
+  approveDirtyBaseline(sessionId: string): void {
+    this.db.prepare(
+      `INSERT INTO dirty_approvals (session_id, approved_at) VALUES (?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET approved_at = excluded.approved_at`,
+    ).run(sessionId, new Date().toISOString());
+  }
+
+  dirtyBaselineApproved(sessionId: string): boolean {
+    const row = this.db.prepare("SELECT session_id FROM dirty_approvals WHERE session_id = ?").get(sessionId) as
+      | { session_id: string }
+      | undefined;
+    return Boolean(row);
   }
 
   close(): void {

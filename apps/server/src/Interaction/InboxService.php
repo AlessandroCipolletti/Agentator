@@ -220,7 +220,12 @@ final class InboxService
             return 'failed';
         }
         if ($state === 'paused') {
-            return 'paused';
+            $error = $this->pdo->prepare(
+                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $error->execute(['session_id' => $row['id']]);
+            $summary = $error->fetchColumn();
+            return is_string($summary) && $summary !== '' ? $summary : 'paused';
         }
         if ($this->missingRoot((string) $row['id'], $row['project_id'] ?? null)) {
             return 'missing root';
