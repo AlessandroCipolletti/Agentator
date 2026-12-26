@@ -149,7 +149,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(editor, /Reload workflow/);
   assert.match(list, /No workflow definitions match this search/);
   assert.match(session, /Start pins the published version/);
-  assert.match(session, /deferred blocks/);
+  assert.match(session, /cannot start yet/);
   assert.match(session, /Pause waits at the next durable boundary/);
   assert.match(session, /Current block:/);
   assert.match(session, /Known prompt total:/);
@@ -167,7 +167,8 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /Application approval/);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "p1", type: "prompt" }] }), false);
   assert.equal(programHasDeferredBlocks({ blocks: [{ id: "d1", type: "discover_files" }] }), false);
-  assert.equal(programHasDeferredBlocks({ blocks: [{ id: "s1", type: "set_variable", blocks: [{ id: "i1", type: "if" }] }] }), true);
+  assert.equal(programHasDeferredBlocks({ blocks: [{ id: "s1", type: "set_variable", blocks: [{ id: "i1", type: "if" }] }] }), false);
+  assert.equal(programHasDeferredBlocks({ blocks: [{ id: "l1", type: "for_each", blocks: [{ id: "p1", type: "prompt" }] }] }), false);
   assert.match(session, /not a native permission/);
   assert.equal(session.includes("workflow_unsupported"), false);
   assert.equal(session.includes("unavailable until the interpreter exists"), false);

@@ -31,13 +31,17 @@ final class WorkflowExpression
         if (in_array($op, ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'], true)) {
             $left = self::evaluate($expr['left'] ?? null, $scope, $depth + 1);
             $right = self::evaluate($expr['right'] ?? null, $scope, $depth + 1);
+            if ($op === 'eq' || $op === 'ne') {
+                $equal = self::sameValue($left, $right);
+                return $op === 'eq' ? $equal : !$equal;
+            }
+            $leftNumber = self::number($left);
+            $rightNumber = self::number($right);
             return match ($op) {
-                'eq' => $left === $right,
-                'ne' => $left !== $right,
-                'gt' => self::number($left) > self::number($right),
-                'gte' => self::number($left) >= self::number($right),
-                'lt' => self::number($left) < self::number($right),
-                default => self::number($left) <= self::number($right),
+                'gt' => $leftNumber > $rightNumber,
+                'gte' => $leftNumber >= $rightNumber,
+                'lt' => $leftNumber < $rightNumber,
+                default => $leftNumber <= $rightNumber,
             };
         }
         if (in_array($op, ['add', 'sub', 'mul', 'div', 'mod'], true)) {
@@ -46,13 +50,17 @@ final class WorkflowExpression
             if (($op === 'div' || $op === 'mod') && $right == 0.0) {
                 throw new \InvalidArgumentException('division_by_zero');
             }
-            return match ($op) {
+            $result = match ($op) {
                 'add' => $left + $right,
                 'sub' => $left - $right,
                 'mul' => $left * $right,
                 'div' => $left / $right,
                 default => fmod($left, $right),
             };
+            if ($op !== 'div' && floor($result) == $result) {
+                return (int) $result;
+            }
+            return $result;
         }
         if ($op === 'and' || $op === 'or') {
             $args = isset($expr['args']) && is_array($expr['args']) ? $expr['args'] : [];
@@ -61,13 +69,13 @@ final class WorkflowExpression
             }
             $result = $op === 'and';
             foreach ($args as $item) {
-                $value = (bool) self::evaluate($item, $scope, $depth + 1);
+                $value = self::boolean(self::evaluate($item, $scope, $depth + 1));
                 $result = $op === 'and' ? ($result && $value) : ($result || $value);
             }
             return $result;
         }
         if ($op === 'not') {
-            return !((bool) self::evaluate($expr['arg'] ?? null, $scope, $depth + 1));
+            return !self::boolean(self::evaluate($expr['arg'] ?? null, $scope, $depth + 1));
         }
         if ($op === 'present') {
             $value = self::evaluate($expr['value'] ?? null, $scope, $depth + 1);
@@ -85,23 +93,33 @@ final class WorkflowExpression
         }
         if ($op === 'slice') {
             $array = self::evaluate($expr['array'] ?? null, $scope, $depth + 1);
-            $start = (int) self::number(self::evaluate($expr['start'] ?? null, $scope, $depth + 1));
+            $start = self::integer(self::evaluate($expr['start'] ?? null, $scope, $depth + 1));
             if (!is_array($array) || !array_is_list($array)) {
                 throw new \InvalidArgumentException('invalid_expression');
             }
+            $length = count($array);
+            if ($start < 0 || $start > $length) {
+                throw new \InvalidArgumentException('slice_bounds');
+            }
             if (array_key_exists('end', $expr)) {
-                $end = (int) self::number(self::evaluate($expr['end'], $scope, $depth + 1));
-                return array_slice($array, $start, max(0, $end - $start));
+                $end = self::integer(self::evaluate($expr['end'], $scope, $depth + 1));
+                if ($end < $start || $end > $length) {
+                    throw new \InvalidArgumentException('slice_bounds');
+                }
+                return array_slice($array, $start, $end - $start);
             }
             return array_slice($array, $start);
         }
         if ($op === 'lastN') {
             $array = self::evaluate($expr['array'] ?? null, $scope, $depth + 1);
-            $n = (int) self::number(self::evaluate($expr['n'] ?? null, $scope, $depth + 1));
+            $n = self::integer(self::evaluate($expr['n'] ?? null, $scope, $depth + 1));
             if (!is_array($array) || !array_is_list($array)) {
                 throw new \InvalidArgumentException('invalid_expression');
             }
-            return array_slice($array, -max(0, $n));
+            if ($n < 1 || $n > count($array)) {
+                throw new \InvalidArgumentException('slice_bounds');
+            }
+            return array_slice($array, -$n);
         }
         throw new \InvalidArgumentException('invalid_expression');
     }
@@ -136,13 +154,37 @@ final class WorkflowExpression
         return $value;
     }
 
+    private static function sameValue(mixed $left, mixed $right): bool
+    {
+        if ((is_int($left) || is_float($left)) && (is_int($right) || is_float($right))) {
+            return (float) $left === (float) $right;
+        }
+        return $left === $right;
+    }
+
+    private static function boolean(mixed $value): bool
+    {
+        if (!is_bool($value)) {
+            throw new \InvalidArgumentException('invalid_expression');
+        }
+        return $value;
+    }
+
     private static function number(mixed $value): float
     {
         if (is_int($value) || is_float($value)) {
             return (float) $value;
         }
-        if (is_string($value) && is_numeric($value)) {
-            return (float) $value;
+        throw new \InvalidArgumentException('invalid_expression');
+    }
+
+    private static function integer(mixed $value): int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_float($value) && floor($value) == $value) {
+            return (int) $value;
         }
         throw new \InvalidArgumentException('invalid_expression');
     }

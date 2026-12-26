@@ -1,6 +1,8 @@
 # Security notes
 
-Step 21 keeps file discovery on the worker. PHP never globs the Mac filesystem. Discovery stays inside the session scope roots, rejects `..` traversal and symlink escape, and freezes hashes at discovery. Attachment dispatch rechecks the frozen hash, size, format, and ownership and does not substitute another file. Secret environment files stay excluded. Missing or changed attachments fail by default, or wait for an owner fail decision when the prompt asks.
+Step 22 evaluates workflow expressions as a bounded AST. There is no eval, user script, shell template, or model scheduling call. Unknown variables, invalid types, modulo zero, and failed materialization pause the run visibly. Caps pause the run, and resume may apply an authorized cap adjustment. Secrets stay out of workflow variables. Attachment reread refreshes the same path only and records the revision plus the refreshed hash and size.
+
+Step 21 keeps file discovery on the worker. PHP never globs the Mac filesystem. Discovery stays inside the session scope roots, rejects `..` traversal and symlink escape, and freezes hashes at discovery. Attachment dispatch rechecks the frozen hash, size, format, and ownership and does not substitute another file. Secret environment files stay excluded. Missing or changed attachments fail by default, wait for an owner fail decision when the prompt asks, or reread the same path when the prompt sets that policy.
 
 Step 20 keeps run control on owner routes. Pause, resume, cancel, and approval answers require the owner workspace that owns the session. Opening an inbox approval row never submits a decision. Cancel unsent does not claim a native outcome for an in-flight turn. Cancel does not roll back repository changes.
 

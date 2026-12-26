@@ -14,9 +14,13 @@ use PDO;
 final class WorkflowRunService
 {
     public const MAX_TRANSITIONS = 16;
+    public const MAX_RUN_TRANSITIONS = 2000;
+    public const MAX_GENERATED_TURNS = 200;
+    public const MAX_LOOP_ITEMS = 200;
+    public const MAX_LOOP_DEPTH = 8;
     public const FRAME = 'root';
-    public const EXECUTABLE_BLOCKS = ['prompt', 'set_variable', 'approval', 'discover_files'];
-    public const DEFERRED_BLOCKS = ['for_each', 'if'];
+    public const EXECUTABLE_BLOCKS = ['prompt', 'set_variable', 'approval', 'discover_files', 'for_each', 'if'];
+    public const DEFERRED_BLOCKS = [];
     public const TERMINAL = ['failed', 'completed', 'cancelled'];
     public const MATERIALIZE_ERRORS = [
         'unresolved_template',
@@ -27,6 +31,32 @@ final class WorkflowRunService
         'stale_catalogue',
         'unknown_root',
         'wrong_root',
+    ];
+    public const PAUSE_ERRORS = [
+        'unknown_variable',
+        'invalid_expression',
+        'invalid_path',
+        'division_by_zero',
+        'slice_bounds',
+        'expression_depth',
+        'oversize_variable',
+        'unresolved_template',
+        'prompt_too_long',
+        'attachment_unresolved',
+        'attachment_unsupported',
+        'unsupported_capability',
+        'stale_catalogue',
+        'unknown_root',
+        'wrong_root',
+        'readonly_builtin',
+        'secret_variable',
+        'discovery_invalid',
+    ];
+    public const ADJUSTABLE_CAPS = [
+        'maxGeneratedTurns' => self::MAX_GENERATED_TURNS,
+        'maxLoopItems' => self::MAX_LOOP_ITEMS,
+        'maxLoopDepth' => self::MAX_LOOP_DEPTH,
+        'maxRunTransitions' => self::MAX_RUN_TRANSITIONS,
     ];
     public const TERMINAL_TURN_STATES = ['succeeded', 'failed_retryable', 'failed_permanent', 'uncertain', 'cancelled'];
     public const ACTIVE = ['queued', 'running', 'waiting_interaction', 'paused_user', 'paused_quota', 'paused_worker', 'recovering'];
@@ -209,12 +239,19 @@ final class WorkflowRunService
                 'cursor_json' => $this->encode([
                     'index' => 0,
                     'frame' => self::FRAME,
+                    'stack' => [['kind' => 'root', 'index' => 0, 'frame' => self::FRAME]],
                     'messageId' => $messageId,
                     'waiting' => null,
-                    'reservedUntil' => $sequence + ($promptCount * 2),
+                    'reservedUntil' => $sequence + (max($promptCount, self::MAX_GENERATED_TURNS) * 2),
                     'nextReserved' => $sequence + 1,
                 ]),
-                'policy_json' => $this->encode(['maxTransitions' => self::MAX_TRANSITIONS]),
+                'policy_json' => $this->encode([
+                    'maxTransitions' => self::MAX_TRANSITIONS,
+                    'maxRunTransitions' => self::MAX_RUN_TRANSITIONS,
+                    'maxGeneratedTurns' => self::MAX_GENERATED_TURNS,
+                    'maxLoopItems' => self::MAX_LOOP_ITEMS,
+                    'maxLoopDepth' => self::MAX_LOOP_DEPTH,
+                ]),
                 'counts_json' => $this->encode(['succeededTurns' => 0, 'generatedJobs' => 0, 'transitions' => 0]),
                 'created_at' => $startedAt,
             ]);
@@ -250,12 +287,6 @@ final class WorkflowRunService
             $this->changes->append('session', (string) $session['id'], (int) $locked['revision'] + 1, 'workflow_started');
             $this->changes->append('workflow_run', $runId, 1, 'queued');
             $this->tickLocked($runId);
-            $fresh = $this->lockRun($runId);
-            $cursor = $this->decode((string) $fresh['cursor_json']);
-            $reason = isset($cursor['reason']) && is_string($cursor['reason']) ? $cursor['reason'] : '';
-            if ((string) $fresh['status'] === 'failed' && in_array($reason, self::MATERIALIZE_ERRORS, true)) {
-                throw new \InvalidArgumentException($reason);
-            }
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -397,7 +428,7 @@ final class WorkflowRunService
             if (($waiting['kind'] ?? '') !== 'approval') {
                 throw new \RuntimeException('conflict');
             }
-            $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+            $block = $this->currentBlock($run, $cursor);
             $decisions = isset($block['decisions']) && is_array($block['decisions']) ? $block['decisions'] : [];
             if (!in_array($decision, $decisions, true)) {
                 throw new \InvalidArgumentException('invalid_decision');
@@ -417,7 +448,7 @@ final class WorkflowRunService
                 'approved' => $approved,
             ]);
             if (isset($block['saveAs']) && is_string($block['saveAs']) && $block['saveAs'] !== '') {
-                $this->writeVariable((string) $run['id'], self::FRAME, $block['saveAs'], $decision, false);
+                $this->writeVariable((string) $run['id'], $this->framePath($cursor), $block['saveAs'], $decision, false);
             }
             if (!$approved) {
                 $this->finishRun($run, 'cancelled', $cursor, 'approval_denied');
@@ -425,7 +456,7 @@ final class WorkflowRunService
                 $this->pdo->commit();
                 return $this->get($id) ?? [];
             }
-            $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+            $cursor = $this->advanceCursor($run, $cursor);
             $cursor['waiting'] = null;
             $this->storeRun($run, 'running', $cursor, null);
             $this->tickLocked($id);
@@ -521,7 +552,12 @@ final class WorkflowRunService
             $executionKey = (string) ($waiting['executionKey'] ?? '');
             $turnId = isset($waiting['turnId']) && is_string($waiting['turnId']) ? $waiting['turnId'] : null;
             $commandId = isset($waiting['commandId']) && is_string($waiting['commandId']) ? $waiting['commandId'] : null;
-            $this->updateBlockRun($executionKey, 'succeeded', ['result' => $resultText, 'fixture' => true]);
+            $output = ['result' => $resultText, 'fixture' => true];
+            $block = $this->currentBlock($run, $cursor);
+            if ($this->attachmentChangePolicy($block) === 'reread') {
+                $output = array_merge($output, $this->rereadRecord($run, ['artifact_json' => null, 'id' => $turnId], (string) ($commandId ?? '')));
+            }
+            $this->updateBlockRun($executionKey, 'succeeded', $output);
             if ($turnId !== null) {
                 $updateTurn = $this->pdo->prepare(
                     "UPDATE turns SET status = 'succeeded', result_text = :result_text, finished_at = UTC_TIMESTAMP(),
@@ -541,13 +577,13 @@ final class WorkflowRunService
                 );
                 $updateCommand->execute(['id' => $commandId]);
             }
-            $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+            $block = $this->currentBlock($run, $cursor);
             if (isset($block['saveResultAs']) && is_string($block['saveResultAs']) && $block['saveResultAs'] !== '') {
-                $this->writeVariable($runId, self::FRAME, $block['saveResultAs'], $resultText, false);
+                $this->writeVariable($runId, $this->framePath($cursor), $block['saveResultAs'], $resultText, false);
             }
             $counts = $this->decode((string) $run['counts_json']);
             $counts['succeededTurns'] = (int) ($counts['succeededTurns'] ?? 0) + 1;
-            $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+            $cursor = $this->advanceCursor($run, $cursor);
             $cursor['waiting'] = null;
             $this->storeRun($run, 'running', $cursor, null, $counts);
             $this->tickLocked($runId);
@@ -596,8 +632,10 @@ final class WorkflowRunService
                 if ($status !== 'paused_user') {
                     throw new \RuntimeException('conflict');
                 }
+                $this->applyCapAdjustment($run, $input);
+                $run = $this->lockRun($id);
                 $resume = is_string($cursor['pausedFrom'] ?? null) ? (string) $cursor['pausedFrom'] : 'running';
-                unset($cursor['pausedFrom'], $cursor['pauseRequested']);
+                unset($cursor['pausedFrom'], $cursor['pauseRequested'], $cursor['reason']);
                 $session = $this->pdo->prepare('SELECT state FROM sessions WHERE id = :id');
                 $session->execute(['id' => $run['session_id']]);
                 if ((string) $session->fetchColumn() === 'paused') {
@@ -714,28 +752,36 @@ final class WorkflowRunService
         }
         $program = $this->decode((string) $run['program_json']);
         $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        $cursor = $this->ensureStack($cursor);
         $this->persistKnownSerialPrompts($run, $blocks, (int) ($cursor['index'] ?? 0));
         $counts = $this->decode((string) $run['counts_json']);
         $transitions = 0;
-        $max = (int) (($this->decode((string) $run['policy_json'])['maxTransitions'] ?? self::MAX_TRANSITIONS));
+        $policy = $this->decode((string) $run['policy_json']);
+        $max = (int) ($policy['maxTransitions'] ?? self::MAX_TRANSITIONS);
         $max = max(1, min(self::MAX_TRANSITIONS, $max));
+        $maxRunTransitions = max(1, (int) ($policy['maxRunTransitions'] ?? self::MAX_RUN_TRANSITIONS));
+        $maxGeneratedTurns = max(1, (int) ($policy['maxGeneratedTurns'] ?? self::MAX_GENERATED_TURNS));
 
         while ($transitions < $max) {
-            $index = (int) ($cursor['index'] ?? 0);
-            if ($index >= count($blocks)) {
-                if ($this->hasPendingJobs($runId)) {
-                    $this->storeRun($run, 'running', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null, $counts);
-                    return;
-                }
-                $this->finishRun($run, 'completed', $cursor, null, $counts);
-                $this->releaseHeldTurns((string) $run['session_id']);
+            if ((int) ($counts['transitions'] ?? 0) >= $maxRunTransitions) {
+                $this->pauseForCap($run, $cursor, $counts, 'cap_transitions');
                 return;
             }
-            $block = $blocks[$index] ?? null;
-            if (!is_array($block)) {
-                $this->finishRun($run, 'failed', $cursor, 'invalid_block', $counts);
-                $this->releaseHeldTurns((string) $run['session_id']);
-                return;
+            $cursor = $this->ensureStack($cursor);
+            $block = $this->currentBlock($run, $cursor);
+            if ($block === []) {
+                if ($this->stackFinished($run, $cursor)) {
+                    if ($this->hasPendingJobs($runId)) {
+                        $this->storeRun($run, 'running', $cursor, $run['active_turn_id'] !== null ? (string) $run['active_turn_id'] : null, $counts);
+                        return;
+                    }
+                    $this->finishRun($run, 'completed', $cursor, null, $counts);
+                    $this->releaseHeldTurns((string) $run['session_id']);
+                    return;
+                }
+                $cursor = $this->advanceCursor($run, $cursor);
+                $transitions++;
+                continue;
             }
             $type = isset($block['type']) && is_string($block['type']) ? $block['type'] : '';
             $blockId = isset($block['id']) && is_string($block['id']) ? $block['id'] : '';
@@ -744,10 +790,11 @@ final class WorkflowRunService
                 $this->releaseHeldTurns((string) $run['session_id']);
                 return;
             }
-            $executionKey = $this->executionKey($runId, $blockId, self::FRAME);
+            $frame = $this->framePath($cursor);
+            $executionKey = $this->executionKey($runId, $blockId, $frame);
             $existing = $this->blockRunByKey($executionKey);
             if ($existing !== null && in_array((string) $existing['status'], ['succeeded', 'skipped'], true)) {
-                $cursor['index'] = $index + 1;
+                $cursor = $this->advanceCursor($run, $cursor);
                 $transitions++;
                 continue;
             }
@@ -770,14 +817,43 @@ final class WorkflowRunService
 
             if ($type === 'set_variable') {
                 try {
-                    $this->applySetVariable($run, $block, $executionKey);
+                    $this->applySetVariable($run, $block, $executionKey, $cursor);
                 } catch (\InvalidArgumentException $error) {
-                    $this->insertBlockRun($runId, $executionKey, $blockId, 'failed', ['error' => $error->getMessage()], null);
-                    $this->finishRun($run, 'failed', $cursor, $error->getMessage(), $counts);
-                    $this->releaseHeldTurns((string) $run['session_id']);
+                    $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
                     return;
                 }
-                $cursor['index'] = $index + 1;
+                $cursor = $this->advanceCursor($run, $cursor);
+                $transitions++;
+                $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
+                $run = $this->lockRun($runId);
+                continue;
+            }
+
+            if ($type === 'for_each') {
+                try {
+                    $entered = $this->enterForEach($run, $block, $executionKey, $cursor, $policy);
+                } catch (\InvalidArgumentException $error) {
+                    $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
+                    return;
+                }
+                if (($entered['paused'] ?? false) === true) {
+                    $this->pauseForCap($run, $cursor, $counts, (string) $entered['reason']);
+                    return;
+                }
+                $cursor = $entered['cursor'];
+                $transitions++;
+                $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
+                $run = $this->lockRun($runId);
+                continue;
+            }
+
+            if ($type === 'if') {
+                try {
+                    $cursor = $this->enterIf($run, $block, $executionKey, $cursor);
+                } catch (\InvalidArgumentException $error) {
+                    $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
+                    return;
+                }
                 $transitions++;
                 $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
                 $run = $this->lockRun($runId);
@@ -788,9 +864,7 @@ final class WorkflowRunService
                 try {
                     $job = $this->materializeDiscover($run, $block, $executionKey);
                 } catch (\InvalidArgumentException $error) {
-                    $this->insertBlockRun($runId, $executionKey, $blockId, 'failed', ['error' => $error->getMessage()], null);
-                    $this->finishRun($run, 'failed', $cursor, $error->getMessage(), $counts);
-                    $this->releaseHeldTurns((string) $run['session_id']);
+                    $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
                     return;
                 }
                 $cursor['waiting'] = [
@@ -799,7 +873,6 @@ final class WorkflowRunService
                     'blockId' => $blockId,
                     'commandId' => $job['commandId'],
                 ];
-                $counts['generatedJobs'] = (int) ($counts['generatedJobs'] ?? 0) + 1;
                 $counts['transitions'] = (int) ($counts['transitions'] ?? 0) + 1;
                 $this->storeRun($run, 'running', $cursor, null, $counts);
                 $this->setSessionState((string) $run['session_id'], 'running');
@@ -810,7 +883,7 @@ final class WorkflowRunService
                 $this->insertBlockRun($runId, $executionKey, $blockId, 'waiting', [
                     'template' => $block['template'] ?? null,
                     'decisions' => $block['decisions'] ?? [],
-                ], null);
+                ], null, $frame);
                 $cursor['waiting'] = [
                     'kind' => 'approval',
                     'executionKey' => $executionKey,
@@ -825,12 +898,15 @@ final class WorkflowRunService
                 return;
             }
 
+            if ((int) ($counts['generatedJobs'] ?? 0) >= $maxGeneratedTurns) {
+                $this->pauseForCap($run, $cursor, $counts, 'cap_turns');
+                return;
+            }
+
             try {
-                $job = $this->materializePrompt($run, $block, $executionKey);
+                $job = $this->materializePrompt($run, $block, $executionKey, $cursor);
             } catch (\InvalidArgumentException $error) {
-                $this->insertBlockRun($runId, $executionKey, $blockId, 'failed', ['error' => $error->getMessage()], null);
-                $this->finishRun($run, 'failed', $cursor, $error->getMessage(), $counts);
-                $this->releaseHeldTurns((string) $run['session_id']);
+                $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
                 return;
             }
             $cursor = $this->mergeReservedCursor((string) $run['id'], $cursor);
@@ -855,17 +931,18 @@ final class WorkflowRunService
      * @param array<string, mixed> $run
      * @param array<string, mixed> $block
      */
-    private function applySetVariable(array $run, array $block, string $executionKey): void
+    private function applySetVariable(array $run, array $block, string $executionKey, array $cursor): void
     {
         $name = isset($block['name']) && is_string($block['name']) ? $block['name'] : '';
         if ($name === '' || in_array($name, WorkflowValidator::BUILTINS, true)) {
             throw new \InvalidArgumentException('readonly_builtin');
         }
-        $scope = $this->variableScope((string) $run['id']);
+        $scope = $this->variableScope((string) $run['id'], $cursor);
         $value = WorkflowExpression::evaluate($block['value'] ?? null, $scope);
         WorkflowExpression::encode($value);
-        $this->writeVariable((string) $run['id'], self::FRAME, $name, $value, false);
-        $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'succeeded', ['value' => $value], null);
+        $frame = $this->framePath($cursor);
+        $this->writeVariable((string) $run['id'], $frame, $name, $value, false);
+        $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'succeeded', ['value' => $value], null, $frame);
     }
 
     /**
@@ -873,7 +950,7 @@ final class WorkflowRunService
      * @param array<string, mixed> $block
      * @return array{turnId: string, commandId: string, messageId: string}
      */
-    private function materializePrompt(array $run, array $block, string $executionKey): array
+    private function materializePrompt(array $run, array $block, string $executionKey, array $cursor = []): array
     {
         $existing = $this->blockRunByKey($executionKey);
         if ($existing !== null && is_string($existing['turn_id'] ?? null) && $existing['turn_id'] !== '') {
@@ -893,7 +970,7 @@ final class WorkflowRunService
         if (!is_array($sessionRow)) {
             throw new \RuntimeException('missing');
         }
-        $scopeVars = $this->variableScope((string) $run['id']);
+        $scopeVars = $this->variableScope((string) $run['id'], $cursor);
         $label = isset($block['label']) && is_string($block['label']) ? $block['label'] : (string) ($block['id'] ?? 'prompt');
         $template = isset($block['template']) && is_string($block['template']) ? $block['template'] : '';
         $resolved = WorkflowTemplate::resolve($template, $scopeVars);
@@ -999,7 +1076,7 @@ final class WorkflowRunService
                     'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                     'expectedArtifacts' => $block['expectedArtifacts'] ?? [],
                     'planDirectory' => isset($block['planDirectory']) && is_string($block['planDirectory']) ? $block['planDirectory'] : null,
-                    'attachmentChangePolicy' => ($block['attachmentChangePolicy'] ?? 'fail') === 'ask' ? 'ask' : 'fail',
+                    'attachmentChangePolicy' => $this->attachmentChangePolicy($block),
                     'acceptanceRequired' => ($block['acceptanceRequired'] ?? false) === true,
                     'resultType' => $block['resultType'] ?? 'text',
                     'timeoutMs' => isset($block['timeoutMs']) && is_int($block['timeoutMs']) ? $block['timeoutMs'] : null,
@@ -1020,11 +1097,12 @@ final class WorkflowRunService
             'mode' => $choice['mode'],
             'modelId' => $choice['modelId'],
             'attachments' => $attachments,
+            'attachmentChangePolicy' => $this->attachmentChangePolicy($block),
         ];
         if ($existing !== null) {
             $this->promoteQueuedBlockRun($executionKey, $output, $turnId);
         } else {
-            $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'waiting', $output, $turnId);
+            $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'waiting', $output, $turnId, $this->framePath($cursor));
         }
         $this->changes->append('turn', $turnId, 1, 'queued');
         $this->changes->append('command', $commandId, 1, 'queued');
@@ -1230,7 +1308,7 @@ final class WorkflowRunService
         $executionKey = (string) ($waiting['executionKey'] ?? '');
         $existing = $executionKey !== '' ? $this->blockRunByKey($executionKey) : null;
         $counts = $this->decode((string) $run['counts_json']);
-        $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+        $block = $this->currentBlock($run, $cursor);
         $result = $this->decodeNullable($command['result_json'] ?? null);
         $status = (string) $command['status'];
         if ($existing !== null && (string) $existing['status'] === 'succeeded') {
@@ -1269,10 +1347,10 @@ final class WorkflowRunService
             $this->releaseHeldTurns((string) $run['session_id']);
             return;
         }
-        $this->writeVariable((string) $run['id'], self::FRAME, $saveAs, $files, false);
+        $this->writeVariable((string) $run['id'], $this->framePath($cursor), $saveAs, $files, false);
         $this->updateBlockRun($executionKey, 'succeeded', ['files' => $files, 'count' => count($files), 'frozen' => true]);
         $this->storeBlockRefs($executionKey, $files);
-        $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+        $cursor = $this->advanceCursor($run, $cursor);
         $cursor['waiting'] = null;
         $paused = ($cursor['pauseRequested'] ?? false) === true || (string) $run['status'] === 'paused_user';
         $this->storeRun($run, $paused ? 'paused_user' : 'running', $cursor, null, $counts);
@@ -1364,7 +1442,7 @@ final class WorkflowRunService
         }
         $counts = $this->decode((string) $run['counts_json']);
         $status = (string) $turn['status'];
-        $block = $this->blockAt($run, (int) ($cursor['index'] ?? 0));
+        $block = $this->currentBlock($run, $cursor);
         if ($status === 'succeeded') {
             $assertion = $this->assertPromptOutcome($run, $block, $turn, (string) ($waiting['commandId'] ?? ''));
             if ($assertion !== null) {
@@ -1374,20 +1452,24 @@ final class WorkflowRunService
                 return;
             }
             $resultText = is_string($turn['result_text'] ?? null) ? (string) $turn['result_text'] : '';
-            $this->updateBlockRun($executionKey, 'succeeded', [
+            $output = [
                 'result' => $resultText,
                 'usage' => $this->decodeNullable($turn['usage_json'] ?? null),
-            ]);
+            ];
+            if ($this->attachmentChangePolicy($block) === 'reread') {
+                $output = array_merge($output, $this->rereadRecord($run, $turn, (string) ($waiting['commandId'] ?? '')));
+            }
+            $this->updateBlockRun($executionKey, 'succeeded', $output);
             if (isset($block['saveResultAs']) && is_string($block['saveResultAs']) && $block['saveResultAs'] !== '') {
                 $stored = $resultText;
                 if (($block['resultType'] ?? 'text') === 'json') {
                     $decoded = json_decode($resultText, true);
                     $stored = $decoded;
                 }
-                $this->writeVariable((string) $run['id'], self::FRAME, $block['saveResultAs'], $stored, false);
+                $this->writeVariable((string) $run['id'], $this->framePath($cursor), $block['saveResultAs'], $stored, false);
             }
             $counts['succeededTurns'] = (int) ($counts['succeededTurns'] ?? 0) + 1;
-            $cursor['index'] = (int) ($cursor['index'] ?? 0) + 1;
+            $cursor = $this->advanceCursor($run, $cursor);
             $cursor['waiting'] = null;
             $paused = ($cursor['pauseRequested'] ?? false) === true || (string) $run['status'] === 'paused_user';
             $this->storeRun($run, $paused ? 'paused_user' : 'running', $cursor, null, $counts);
@@ -1513,9 +1595,54 @@ final class WorkflowRunService
             return $kind === 'attachment_ask' ? 'attachment_ask' : 'workflow_approval';
         }
         if ((string) $row['status'] === 'paused_user') {
-            return 'paused_user';
+            return is_string($reason) && $reason !== '' ? $reason : 'paused_user';
         }
         return $reason;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $turn
+     * @return array<string, mixed>
+     */
+    private function rereadRecord(array $run, array $turn, string $commandId): array
+    {
+        $record = [
+            'reread' => true,
+            'rereadRevision' => (int) ($run['revision'] ?? 0) + 1,
+            'attachmentPath' => $this->attachmentPathFromTurn($turn),
+        ];
+        if ($commandId !== '') {
+            $command = $this->pdo->prepare('SELECT result_json, payload FROM commands WHERE id = :id');
+            $command->execute(['id' => $commandId]);
+            $row = $command->fetch();
+            if (is_array($row)) {
+                $result = $this->decodeNullable($row['result_json'] ?? null);
+                $attachment = is_array($result) && isset($result['attachment']) && is_array($result['attachment'])
+                    ? $result['attachment']
+                    : null;
+                if (is_array($attachment)) {
+                    if (isset($attachment['relativePath']) && is_string($attachment['relativePath'])) {
+                        $record['attachmentPath'] = $attachment['relativePath'];
+                    }
+                    if (isset($attachment['contentHash']) && is_string($attachment['contentHash'])) {
+                        $record['attachmentHash'] = $attachment['contentHash'];
+                    }
+                    if (isset($attachment['size']) && (is_int($attachment['size']) || is_float($attachment['size']))) {
+                        $record['attachmentSize'] = (int) $attachment['size'];
+                    }
+                }
+                if (($record['attachmentPath'] ?? null) === null) {
+                    $payload = $this->decode((string) ($row['payload'] ?? '{}'));
+                    $refs = isset($payload['attachments']) && is_array($payload['attachments']) ? $payload['attachments'] : [];
+                    $first = is_array($refs[0] ?? null) ? $refs[0] : [];
+                    if (isset($first['relativePath']) && is_string($first['relativePath'])) {
+                        $record['attachmentPath'] = $first['relativePath'];
+                    }
+                }
+            }
+        }
+        return $record;
     }
 
     private function gitAssertionSatisfied(string $commandId): bool
@@ -1573,7 +1700,14 @@ final class WorkflowRunService
     private function persistKnownSerialPrompts(array $run, array $blocks, int $fromIndex): void
     {
         foreach ($blocks as $index => $block) {
-            if ($index < $fromIndex || !is_array($block) || ($block['type'] ?? '') !== 'prompt') {
+            if (!is_array($block)) {
+                continue;
+            }
+            $type = (string) ($block['type'] ?? '');
+            if (in_array($type, ['for_each', 'if'], true)) {
+                break;
+            }
+            if ($index < $fromIndex || $type !== 'prompt') {
                 continue;
             }
             $blockId = isset($block['id']) && is_string($block['id']) ? $block['id'] : '';
@@ -2180,22 +2314,48 @@ final class WorkflowRunService
     }
 
     /** @return array<string, mixed> */
-    private function variableScope(string $runId): array
+    private function variableScope(string $runId, array $cursor = []): array
     {
+        $cursor = $this->ensureStack($cursor);
         $statement = $this->pdo->prepare(
-            'SELECT name, value_json FROM workflow_variables WHERE run_id = :run_id AND frame_scope = :frame_scope'
+            'SELECT frame_scope, name, value_json FROM workflow_variables WHERE run_id = :run_id'
         );
-        $statement->execute(['run_id' => $runId, 'frame_scope' => self::FRAME]);
-        $scope = [];
+        $statement->execute(['run_id' => $runId]);
+        $byFrame = [];
         foreach ($statement->fetchAll() as $row) {
-            if (is_array($row)) {
-                $scope[(string) $row['name']] = json_decode((string) $row['value_json'], true);
+            if (!is_array($row)) {
+                continue;
             }
+            $frame = (string) $row['frame_scope'];
+            $byFrame[$frame][(string) $row['name']] = json_decode((string) $row['value_json'], true);
+        }
+        $scope = $byFrame[self::FRAME] ?? [];
+        foreach ($cursor['stack'] as $entry) {
+            if (!is_array($entry) || ($entry['kind'] ?? '') !== 'for_each') {
+                continue;
+            }
+            $frame = isset($entry['frame']) && is_string($entry['frame']) ? $entry['frame'] : '';
+            if ($frame !== '' && isset($byFrame[$frame]) && is_array($byFrame[$frame])) {
+                foreach ($byFrame[$frame] as $name => $value) {
+                    $scope[$name] = $value;
+                }
+            }
+            $itemVar = isset($entry['itemVar']) && is_string($entry['itemVar']) ? $entry['itemVar'] : '';
+            $items = isset($entry['items']) && is_array($entry['items']) ? $entry['items'] : [];
+            $iteration = (int) ($entry['iteration'] ?? 1);
+            $item = $items[$iteration - 1] ?? null;
+            if ($itemVar !== '') {
+                $scope[$itemVar] = $item;
+            }
+            $scope['currentItem'] = $item;
+            $scope['iterationIndex'] = $iteration;
+            $scope['totalIterations'] = (int) ($entry['total'] ?? count($items));
+            $scope['completedIterations'] = $this->exposedCompletedIterations($runId, $entry, $cursor);
         }
         return $scope;
     }
 
-    private function insertBlockRun(string $runId, string $executionKey, string $blockId, string $status, mixed $output, ?string $turnId): void
+    private function insertBlockRun(string $runId, string $executionKey, string $blockId, string $status, mixed $output, ?string $turnId, string $frame = self::FRAME): void
     {
         $existing = $this->blockRunByKey($executionKey);
         if ($existing !== null) {
@@ -2213,7 +2373,7 @@ final class WorkflowRunService
                 'run_id' => $runId,
                 'execution_key' => $executionKey,
                 'block_id' => $blockId,
-                'frame_json' => $this->encode(['id' => self::FRAME, 'indices' => []]),
+                'frame_json' => $this->encode(['id' => $frame, 'indices' => []]),
                 'output_json' => $output === null ? null : $this->encode($output),
                 'status' => $status,
                 'turn_id' => $turnId,
@@ -2369,6 +2529,468 @@ final class WorkflowRunService
             throw new \InvalidArgumentException('workflow_unavailable');
         }
         return $this->decode($json);
+    }
+
+    /**
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function ensureStack(array $cursor): array
+    {
+        if (!isset($cursor['stack']) || !is_array($cursor['stack']) || $cursor['stack'] === [] || !array_is_list($cursor['stack'])) {
+            $cursor['stack'] = [[
+                'kind' => 'root',
+                'index' => (int) ($cursor['index'] ?? 0),
+                'frame' => self::FRAME,
+            ]];
+        }
+        $root = is_array($cursor['stack'][0] ?? null) ? $cursor['stack'][0] : ['kind' => 'root', 'index' => 0, 'frame' => self::FRAME];
+        $cursor['index'] = (int) ($root['index'] ?? 0);
+        $cursor['frame'] = $this->framePath($cursor);
+        return $cursor;
+    }
+
+    /**
+     * @param array<string, mixed> $cursor
+     */
+    private function framePath(array $cursor): string
+    {
+        $stack = isset($cursor['stack']) && is_array($cursor['stack']) ? $cursor['stack'] : [];
+        $top = $stack === [] ? null : $stack[count($stack) - 1];
+        if (is_array($top) && isset($top['frame']) && is_string($top['frame']) && $top['frame'] !== '') {
+            return $top['frame'];
+        }
+        return self::FRAME;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function currentBlock(array $run, array $cursor): array
+    {
+        $cursor = $this->ensureStack($cursor);
+        $blocks = $this->currentBlocks($run, $cursor);
+        $stack = $cursor['stack'];
+        $top = is_array($stack[count($stack) - 1] ?? null) ? $stack[count($stack) - 1] : [];
+        $index = (int) ($top['index'] ?? 0);
+        $block = $blocks[$index] ?? null;
+        return is_array($block) ? $block : [];
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @return list<mixed>
+     */
+    private function currentBlocks(array $run, array $cursor): array
+    {
+        $program = $this->decode((string) $run['program_json']);
+        $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        $stack = isset($cursor['stack']) && is_array($cursor['stack']) ? $cursor['stack'] : [];
+        for ($i = 1, $count = count($stack); $i < $count; $i++) {
+            $entry = is_array($stack[$i] ?? null) ? $stack[$i] : [];
+            $parentIndex = (int) (($stack[$i - 1]['index'] ?? 0));
+            $parent = is_array($blocks[$parentIndex] ?? null) ? $blocks[$parentIndex] : [];
+            if (($entry['kind'] ?? '') === 'for_each') {
+                $blocks = isset($parent['blocks']) && is_array($parent['blocks']) ? $parent['blocks'] : [];
+            } elseif (($entry['kind'] ?? '') === 'if') {
+                $branch = ($entry['branch'] ?? '') === 'else' ? 'else' : 'then';
+                $blocks = isset($parent[$branch]) && is_array($parent[$branch]) ? $parent[$branch] : [];
+            } else {
+                $blocks = [];
+            }
+        }
+        return $blocks;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     */
+    private function stackFinished(array $run, array $cursor): bool
+    {
+        $cursor = $this->ensureStack($cursor);
+        $program = $this->decode((string) $run['program_json']);
+        $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
+        return count($cursor['stack']) === 1 && (int) ($cursor['index'] ?? 0) >= count($blocks);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function advanceCursor(array $run, array $cursor): array
+    {
+        $cursor = $this->ensureStack($cursor);
+        $topIndex = count($cursor['stack']) - 1;
+        $cursor['stack'][$topIndex]['index'] = (int) ($cursor['stack'][$topIndex]['index'] ?? 0) + 1;
+        while ($cursor['stack'] !== []) {
+            $topIndex = count($cursor['stack']) - 1;
+            $top = $cursor['stack'][$topIndex];
+            $blocks = $this->currentBlocks($run, $cursor);
+            if ((int) ($top['index'] ?? 0) < count($blocks)) {
+                return $this->ensureStack($cursor);
+            }
+            $kind = (string) ($top['kind'] ?? 'root');
+            if ($kind === 'if') {
+                array_pop($cursor['stack']);
+                if ($cursor['stack'] === []) {
+                    break;
+                }
+                $parent = count($cursor['stack']) - 1;
+                $cursor['stack'][$parent]['index'] = (int) ($cursor['stack'][$parent]['index'] ?? 0) + 1;
+                continue;
+            }
+            if ($kind === 'for_each') {
+                $iteration = (int) ($top['iteration'] ?? 1);
+                $total = (int) ($top['total'] ?? 0);
+                $cursor['stack'][$topIndex]['completed'] = $iteration;
+                $this->writeLoopVars((string) $run['id'], $cursor['stack'][$topIndex]);
+                if ($iteration < $total) {
+                    $next = $iteration + 1;
+                    $parentFrame = (string) ($top['parentFrame'] ?? self::FRAME);
+                    $blockId = (string) ($top['blockId'] ?? '');
+                    $cursor['stack'][$topIndex]['iteration'] = $next;
+                    $cursor['stack'][$topIndex]['index'] = 0;
+                    $cursor['stack'][$topIndex]['completed'] = $iteration;
+                    $cursor['stack'][$topIndex]['frame'] = $parentFrame . '.' . $blockId . '.' . $next;
+                    $this->writeLoopVars((string) $run['id'], $cursor['stack'][$topIndex]);
+                    return $this->ensureStack($cursor);
+                }
+                $this->exportLoopVars((string) $run['id'], $top);
+                $loopKey = $this->executionKey((string) $run['id'], (string) ($top['blockId'] ?? ''), (string) ($top['parentFrame'] ?? self::FRAME));
+                $this->updateBlockRun($loopKey, 'succeeded', [
+                    'total' => $total,
+                    'completed' => $total,
+                    'snapshot' => $top['items'] ?? [],
+                ]);
+                array_pop($cursor['stack']);
+                if ($cursor['stack'] === []) {
+                    break;
+                }
+                $parent = count($cursor['stack']) - 1;
+                $cursor['stack'][$parent]['index'] = (int) ($cursor['stack'][$parent]['index'] ?? 0) + 1;
+                continue;
+            }
+            break;
+        }
+        return $this->ensureStack($cursor);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed> $policy
+     * @return array{cursor: array<string, mixed>, paused?: bool, reason?: string}
+     */
+    private function enterForEach(array $run, array $block, string $executionKey, array $cursor, array $policy): array
+    {
+        $cursor = $this->ensureStack($cursor);
+        $existing = $this->blockRunByKey($executionKey);
+        if ($existing !== null && (string) $existing['status'] === 'succeeded') {
+            return ['cursor' => $this->advanceCursor($run, $cursor)];
+        }
+        if ($existing !== null && (string) $existing['status'] === 'running') {
+            foreach ($cursor['stack'] as $entry) {
+                if (is_array($entry) && ($entry['kind'] ?? '') === 'for_each' && ($entry['blockId'] ?? '') === ($block['id'] ?? '')) {
+                    return ['cursor' => $cursor];
+                }
+            }
+        }
+        $items = null;
+        if ($existing !== null && (string) $existing['status'] === 'running') {
+            $stored = $this->decodeNullable($existing['output_json'] ?? null);
+            if (is_array($stored) && isset($stored['snapshot']) && is_array($stored['snapshot']) && array_is_list($stored['snapshot'])) {
+                $items = $stored['snapshot'];
+            }
+        }
+        if ($items === null) {
+            $scope = $this->variableScope((string) $run['id'], $cursor);
+            $items = WorkflowExpression::evaluate($block['items'] ?? null, $scope);
+        }
+        if (!is_array($items) || !array_is_list($items)) {
+            throw new \InvalidArgumentException('invalid_expression');
+        }
+        $policyMax = max(1, min(self::MAX_LOOP_ITEMS, (int) ($policy['maxLoopItems'] ?? self::MAX_LOOP_ITEMS)));
+        $blockMax = isset($block['maxItems']) && is_int($block['maxItems'])
+            ? max(1, min(self::MAX_LOOP_ITEMS, $block['maxItems']))
+            : $policyMax;
+        $maxItems = (($policy['capsAdjusted'] ?? false) === true) ? $policyMax : min($blockMax, $policyMax);
+        if (count($items) > $maxItems) {
+            return ['cursor' => $cursor, 'paused' => true, 'reason' => 'cap_items'];
+        }
+        $depth = 0;
+        foreach ($cursor['stack'] as $entry) {
+            if (is_array($entry) && ($entry['kind'] ?? '') === 'for_each') {
+                $depth++;
+            }
+        }
+        $maxDepth = max(1, (int) ($policy['maxLoopDepth'] ?? self::MAX_LOOP_DEPTH));
+        if ($depth >= $maxDepth) {
+            return ['cursor' => $cursor, 'paused' => true, 'reason' => 'cap_depth'];
+        }
+        $parentFrame = $this->framePath($cursor);
+        $blockId = (string) ($block['id'] ?? '');
+        $itemVar = isset($block['itemVar']) && is_string($block['itemVar']) ? $block['itemVar'] : 'item';
+        $exportVars = isset($block['exportVars']) && is_array($block['exportVars']) ? $block['exportVars'] : [];
+        $this->insertBlockRun((string) $run['id'], $executionKey, $blockId, 'running', [
+            'snapshot' => $items,
+            'total' => count($items),
+            'frozen' => true,
+        ], null, $parentFrame);
+        if ($items === []) {
+            $this->updateBlockRun($executionKey, 'succeeded', ['snapshot' => [], 'total' => 0, 'completed' => 0, 'frozen' => true]);
+            return ['cursor' => $this->advanceCursor($run, $cursor)];
+        }
+        $frame = $parentFrame . '.' . $blockId . '.1';
+        $loop = [
+            'kind' => 'for_each',
+            'blockId' => $blockId,
+            'parentFrame' => $parentFrame,
+            'frame' => $frame,
+            'index' => 0,
+            'iteration' => 1,
+            'total' => count($items),
+            'completed' => 0,
+            'itemVar' => $itemVar,
+            'items' => $items,
+            'exportVars' => $exportVars,
+        ];
+        $cursor['stack'][] = $loop;
+        $this->writeLoopVars((string) $run['id'], $loop);
+        return ['cursor' => $this->ensureStack($cursor)];
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $cursor
+     * @return array<string, mixed>
+     */
+    private function enterIf(array $run, array $block, string $executionKey, array $cursor): array
+    {
+        $cursor = $this->ensureStack($cursor);
+        $scope = $this->variableScope((string) $run['id'], $cursor);
+        $decision = WorkflowExpression::evaluate($block['condition'] ?? null, $scope);
+        if (!is_bool($decision)) {
+            throw new \InvalidArgumentException('invalid_expression');
+        }
+        $branch = $decision ? 'then' : 'else';
+        $selected = isset($block[$branch]) && is_array($block[$branch]) ? $block[$branch] : [];
+        $skippedName = $decision ? 'else' : 'then';
+        $skipped = isset($block[$skippedName]) && is_array($block[$skippedName]) ? $block[$skippedName] : [];
+        $parentFrame = $this->framePath($cursor);
+        $this->insertBlockRun((string) $run['id'], $executionKey, (string) ($block['id'] ?? ''), 'succeeded', [
+            'decision' => $decision,
+            'branch' => $branch,
+            'reason' => $decision ? 'condition_true' : 'condition_false',
+        ], null, $parentFrame);
+        foreach ($skipped as $child) {
+            if (!is_array($child) || !isset($child['id']) || !is_string($child['id'])) {
+                continue;
+            }
+            $skipFrame = $parentFrame . '.' . (string) ($block['id'] ?? 'if') . '.' . $skippedName;
+            $this->insertBlockRun(
+                (string) $run['id'],
+                $this->executionKey((string) $run['id'], $child['id'], $skipFrame),
+                $child['id'],
+                'skipped',
+                ['reason' => 'branch_not_taken', 'branch' => $skippedName],
+                null,
+                $skipFrame
+            );
+        }
+        if ($selected === []) {
+            return $this->advanceCursor($run, $cursor);
+        }
+        $cursor['stack'][] = [
+            'kind' => 'if',
+            'blockId' => (string) ($block['id'] ?? ''),
+            'parentFrame' => $parentFrame,
+            'frame' => $parentFrame . '.' . (string) ($block['id'] ?? 'if') . '.' . $branch,
+            'index' => 0,
+            'branch' => $branch,
+            'decision' => $decision,
+        ];
+        return $this->ensureStack($cursor);
+    }
+
+    /**
+     * @param array<string, mixed> $loop
+     */
+    private function writeLoopVars(string $runId, array $loop): void
+    {
+        $frame = isset($loop['frame']) && is_string($loop['frame']) ? $loop['frame'] : self::FRAME;
+        $items = isset($loop['items']) && is_array($loop['items']) ? $loop['items'] : [];
+        $iteration = (int) ($loop['iteration'] ?? 1);
+        $item = $items[$iteration - 1] ?? null;
+        $itemVar = isset($loop['itemVar']) && is_string($loop['itemVar']) ? $loop['itemVar'] : '';
+        if ($itemVar !== '') {
+            $this->writeVariable($runId, $frame, $itemVar, $item, false);
+        }
+        $this->writeVariable($runId, $frame, 'currentItem', $item, false);
+        $this->writeVariable($runId, $frame, 'iterationIndex', $iteration, false);
+        $this->writeVariable($runId, $frame, 'totalIterations', (int) ($loop['total'] ?? count($items)), false);
+        $this->writeVariable($runId, $frame, 'completedIterations', (int) ($loop['completed'] ?? 0), false);
+    }
+
+    /**
+     * @param array<string, mixed> $loop
+     */
+    private function exportLoopVars(string $runId, array $loop): void
+    {
+        $exports = isset($loop['exportVars']) && is_array($loop['exportVars']) ? $loop['exportVars'] : [];
+        if ($exports === []) {
+            return;
+        }
+        $frame = isset($loop['frame']) && is_string($loop['frame']) ? $loop['frame'] : '';
+        $parent = isset($loop['parentFrame']) && is_string($loop['parentFrame']) ? $loop['parentFrame'] : self::FRAME;
+        $scope = [];
+        $statement = $this->pdo->prepare(
+            'SELECT name, value_json FROM workflow_variables WHERE run_id = :run_id AND frame_scope = :frame_scope'
+        );
+        $statement->execute(['run_id' => $runId, 'frame_scope' => $frame]);
+        foreach ($statement->fetchAll() as $row) {
+            if (is_array($row)) {
+                $scope[(string) $row['name']] = json_decode((string) $row['value_json'], true);
+            }
+        }
+        foreach ($exports as $name) {
+            if (!is_string($name) || $name === '' || !array_key_exists($name, $scope)) {
+                continue;
+            }
+            $this->writeVariable($runId, $parent, $name, $scope[$name], false);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @param array<string, mixed> $cursor
+     */
+    private function exposedCompletedIterations(string $runId, array $entry, array $cursor): int
+    {
+        $stored = (int) ($entry['completed'] ?? 0);
+        $iteration = (int) ($entry['iteration'] ?? 1);
+        $stack = isset($cursor['stack']) && is_array($cursor['stack']) ? $cursor['stack'] : [];
+        $top = is_array($stack[count($stack) - 1] ?? null) ? $stack[count($stack) - 1] : [];
+        $isTop = ($top['kind'] ?? '') === 'for_each' && ($top['frame'] ?? '') === ($entry['frame'] ?? '');
+        if (!$isTop) {
+            return $iteration;
+        }
+        $index = (int) ($entry['index'] ?? 0);
+        if ($index < 1) {
+            return $stored;
+        }
+        $run = $this->runRow($runId);
+        if ($run === null) {
+            return $stored;
+        }
+        $probe = $cursor;
+        $probe['stack'][count($probe['stack']) - 1] = $entry;
+        $blocks = $this->currentBlocks($run, $this->ensureStack($probe));
+        $frame = isset($entry['frame']) && is_string($entry['frame']) ? $entry['frame'] : self::FRAME;
+        for ($i = 0; $i < $index; $i++) {
+            $child = $blocks[$i] ?? null;
+            if (!is_array($child) || ($child['type'] ?? '') !== 'prompt') {
+                continue;
+            }
+            $childId = isset($child['id']) && is_string($child['id']) ? $child['id'] : '';
+            $existing = $childId !== '' ? $this->blockRunByKey($this->executionKey($runId, $childId, $frame)) : null;
+            if ($existing === null || (string) $existing['status'] !== 'succeeded') {
+                return $stored;
+            }
+        }
+        return $iteration;
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed> $counts
+     */
+    private function pauseForCap(array $run, array $cursor, array $counts, string $reason): void
+    {
+        $this->pauseVisible($run, $cursor, $counts, $reason);
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed> $counts
+     */
+    private function pauseVisible(array $run, array $cursor, array $counts, string $reason): void
+    {
+        if (!in_array($reason, self::PAUSE_ERRORS, true) && !str_starts_with($reason, 'cap_')) {
+            $this->finishRun($run, 'failed', $cursor, $reason, $counts);
+            $this->releaseHeldTurns((string) $run['session_id']);
+            return;
+        }
+        $cursor['reason'] = $reason;
+        $cursor['pausedFrom'] = 'running';
+        $cursor['pauseRequested'] = true;
+        $this->storeRun($run, 'paused_user', $cursor, null, $counts);
+        $this->setSessionState((string) $run['session_id'], 'paused');
+    }
+
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $input
+     */
+    private function applyCapAdjustment(array $run, array $input): void
+    {
+        $requested = [];
+        if (isset($input['policy']) && is_array($input['policy'])) {
+            $requested = $input['policy'];
+        }
+        foreach (self::ADJUSTABLE_CAPS as $key => $ceiling) {
+            if (array_key_exists($key, $input)) {
+                $requested[$key] = $input[$key];
+            }
+        }
+        if ($requested === []) {
+            return;
+        }
+        $policy = $this->decode((string) $run['policy_json']);
+        $changed = false;
+        foreach (self::ADJUSTABLE_CAPS as $key => $ceiling) {
+            if (!array_key_exists($key, $requested)) {
+                continue;
+            }
+            if (!is_int($requested[$key]) && !(is_string($requested[$key]) && preg_match('/^[0-9]+$/', $requested[$key]) === 1)) {
+                throw new \InvalidArgumentException('invalid_cap');
+            }
+            $value = (int) $requested[$key];
+            $current = (int) ($policy[$key] ?? $ceiling);
+            if ($value < 1 || $value > $ceiling) {
+                throw new \InvalidArgumentException('invalid_cap');
+            }
+            if ($value !== $current || (($policy['capsAdjusted'] ?? false) !== true)) {
+                $policy[$key] = $value;
+                $changed = true;
+            }
+        }
+        if (!$changed) {
+            return;
+        }
+        $policy['capsAdjusted'] = true;
+        $update = $this->pdo->prepare('UPDATE workflow_runs SET policy_json = :policy_json WHERE id = :id');
+        $update->execute([
+            'policy_json' => $this->encode($policy),
+            'id' => $run['id'],
+        ]);
+    }
+
+    /** @param array<string, mixed> $block */
+    private function attachmentChangePolicy(array $block): string
+    {
+        $policy = isset($block['attachmentChangePolicy']) && is_string($block['attachmentChangePolicy'])
+            ? $block['attachmentChangePolicy']
+            : 'fail';
+        return in_array($policy, ['fail', 'ask', 'reread'], true) ? $policy : 'fail';
     }
 
     /**
@@ -2550,7 +3172,10 @@ final class WorkflowRunService
         $program = $this->decode((string) $row['program_json']);
         $blocks = isset($program['blocks']) && is_array($program['blocks']) ? $program['blocks'] : [];
         $index = (int) ($cursor['index'] ?? 0);
-        $current = is_array($blocks[$index] ?? null) ? $blocks[$index] : null;
+        $current = $this->currentBlock(['id' => $row['id'], 'program_json' => $row['program_json']], $cursor);
+        if ($current === []) {
+            $current = is_array($blocks[$index] ?? null) ? $blocks[$index] : null;
+        }
         $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
         $knownPrompts = 0;
         $unknownFuture = false;
@@ -2648,6 +3273,17 @@ final class WorkflowRunService
             : time();
         $elapsed = $started === false ? null : max(0, (($ended === false ? time() : $ended) - $started) * 1000);
         $reason = isset($cursor['reason']) && is_string($cursor['reason']) ? $cursor['reason'] : null;
+        $iteration = null;
+        $iterationKnown = false;
+        $stack = isset($cursor['stack']) && is_array($cursor['stack']) ? $cursor['stack'] : [];
+        for ($stackIndex = count($stack) - 1; $stackIndex >= 0; $stackIndex--) {
+            $entry = $stack[$stackIndex] ?? null;
+            if (is_array($entry) && ($entry['kind'] ?? '') === 'for_each') {
+                $iteration = (int) ($entry['iteration'] ?? 0);
+                $iterationKnown = $iteration > 0;
+                break;
+            }
+        }
         return [
             'currentBlockId' => is_array($current) ? ($current['id'] ?? null) : ($waiting['blockId'] ?? null),
             'currentBlockLabel' => is_array($current) ? (string) ($current['label'] ?? $current['id'] ?? '') : null,
@@ -2658,8 +3294,8 @@ final class WorkflowRunService
             'promptCountKnown' => !$unknownFuture,
             'futureKnownPrompts' => $future,
             'dynamicPlaceholders' => $unknownFuture ? [['label' => 'Later work is unknown until dynamic blocks run', 'known' => false]] : [],
-            'iteration' => null,
-            'iterationKnown' => false,
+            'iteration' => $iterationKnown ? $iteration : null,
+            'iterationKnown' => $iterationKnown,
             'progressPercent' => null,
             'currentMode' => $currentMode,
             'currentModel' => $currentModel,

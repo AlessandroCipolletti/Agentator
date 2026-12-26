@@ -267,13 +267,8 @@ $unknownDef = $publish('WFDISC unknown ' . $suffix, [
     ]],
 ]);
 $unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Discover unknown ' . $suffix]);
-$unknownFailed = false;
-try {
-    $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'unknown', 'disc-unknown-' . $suffix));
-} catch (InvalidArgumentException $error) {
-    $unknownFailed = $error->getMessage() === 'unknown_root';
-}
-expect($unknownFailed, 'unknown discovery root fails visibly');
+$unknownStart = $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'unknown', 'disc-unknown-' . $suffix));
+expect(($unknownStart['run']['status'] ?? '') === 'paused_user' && ($unknownStart['run']['cursor']['reason'] ?? '') === 'unknown_root', 'unknown discovery root pauses visibly');
 
 $askDef = $publish('WFDISC ask ' . $suffix, [
     'schemaVersion' => 1,

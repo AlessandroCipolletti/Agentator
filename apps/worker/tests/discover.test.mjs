@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { validateAttachmentRefs } from "../dist/execution/attachments.js";
+import { currentAttachmentMeta, validateAttachmentRefs } from "../dist/execution/attachments.js";
 import { discoverFiles, verifyExpectedArtifact } from "../dist/workspace/discover.js";
 import { placePlanInDirectory } from "../dist/workspace/plans.js";
 
@@ -146,6 +146,11 @@ test("stale hash and missing discovered files fail attachment without substituti
   assert.equal(validateAttachmentRefs(root, [first], [{ folderId: "repo-a", relativePath: "RepoA" }]), first.relativePath);
   writeFileSync(join(root, first.relativePath), "# changed\n");
   assert.throws(() => validateAttachmentRefs(root, [first], [{ folderId: "repo-a", relativePath: "RepoA" }]), /attachment_mismatch/);
+  assert.equal(validateAttachmentRefs(root, [first], [{ folderId: "repo-a", relativePath: "RepoA" }], "reread"), first.relativePath);
+  const refreshed = currentAttachmentMeta(root, first.relativePath);
+  assert.equal(refreshed.relativePath, first.relativePath);
+  assert.notEqual(refreshed.contentHash, first.contentHash);
+  assert.equal(refreshed.size > 0, true);
   rmSync(join(root, files[1].relativePath));
   assert.throws(() => validateAttachmentRefs(root, [files[1]], [{ folderId: "repo-a", relativePath: "RepoA" }]));
   rmSync(root, { recursive: true, force: true });

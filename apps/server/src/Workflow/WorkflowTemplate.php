@@ -56,14 +56,14 @@ final class WorkflowTemplate
             }
             $value = $value[$key];
         }
-        if ($value === null) {
-            throw new \InvalidArgumentException('unresolved_template');
-        }
         return $value;
     }
 
     public static function stringify(mixed $value): string
     {
+        if ($value === null) {
+            return 'null';
+        }
         if (is_string($value)) {
             return $value;
         }

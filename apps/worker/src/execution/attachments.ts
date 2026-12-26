@@ -65,7 +65,12 @@ export function attachmentRefsFromPayload(payload: Record<string, unknown>): Att
   return refs;
 }
 
-export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRef[], roots: AttachmentScopeRoot[] = []): string | null {
+export function validateAttachmentRefs(
+  workspaceRoot: string,
+  refs: AttachmentRef[],
+  roots: AttachmentScopeRoot[] = [],
+  policy: "fail" | "ask" | "reread" = "fail",
+): string | null {
   if (refs.length === 0) {
     return null;
   }
@@ -111,10 +116,10 @@ export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRe
   if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
     throw new Error("file_unowned");
   }
-  if (typeof ref.size === "number" && stats.size !== ref.size) {
+  if (policy !== "reread" && typeof ref.size === "number" && stats.size !== ref.size) {
     throw new Error("attachment_mismatch");
   }
-  if (typeof ref.contentHash === "string" && ref.contentHash !== "") {
+  if (policy !== "reread" && typeof ref.contentHash === "string" && ref.contentHash !== "") {
     const hash = createHash("sha256").update(readFileSync(absolute)).digest("hex");
     const expected = ref.contentHash.startsWith("sha256:") ? ref.contentHash.slice(7) : ref.contentHash;
     if (hash !== expected) {
@@ -122,6 +127,26 @@ export function validateAttachmentRefs(workspaceRoot: string, refs: AttachmentRe
     }
   }
   return ref.relativePath;
+}
+
+export function currentAttachmentMeta(
+  workspaceRoot: string,
+  relativePath: string,
+): { relativePath: string; contentHash: string; size: number } {
+  const absolute = resolveInsideRoot(workspaceRoot, relativePath);
+  const stats = statSync(absolute);
+  const hash = createHash("sha256").update(readFileSync(absolute)).digest("hex");
+  return {
+    relativePath,
+    contentHash: `sha256:${hash}`,
+    size: stats.size,
+  };
+}
+
+export function attachmentPolicyFromPayload(payload: Record<string, unknown>): "fail" | "ask" | "reread" {
+  return payload.attachmentChangePolicy === "ask" || payload.attachmentChangePolicy === "reread"
+    ? payload.attachmentChangePolicy
+    : "fail";
 }
 
 function isSecretAttachment(name: string): boolean {

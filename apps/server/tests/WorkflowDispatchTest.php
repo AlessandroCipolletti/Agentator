@@ -417,14 +417,9 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE defini
     'version' => $badModel['currentVersion'],
 ]);
 $modelSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch model ' . $suffix]);
-$modelRejected = false;
-try {
-    $runs->start($modelSession, $startInput($modelSession, $badModel, 'no fallback', 'model-' . $suffix));
-} catch (InvalidArgumentException $error) {
-    $modelRejected = $error->getMessage() === 'unsupported_capability';
-}
-$modelRuns = (int) $pdo->query('SELECT COUNT(*) FROM workflow_runs WHERE session_id = ' . $pdo->quote($modelSession['id']))->fetchColumn();
-expect($modelRejected && $modelRuns === 0, 'unapproved model override is a capability error with no silent fallback');
+$modelStart = $runs->start($modelSession, $startInput($modelSession, $badModel, 'no fallback', 'model-' . $suffix));
+$modelJobs = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($modelSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect(($modelStart['run']['status'] ?? '') === 'paused_user' && ($modelStart['run']['cursor']['reason'] ?? '') === 'unsupported_capability' && $modelJobs === 0, 'unapproved model override pauses with no silent fallback');
 
 $unknownDef = $publish('WFDISP unknown ' . $suffix, [
     'schemaVersion' => 1,
@@ -447,14 +442,9 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE defini
     'version' => $unknownDef['currentVersion'],
 ]);
 $unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch unknown ' . $suffix]);
-$unknownRejected = false;
-try {
-    $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'reject', 'unk-' . $suffix));
-} catch (InvalidArgumentException $error) {
-    $unknownRejected = $error->getMessage() === 'unresolved_template';
-}
+$unknownStart = $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'reject', 'unk-' . $suffix));
 $unknownJobs = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($unknownSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
-expect($unknownRejected && $unknownJobs === 0, 'unresolved path is rejected before a dispatchable command exists');
+expect(($unknownStart['run']['status'] ?? '') === 'paused_user' && ($unknownStart['run']['cursor']['reason'] ?? '') === 'unresolved_template' && $unknownJobs === 0, 'unresolved path pauses before a dispatchable command exists');
 
 $manualSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch manual ' . $suffix]);
 $manualStart = $runs->start($manualSession, $startInput($manualSession, $three, 'manual hold', 'man-' . $suffix));

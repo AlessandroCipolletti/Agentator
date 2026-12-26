@@ -385,7 +385,7 @@ export function SessionPage() {
   async function startWorkflow() {
     if (!session || sending || draft.trim() === "" || selected?.kind !== "workflow") return;
     if (workflowDeferred) {
-      setError("This workflow contains blocks whose runtime is not available yet (deferred_block).");
+      setError("This workflow contains blocks whose runtime is not available yet.");
       return;
     }
     if (paramIssues.length > 0) {
@@ -1090,7 +1090,7 @@ export function SessionPage() {
                   Start workflow
                 </button>
                 {workflowDeferred ? (
-                  <p>This published workflow contains deferred blocks. Start fails closed until those runtimes exist.</p>
+                  <p>This published workflow contains blocks that cannot start yet.</p>
                 ) : (
                   <p>Start pins the published version and creates one durable run. Each generated prompt is dispatched as one native turn in this session.</p>
                 )}

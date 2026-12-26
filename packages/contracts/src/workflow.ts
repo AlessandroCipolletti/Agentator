@@ -558,8 +558,8 @@ function walkBlocks(
       if (block.planDirectory !== undefined && (typeof block.planDirectory !== "string" || block.planDirectory === "" || block.planDirectory.length > 191 || block.planDirectory.includes("..") || block.planDirectory.startsWith("/") || block.planDirectory.includes("\\"))) {
         errors.push(issue(`${path}.planDirectory`, "invalid", "Plan directory is invalid"));
       }
-      if (block.attachmentChangePolicy !== undefined && block.attachmentChangePolicy !== "fail" && block.attachmentChangePolicy !== "ask") {
-        errors.push(issue(`${path}.attachmentChangePolicy`, "invalid", "Attachment change policy must be fail or ask"));
+      if (block.attachmentChangePolicy !== undefined && block.attachmentChangePolicy !== "fail" && block.attachmentChangePolicy !== "ask" && block.attachmentChangePolicy !== "reread") {
+        errors.push(issue(`${path}.attachmentChangePolicy`, "invalid", "Attachment change policy must be fail, ask, or reread"));
       }
       if (block.timeoutMs !== undefined && (!Number.isInteger(block.timeoutMs) || (block.timeoutMs as number) < 0 || (block.timeoutMs as number) > 86_400_000)) {
         errors.push(issue(`${path}.timeoutMs`, "invalid", "Timeout is invalid"));

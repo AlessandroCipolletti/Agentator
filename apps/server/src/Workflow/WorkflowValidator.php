@@ -781,7 +781,7 @@ final class WorkflowValidator
      * @param list<array{path: string, code: string, message: string}> $errors
      * @param array<string, true> $ids
      */
-    private static function walkBlocks(mixed $blocks, array $scope, string $at, array &$errors, array &$ids, int $depth, int &$count): void
+    private static function walkBlocks(mixed $blocks, array &$scope, string $at, array &$errors, array &$ids, int $depth, int &$count): void
     {
         if (!is_array($blocks) || !array_is_list($blocks)) {
             $errors[] = self::issue($at, 'invalid', 'Blocks must be an array');
@@ -859,8 +859,8 @@ final class WorkflowValidator
                 if (array_key_exists('planDirectory', $block) && (!is_string($block['planDirectory']) || $block['planDirectory'] === '' || strlen($block['planDirectory']) > 191 || str_contains($block['planDirectory'], '..') || str_starts_with($block['planDirectory'], '/') || str_contains($block['planDirectory'], '\\'))) {
                     $errors[] = self::issue($path . '.planDirectory', 'invalid', 'Plan directory is invalid');
                 }
-                if (array_key_exists('attachmentChangePolicy', $block) && !in_array($block['attachmentChangePolicy'], ['fail', 'ask'], true)) {
-                    $errors[] = self::issue($path . '.attachmentChangePolicy', 'invalid', 'Attachment change policy must be fail or ask');
+                if (array_key_exists('attachmentChangePolicy', $block) && !in_array($block['attachmentChangePolicy'], ['fail', 'ask', 'reread'], true)) {
+                    $errors[] = self::issue($path . '.attachmentChangePolicy', 'invalid', 'Attachment change policy must be fail, ask, or reread');
                 }
                 if (array_key_exists('expectedArtifacts', $block)) {
                     if (!is_array($block['expectedArtifacts']) || !array_is_list($block['expectedArtifacts']) || count($block['expectedArtifacts']) > 16) {
@@ -1032,9 +1032,11 @@ final class WorkflowValidator
                 if (is_array($condition) && array_key_exists('literal', $condition) && $condition['literal'] === true && $elseBlocks !== []) {
                     $errors[] = self::issue($path . '.condition', 'impossible_branch', 'A true condition cannot reach the else branch');
                 }
-                self::walkBlocks($block['then'] ?? null, $scope, $path . '.then', $errors, $ids, $depth + 1, $count);
+                $thenScope = $scope;
+                self::walkBlocks($block['then'] ?? null, $thenScope, $path . '.then', $errors, $ids, $depth + 1, $count);
                 if (array_key_exists('else', $block)) {
-                    self::walkBlocks($block['else'], $scope, $path . '.else', $errors, $ids, $depth + 1, $count);
+                    $elseScope = $scope;
+                    self::walkBlocks($block['else'], $elseScope, $path . '.else', $errors, $ids, $depth + 1, $count);
                 }
                 continue;
             }

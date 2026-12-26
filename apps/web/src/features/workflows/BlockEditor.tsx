@@ -422,14 +422,17 @@ function PromptForm({
       <label>
         Missing or changed attachment
         <select
-          value={block.attachmentChangePolicy === "ask" ? "ask" : "fail"}
-          onChange={(event) => onChange({ attachmentChangePolicy: event.target.value === "ask" ? "ask" : "fail" })}
+          value={block.attachmentChangePolicy === "ask" || block.attachmentChangePolicy === "reread" ? block.attachmentChangePolicy : "fail"}
+          onChange={(event) => onChange({
+            attachmentChangePolicy: event.target.value === "ask" || event.target.value === "reread" ? event.target.value : "fail",
+          })}
         >
           <option value="fail">fail</option>
           <option value="ask">ask</option>
+          <option value="reread">reread</option>
         </select>
       </label>
-      <p>Missing or changed files fail the run by default. Ask waits for the owner and never substitutes another file.</p>
+      <p>Missing or changed files fail the run by default. Ask waits for the owner. Reread refreshes the same path and records the revision. Neither policy substitutes another file.</p>
       <label className="choice">
         <input
           type="checkbox"

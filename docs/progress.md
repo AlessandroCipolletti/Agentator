@@ -2678,3 +2678,122 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 22 until the owner accepts this control-pass receipt.
 
+## Step 22 — Variables, expressions, loops and conditions
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: schema-validated expression AST, bounded variables and interpolation, nested `for_each`/`if` execution, snapshot arrays, 1-based indexes, every-N after successful blocks, persisted branch decisions, loop-exit exports, current-item and last-N attachments, reread policy, and item/turn/depth caps.  
+Out of scope and not started: Step 23 nested builder UI and N=10 UI acceptance; Step 24 crash recovery; Step 25 overnight wait/retry; Auto Plan seeding.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Expression AST without eval | PASS | `WorkflowExpressionTest.php` covers comparisons, boolean operators, modulo, arithmetic, `length`, `slice`, `lastN`, and presence. Unknown variables, invalid types, modulo zero, and slice/`lastN` bounds fail explicitly. Substituted user text containing `{{userPrompt}}` is not interpolated again. |
+| Nested frames, snapshots, 1-based indexes, persisted branches, loop-exit vars | PASS | Nested loops ran 4 inner prompts. `exportVars` copied `innerNote` to parent frames `root.outer.1` and `root.outer.2`. A later mutation of `subplans` did not change the in-flight snapshot. Skipped then-branch prompts were recorded and not sent. |
+| Every-N after successful blocks | PASS | N=1 did not fire every-4. N=4 fired after item 4. N=5 fired after item 4 only. N=10 fired after items 4 and 8. Three prompts per item produced 3, 12, 15, and 30 loop turns. Runtime modulo zero failed `division_by_zero`. |
+| Caps pause rather than skip | PASS | Item cap, turn cap, and depth cap paused with `cap_items`, `cap_turns`, and `cap_depth`. No later prompt was dispatched. Discovery commands do not consume the generated-turn cap. |
+| Dynamic child prompts and serial replay | PASS | Child prompts used stable traversal keys. Repeated ticks and cursor replay did not duplicate jobs or block runs. Non-prompt blocks left `succeededTurns` at 0. Pure assignment and condition runs created no provider command. |
+| Attachments and reread | PASS | Current-item and last-N attachments resolved frozen discovered refs. Worker tests allow a same-path reread after a hash change. Browser editor showed the reread option with the inset chevron on desktop and a 390px viewport. |
+| Composer start for nested programs | PASS | Temporary workflow `Step 22 nested check` published version 1. Conversation `d90f51f7-7b92-49e5-be55-4b5db484f949` enabled **Start workflow** for that nested program. The run was not started. The temporary definition was archived afterward. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowExpressionTest.php` — PASS, 21 checks
+- `php apps/server/tests/WorkflowLoopTest.php` — PASS, including N=0,1,4,5,10, nested loops, skipped branches, unknown vars, invalid types, modulo zero, item/turn/depth caps, snapshot, replay, and attachments
+- `pnpm --filter @agentator/web test` — PASS, 18 tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 59. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch/WorkflowDiscover/WorkflowExpression/WorkflowLoop and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/402e1744-a57d-458d-859c-38d76d3fbfc2` and `http://localhost:5190/conversation/d90f51f7-7b92-49e5-be55-4b5db484f949`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Nested builder chrome and N=10 UI acceptance remain Step 23.
+- Native transport still attaches one file. A last-N list of more than one ref fails `attachment_unsupported`.
+- Crash journal and fence recovery remain Step 24. Worker restart still loses the live ACP callback.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: dollar billed amount is unknown.
+
+### Tests not run
+
+- N=10 UI acceptance and nested builder completion (Step 23)
+- A paid live nested-loop Grok run; interpreter tests used the fixture adapter
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Long multi-subplan paid workflow
+
+### Next
+
+Wait for the owner. Do not start Step 23 until the owner accepts this receipt.
+
+## Step 22 control pass — Variables, expressions, loops and conditions
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 22 MUST gaps after the first-pass receipt. Unknown variables, invalid types, modulo zero, and failed materialization now pause visibly. Resume can apply an authorized cap adjustment. Interpreter tests count the documentation fixture programs. Last-four slice attachments resolve inside a loop and pause when native transport cannot attach more than one file. Nested every-4 decisions, approval and discovery inside loops, transition-cap pause, and current-iteration progress are recorded.  
+Out of scope and not started: Step 23 nested builder UI and N=10 UI acceptance; Step 24 crash recovery; Step 25 overnight wait/retry; Auto Plan seeding.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Pause on unknown variable, invalid type, modulo zero, and failed materialization | PASS | Loop tests pause with `unknown_variable`, `invalid_expression`, and `division_by_zero` and dispatch no prompt. Dispatch tests pause an unresolved path and an unapproved model override before a dispatchable command exists. Unknown discovery root pauses with `unknown_root`. |
+| Authorized cap adjustment | PASS | Resume without a raise re-hits `cap_items`. Resume with `maxLoopItems` 2 continues the paused loop to completion. `maxGeneratedTurns` 0 is rejected as `invalid_cap`. |
+| Documentation fixture counts | PASS | The 10-item, three-prompt loop with planning, every-4 at 4 and 8, and three finals counted the expected fixture totals. Adding a commit after each batch review counted the extra prompts. The runtime source does not hardcode those totals. |
+| Every-N timing and nested decisions | PASS | N=4 still fires after items 4 and 8. An every-4 check placed before the successful blocks of an item does not fire at 4. The every-4 `if` decision persists on frame `root.loop1.4`. |
+| Attachments, approval, discovery, and transition cap | PASS | Current-item and last-N of 1 still resolve frozen refs. A last-four `slice` inside the loop resolves four refs and pauses `attachment_unsupported` without dispatching a partial prompt. Approval and discovery inside a loop wait or run when reached and do not increment the agent turn count. Transition cap pauses with `cap_transitions`. |
+| Progress, null templates, and reread revision | PASS | Run progress reports the current 1-based loop iteration. Null interpolates as `null`. Worker reread records the same path and refreshed hash/size. |
+| Browser nested start and selects | PASS | Conversation `d90f51f7-7b92-49e5-be55-4b5db484f949` listed `Step 22 nested check` and enabled **Start workflow**. The run was not started. Editor selects kept appearance none, 40px right padding, and chevron inset on desktop and a 390px viewport. The temporary definition was archived afterward. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowExpressionTest.php` — PASS, including null interpolation and a four-item slice
+- `php apps/server/tests/WorkflowLoopTest.php` — PASS, including N=0,1,4,5,10, fixture counts, pause-on-error, cap adjustment, slice-of-four, approval/discovery in loops, and transition cap
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `php apps/server/tests/WorkflowRunTest.php` — PASS
+- `php apps/server/tests/WorkflowDiscoverTest.php` — PASS
+- `php apps/server/bin/test.php` — PASS
+- `pnpm --filter @agentator/worker test` — PASS, 59 tests
+- `pnpm --filter @agentator/web test` — PASS, 18 tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/402e1744-a57d-458d-859c-38d76d3fbfc2` and `http://localhost:5190/conversation/d90f51f7-7b92-49e5-be55-4b5db484f949`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace` at epoch 44.
+
+### Limitations
+
+- Nested builder chrome and N=10 UI acceptance remain Step 23.
+- Native transport still attaches one file. A last-N list of more than one ref pauses `attachment_unsupported`. Multiple ACP `resource_link` attachments remain unproven.
+- Crash journal and fence recovery remain Step 24. Worker restart still loses the live ACP callback.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: dollar billed amount is unknown.
+
+### Tests not run
+
+- N=10 UI acceptance and nested builder completion (Step 23)
+- A paid live nested-loop Grok run; interpreter tests used the fixture adapter
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Long multi-subplan paid workflow
+
+### Next
+
+Wait for the owner. Do not start Step 23 until the owner accepts this control-pass receipt.
+

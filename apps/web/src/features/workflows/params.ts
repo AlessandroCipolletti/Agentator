@@ -67,8 +67,8 @@ export function encodeWorkflowInputs(inputs: WorkflowInput[], values: Record<str
   return encoded;
 }
 
-const EXECUTABLE_BLOCKS = new Set(["prompt", "set_variable", "approval", "discover_files"]);
-const DEFERRED_BLOCKS = new Set(["for_each", "if"]);
+const EXECUTABLE_BLOCKS = new Set(["prompt", "set_variable", "approval", "discover_files", "for_each", "if"]);
+const DEFERRED_BLOCKS = new Set<string>();
 
 export function programHasDeferredBlocks(program: unknown): boolean {
   if (!program || typeof program !== "object") return true;

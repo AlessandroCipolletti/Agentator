@@ -183,13 +183,10 @@ $afterInvalidMessages = (int) $pdo->query('SELECT COUNT(*) FROM messages WHERE s
 $afterInvalidRuns = (int) $pdo->query('SELECT COUNT(*) FROM workflow_runs WHERE session_id = ' . $pdo->quote($session['id']))->fetchColumn();
 expect($invalid && $afterInvalidMessages === $beforeMessages && $afterInvalidRuns === 0, 'invalid inputs create neither message nor run');
 
-$deferred = false;
-try {
-    $runs->start($session, $startInput($session, $deferredDef, 'nested', 'deferred-' . $suffix));
-} catch (InvalidArgumentException $error) {
-    $deferred = $error->getMessage() === 'deferred_block';
-}
-expect($deferred, 'deferred nested blocks fail closed at start');
+$nestedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run nested start ' . $suffix]);
+$nestedStart = $runs->start($nestedSession, $startInput($nestedSession, $deferredDef, 'nested', 'nested-start-' . $suffix, ['reviewEvery' => 4]));
+expect(($nestedStart['run']['id'] ?? '') !== '' && ($nestedStart['run']['status'] ?? '') !== 'failed', 'nested for_each and if programs start instead of failing closed');
+$runs->cancel((string) $nestedStart['run']['id'], ['expectedRevision' => $nestedStart['run']['revision'] ?? 0]);
 
 $started = $runs->start($session, $startInput($session, $sequenceDef, 'Implement the requested feature', 'start-' . $suffix));
 $runId = (string) ($started['run']['id'] ?? '');
@@ -690,17 +687,21 @@ $failDef = $publish('WFRUN fail ' . $suffix, [
 ]);
 $failSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run M ' . $suffix]);
 $failedStart = $runs->start($failSession, $startInput($failSession, $failDef, 'divide by zero', 'fail-' . $suffix, ['n' => 0]));
-expect(($failedStart['run']['status'] ?? '') === 'failed', 'runtime set_variable failure marks the run failed');
-expect(($failedStart['run']['cursor']['reason'] ?? '') === 'division_by_zero', 'failed run stores the expression error');
+expect(($failedStart['run']['status'] ?? '') === 'paused_user', 'runtime set_variable failure pauses the run');
+expect(($failedStart['run']['cursor']['reason'] ?? '') === 'division_by_zero', 'paused run stores the expression error');
 
 $deferredSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run N ' . $suffix]);
 $deferredHeaders = $httpHeaders;
-$deferredHeaders['Idempotency-Key'] = 'run-deferred-' . $suffix;
-$deferredBody = json_encode($startInput($deferredSession, $deferredDef, 'deferred http', 'deferred-http-' . $suffix), JSON_UNESCAPED_SLASHES);
+$deferredHeaders['Idempotency-Key'] = 'run-nested-' . $suffix;
+$deferredBody = json_encode($startInput($deferredSession, $deferredDef, 'nested http', 'nested-http-' . $suffix, ['reviewEvery' => 4]), JSON_UNESCAPED_SLASHES);
 $deferredHttp = $restart->handle('POST', '/api/v1/sessions/' . $deferredSession['id'] . '/messages', $deferredHeaders, $deferredBody ?: '{}');
-expect($deferredHttp->status === 422 && ($deferredHttp->payload['error']['details']['reason'] ?? '') === 'deferred_block', 'HTTP deferred start fails closed with 422');
+expect($deferredHttp->status === 200 && ($deferredHttp->payload['data']['run']['id'] ?? '') !== '', 'HTTP nested start creates a run');
 $deferredRuns = (int) $pdo->query('SELECT COUNT(*) FROM workflow_runs WHERE session_id = ' . $pdo->quote($deferredSession['id']))->fetchColumn();
-expect($deferredRuns === 0, 'HTTP deferred start creates no run');
+expect($deferredRuns === 1, 'HTTP nested start creates one run');
+$nestedHttpId = (string) ($deferredHttp->payload['data']['run']['id'] ?? '');
+if ($nestedHttpId !== '') {
+    $runs->cancel($nestedHttpId, ['expectedRevision' => ($runs->get($nestedHttpId)['revision'] ?? 0)]);
+}
 
 $workerRun = $restart->handle('GET', '/api/v1/workflow-runs/' . $pinId, [
     'X-Worker-Id' => $enrolled['installationId'],

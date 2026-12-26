@@ -176,7 +176,7 @@
         "requireApprovalBeforeNext": { "type": "boolean" },
         "autoProgress": { "type": "boolean" },
         "planDirectory": { "type": "string", "minLength": 1, "maxLength": 191 },
-        "attachmentChangePolicy": { "enum": ["fail", "ask"] }
+        "attachmentChangePolicy": { "enum": ["fail", "ask", "reread"] }
       }
     },
     "discoverFiles": {

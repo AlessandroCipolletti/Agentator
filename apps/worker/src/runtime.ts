@@ -4,7 +4,7 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
-import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
+import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
@@ -326,6 +326,7 @@ async function runCommand(options: {
           options.workspaceRoot,
           attachmentRefsFromPayload(options.command.payload ?? {}),
           rootsFromPayload(options.command.payload ?? {}),
+          attachmentPolicyFromPayload(options.command.payload ?? {}),
         );
       } catch (error) {
         executed = {
@@ -638,6 +639,12 @@ function applyTurnArtifactChecks(
     return executed;
   }
   const result = { ...executed.result };
+  if (attachmentPolicyFromPayload(payload) === "reread") {
+    const refs = attachmentRefsFromPayload(payload);
+    if (refs[0] && typeof refs[0].relativePath === "string") {
+      result.attachment = currentAttachmentMeta(workspaceRoot, refs[0].relativePath);
+    }
+  }
   const artifact = result.artifact && typeof result.artifact === "object" ? result.artifact as Record<string, unknown> : null;
   if (typeof payload.planDirectory === "string" && payload.planDirectory !== "" && artifact && typeof artifact.relativePath === "string") {
     try {
