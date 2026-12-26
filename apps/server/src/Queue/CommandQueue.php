@@ -121,6 +121,9 @@ final class CommandQueue
                     if ($sessionId === '' || isset($claimedSessions[$sessionId]) || !$this->sessionTurnClaimable($sessionId)) {
                         continue;
                     }
+                    if ((string) $row['type'] === 'workflow.prompt' && !$this->workflowPromptClaimable($row)) {
+                        continue;
+                    }
                     $claimedSessions[$sessionId] = true;
                 } elseif ($otherClaims >= 2) {
                     continue;
@@ -500,6 +503,25 @@ final class CommandQueue
         );
         $active->execute(['session_id' => $sessionId]);
         return !$active->fetchColumn();
+    }
+
+    /** @param array<string, mixed> $command */
+    private function workflowPromptClaimable(array $command): bool
+    {
+        $turnId = isset($command['turn_id']) && is_string($command['turn_id']) ? $command['turn_id'] : '';
+        if ($turnId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT r.status
+             FROM turns t
+             JOIN workflow_runs r ON r.id = t.run_id
+             WHERE t.id = :id
+             LIMIT 1'
+        );
+        $statement->execute(['id' => $turnId]);
+        $status = $statement->fetchColumn();
+        return is_string($status) && in_array($status, ['queued', 'running', 'recovering'], true);
     }
 
     /** @return array<string, mixed>|null */

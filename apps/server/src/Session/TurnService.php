@@ -266,7 +266,7 @@ final class TurnService
     public function queue(string $sessionId): array
     {
         $statement = $this->pdo->prepare(
-            "SELECT t.*, m.content, m.sequence AS message_sequence, c.id AS command_id, c.status AS command_status
+            "SELECT t.*, m.content, m.sequence AS message_sequence, m.origin, c.id AS command_id, c.status AS command_status
              FROM turns t
              JOIN messages m ON m.id = t.message_id
              LEFT JOIN commands c ON c.turn_id = t.id
@@ -675,6 +675,20 @@ final class TurnService
         if (is_array($session['workflowRun']) && ($session['workflowRun']['status'] ?? '') === 'waiting_interaction') {
             $session['blockedReason'] = 'workflow_approval';
         }
+        $session['workflowCompleted'] = is_array($session['workflowRun']) && (($session['workflowRun']['status'] ?? '') === 'completed');
+        if (is_array($session['workflowRun']['progress'] ?? null)) {
+            $progress = $session['workflowRun']['progress'];
+            $session['promptCountKnown'] = ($progress['promptCountKnown'] ?? true) === true;
+            if (($progress['promptCountKnown'] ?? true) !== true) {
+                $session['promptCount'] = null;
+            }
+            if (isset($progress['currentMode']) && is_string($progress['currentMode'])) {
+                $session['mode'] = $progress['currentMode'] === 'plan' ? 'plan' : $session['mode'];
+            }
+            if (isset($progress['currentModel']) && is_string($progress['currentModel']) && $progress['currentModel'] !== '') {
+                $session['currentModel'] = $progress['currentModel'];
+            }
+        }
         return $session;
     }
 
@@ -777,7 +791,7 @@ final class TurnService
             $next = 'running';
         } elseif ($this->hasQueuedTurn($sessionId)) {
             $next = 'queued';
-        } elseif ($this->lastTurnFailed($sessionId)) {
+        } elseif ($this->lastTurnFailed($sessionId) || $this->latestWorkflowRunFailed($sessionId)) {
             $next = 'failed';
         }
         $update = $this->pdo->prepare(
@@ -883,6 +897,15 @@ final class TurnService
         $statement->execute(['session_id' => $sessionId]);
         $status = $statement->fetchColumn();
         return is_string($status) && in_array($status, ['failed_retryable', 'failed_permanent', 'uncertain'], true);
+    }
+
+    private function latestWorkflowRunFailed(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT status FROM workflow_runs WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return $statement->fetchColumn() === 'failed';
     }
 
     /** @return array<string, mixed>|null */
@@ -1011,7 +1034,21 @@ final class TurnService
             'finishedAt' => !empty($row['finished_at']) ? gmdate('c', strtotime((string) $row['finished_at'] . ' UTC') ?: time()) : null,
             'commandId' => $row['command_id'] ?? null,
             'commandStatus' => $row['command_status'] ?? null,
+            'origin' => $row['origin'] ?? null,
+            'runId' => $row['run_id'] ?? null,
+            'blockId' => $this->blockIdFromExecutionKey($row['block_execution_key'] ?? null),
         ];
+    }
+
+    public function requestNativeCancel(string $sessionId, string $turnId): void
+    {
+        $row = $this->sessionRow($sessionId);
+        if ($row === null) {
+            return;
+        }
+        $this->insertControl((string) ($row['workerId'] ?? ''), $sessionId, $turnId, 'cancel', [
+            'turnId' => $turnId,
+        ]);
     }
 
     public function allocateMessageSequence(string $sessionId, bool $heldManual = false, bool $workflowOwned = false): int
@@ -1070,7 +1107,7 @@ final class TurnService
     private function workflowRunSummary(string $sessionId): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT id, definition_id, version, status, cursor_json, revision, active_turn_id, created_at, finished_at
+            'SELECT id, definition_id, version, status, cursor_json, revision, active_turn_id, created_at, finished_at, program_json, counts_json, model_defaults, updated_at, session_id
              FROM workflow_runs WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
         );
         $statement->execute(['session_id' => $sessionId]);
@@ -1097,6 +1134,9 @@ final class TurnService
                     'template' => $waiting['template'] ?? null,
                 ]
                 : null,
+            'completedBadge' => (string) $row['status'] === 'completed',
+            'createdAt' => (string) $row['created_at'],
+            'finishedAt' => $row['finished_at'] !== null ? (string) $row['finished_at'] : null,
         ];
     }
 

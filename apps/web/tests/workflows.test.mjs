@@ -151,6 +151,17 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /Start pins the published version/);
   assert.match(session, /deferred blocks/);
   assert.match(session, /Pause waits at the next durable boundary/);
+  assert.match(session, /Current block:/);
+  assert.match(session, /Known prompt total:/);
+  assert.match(session, /Queued manual follow-up/);
+  assert.match(session, /Cancel unsent workflow prompts/);
+  assert.match(session, /Cancel active turn/);
+  assert.match(session, /Cancel unsent leaves an in-flight turn running/);
+  assert.match(session, /generated · \{String\(item\.label \?\? item\.blockId\)\}/);
+  assert.match(session, /Completed workflow/);
+  assert.match(session, /No invented percentage/);
+  assert.match(editor, /Run history/);
+  assert.match(client, /\/runs/);
   assert.match(session, /disabled=\{!\["queued", "running", "waiting_interaction"\]\.includes\(session\.workflowRun\.status\)\}/);
   assert.match(session, /disabled=\{session\.workflowRun\.status !== "paused_user"\}/);
   assert.match(session, /Application approval/);

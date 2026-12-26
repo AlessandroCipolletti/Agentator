@@ -11,6 +11,7 @@ import {
   type TranscriptMessage,
   type WorkflowDefinition,
   type WorkflowInput,
+  type WorkflowRunRecord,
   type WorkspaceData,
 } from "@agentator/contracts";
 import {
@@ -23,6 +24,7 @@ import {
   fetchConversation,
   fetchProject,
   fetchQueue,
+  fetchWorkflowRun,
   fetchWorkflowVersion,
   fetchWorkflows,
   fetchWorkspace,
@@ -63,6 +65,7 @@ export function SessionPage() {
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [queue, setQueue] = useState<SessionQueue | null>(null);
+  const [runDetail, setRunDetail] = useState<WorkflowRunRecord | null>(null);
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
   const [modelId, setModelId] = useState("grok-4.7");
@@ -110,6 +113,11 @@ export function SessionPage() {
     setMessages(await fetchAllMessages(id));
     setQueue(await fetchQueue(id));
     setInteractions(await fetchAllInteractions(id));
+    if (loaded.workflowRun?.id) {
+      setRunDetail(await fetchWorkflowRun(loaded.workflowRun.id));
+    } else {
+      setRunDetail(null);
+    }
   }
 
   function requestError(caught: unknown, fallback: string): string {
@@ -528,7 +536,8 @@ export function SessionPage() {
             <p>
               Completed / queued: {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
             </p>
-            <p>Prompt count: {lifecycle?.promptCount ?? "unknown"}</p>
+            <p>Prompt count: {session.promptCountKnown === false ? "unknown" : (lifecycle?.promptCount ?? "unknown")}</p>
+            {session.workflowCompleted ? <p>Completed workflow</p> : null}
             <p>Current prompt: {session.currentPromptTitle ?? "none"}</p>
             <p>Current phase: {session.currentPhase ?? session.state}</p>
             <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
@@ -656,12 +665,79 @@ export function SessionPage() {
           />
 
           {session.workflowRun ? (
-            <section className="stack">
+            <section className="stack" id="workflow-run">
               <h2>Workflow run</h2>
+              <p>
+                <Link to={`/workflows/${session.workflowRun.definitionId}`}>Open workflow definition</Link>
+                {" · "}
+                <a href="#workflow-run">Associated run {session.workflowRun.id}</a>
+              </p>
               <p>
                 Status {session.workflowRun.status}. Pinned version {session.workflowRun.version}. Cursor index{" "}
                 {String(session.workflowRun.cursor.index ?? 0)}.
               </p>
+              {runDetail?.progress ? (
+                <>
+                  <p>Current block: {runDetail.progress.currentBlockLabel ?? runDetail.progress.currentBlockId ?? "none"}</p>
+                  <p>
+                    Completed prompts: {runDetail.progress.completedPromptCount}. Waiting prompts: {runDetail.progress.waitingPromptCount}.
+                    Known prompt total: {runDetail.progress.promptCountKnown ? String(runDetail.progress.knownPromptCount ?? 0) : "unknown"}.
+                  </p>
+                  <p>
+                    Succeeded turns: {runDetail.progress.succeededTurns}. Approval answers are not counted as workflow turns.
+                  </p>
+                  <p>
+                    Current mode: {runDetail.progress.currentMode}. Current model: {runDetail.progress.currentModel || "unknown"}.
+                  </p>
+                  <p>Iteration: {runDetail.progress.iterationKnown ? runDetail.progress.iteration : "unknown"}</p>
+                  <p>Progress percentage: unknown totals stay unlabeled. No invented percentage is shown.</p>
+                  <p>Last activity: {runDetail.progress.lastActivityAt}</p>
+                  <p>Elapsed: {runDetail.progress.elapsedMs == null ? "n/a" : `${runDetail.progress.elapsedMs} ms`}</p>
+                  <p>Blocked reason: {runDetail.progress.blockedReason ?? "none"}</p>
+                  {runDetail.progress.error ? <p>Error: {runDetail.progress.error}</p> : null}
+                  {runDetail.progress.futureKnownPrompts.length > 0 ? (
+                    <>
+                      <p>Future known prompts</p>
+                      <ol>
+                        {runDetail.progress.futureKnownPrompts.map((item) => (
+                          <li key={String(item.blockId)}>
+                            {String(item.label ?? item.blockId)} · {String(item.status ?? "pending")}
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  ) : (
+                    <p>No later known prompts remain.</p>
+                  )}
+                  {runDetail.progress.dynamicPlaceholders.length > 0 ? (
+                    <p>Later dynamic work is unknown until those blocks run.</p>
+                  ) : null}
+                  {runDetail.progress.queuedManualFollowUp.length > 0 ? (
+                    <>
+                      <p>Queued manual follow-up after the reserved workflow segment</p>
+                      <ul>
+                        {runDetail.progress.queuedManualFollowUp.map((item) => (
+                          <li key={String(item.turnId)}>
+                            #{String(item.sequence)} {String(item.prompt)}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <p>No queued manual follow-up.</p>
+                  )}
+                  <p>Serial sequence</p>
+                  <ol>
+                    {runDetail.progress.sequence.map((item) => (
+                      <li key={String(item.blockId)}>
+                        {String(item.type)} · {String(item.label ?? item.blockId)} · {String(item.status)}
+                        {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : null}
+              {session.workflowRun.completedBadge ? <p>Completed workflow</p> : null}
               {session.workflowRun.pendingApproval ? (
                 <section className="stack">
                   <h3>Application approval</h3>
@@ -712,7 +788,38 @@ export function SessionPage() {
                   type="button"
                   disabled={["failed", "completed", "cancelled"].includes(session.workflowRun.status)}
                   onClick={() => {
-                    void cancelWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision)
+                    void cancelWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision, {
+                      cancelUnsent: true,
+                      cancelActive: false,
+                    })
+                      .then(() => loadSession(session.id))
+                      .catch((caught) => setError(requestError(caught, "Cancel unsent workflow prompts was rejected")));
+                  }}
+                >
+                  Cancel unsent workflow prompts
+                </button>
+                <button
+                  type="button"
+                  disabled={["failed", "completed", "cancelled"].includes(session.workflowRun.status)}
+                  onClick={() => {
+                    void cancelWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision, {
+                      cancelUnsent: false,
+                      cancelActive: true,
+                    })
+                      .then(() => loadSession(session.id))
+                      .catch((caught) => setError(requestError(caught, "Cancel active turn was rejected")));
+                  }}
+                >
+                  Cancel active turn
+                </button>
+                <button
+                  type="button"
+                  disabled={["failed", "completed", "cancelled"].includes(session.workflowRun.status)}
+                  onClick={() => {
+                    void cancelWorkflowRun(session.workflowRun!.id, session.workflowRun!.revision, {
+                      cancelUnsent: true,
+                      cancelActive: true,
+                    })
                       .then(() => loadSession(session.id))
                       .catch((caught) => setError(requestError(caught, "Workflow cancel was rejected")));
                   }}
@@ -720,7 +827,10 @@ export function SessionPage() {
                   Cancel workflow
                 </button>
               </div>
-              <p>Pause waits at the next durable boundary. Cancel does not roll back work already changed.</p>
+              <p>Pause waits at the next durable boundary. Cancel unsent leaves an in-flight turn running and does not send later prompts. Cancel of the active turn is a separate action and waits for the native outcome. Cancel does not roll back work already changed.</p>
+              {(runDetail?.remainingModifications ?? []).length > 0 ? (
+                <p>Remaining modifications stay in the repositories. Recovery is explicit. There is no automatic rollback.</p>
+              ) : null}
             </section>
           ) : null}
 
@@ -774,7 +884,8 @@ export function SessionPage() {
           <h2>Queue</h2>
           {queue?.active ? (
             <p className="queue-item">
-              Active: {queue.active.status} · {queue.active.prompt}
+              Active: {queue.active.status} · {queue.active.origin === "workflow" || queue.active.runId ? "generated" : "manual"} · {queue.active.prompt}
+              {queue.active.blockId ? ` · block ${queue.active.blockId}` : ""}
               {queue.active.durationMs != null ? ` · ${queue.active.durationMs} ms` : ""}
               {queue.active.errorSummary ? ` · ${queue.active.errorSummary}` : ""}
               {queue.active.usage ? ` · usage recorded` : ""}
@@ -785,12 +896,28 @@ export function SessionPage() {
           <ol>
             {(queue?.pending ?? []).map((item) => (
               <li key={item.id}>
-                {item.status}: {item.prompt}
+                {item.status}: {item.origin === "workflow" || item.runId ? "generated" : "manual"} · {item.prompt}
+                {item.blockId ? ` · block ${item.blockId}` : ""}
                 <button type="button" onClick={() => void mutateControl("cancel-unsent", item.id)}>
                   Cancel unsent
                 </button>
               </li>
             ))}
+            {(runDetail?.progress?.sequence ?? [])
+              .filter((item) => {
+                const blockId = String(item.blockId ?? "");
+                const listed = new Set([
+                  String(queue?.active?.blockId ?? ""),
+                  ...(queue?.pending ?? []).map((pending) => String(pending.blockId ?? "")),
+                ]);
+                return ["queued", "pending", "waiting"].includes(String(item.status)) && blockId !== "" && !listed.has(blockId);
+              })
+              .map((item) => (
+                <li key={`generated-${String(item.blockId)}`}>
+                  {String(item.status)}: generated · {String(item.label ?? item.blockId)} · block {String(item.blockId)}
+                  {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
+                </li>
+              ))}
           </ol>
           {(queue?.cancelledUnsent ?? []).length > 0 ? (
             <>

@@ -12,6 +12,7 @@ import {
   type WorkflowPreview,
   type WorkflowPreviewStep,
   type WorkflowProgram,
+  type WorkflowRunRecord,
   type WorkflowVersionRecord,
 } from "@agentator/contracts";
 import {
@@ -21,6 +22,7 @@ import {
   fetchCapabilities,
   fetchChanges,
   fetchWorkflow,
+  fetchWorkflowRuns,
   fetchWorkflowVersion,
   patchWorkflow,
   validateWorkflow,
@@ -78,6 +80,7 @@ export function WorkflowEditorPage() {
   const [sampleResultText, setSampleResultText] = useState("{}");
   const [preview, setPreview] = useState<WorkflowPreview | null>(null);
   const [exportVersion, setExportVersion] = useState(1);
+  const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
   const dirtyRef = useRef(false);
   const cursorRef = useRef(0);
 
@@ -112,6 +115,7 @@ export function WorkflowEditorPage() {
     }
     setVersions(history);
     if (loaded.currentVersion > 0) setExportVersion(loaded.currentVersion);
+    setRuns(await fetchWorkflowRuns(id).catch(() => []));
   }
 
   useEffect(() => {
@@ -388,6 +392,21 @@ export function WorkflowEditorPage() {
           <p>Published workflows are archived instead of deleted so historical versions stay available.</p>
         )}
       </div>
+      <section>
+        <h2>Run history</h2>
+        <p>Historical runs keep the pinned published version. Editing or publishing a later version does not rewrite an existing run.</p>
+        {runs.length === 0 ? <p>No runs yet.</p> : null}
+        <ul className="device-list">
+          {runs.map((item) => (
+            <li key={item.id}>
+              <p>
+                {item.status} · pinned version {item.version} · {item.createdAt}
+              </p>
+              <Link to={`/conversation/${item.sessionId}`}>Open conversation</Link>
+            </li>
+          ))}
+        </ul>
+      </section>
       <section>
         <h2>Version history</h2>
         {versions.length === 0 ? <p>No published versions yet.</p> : null}

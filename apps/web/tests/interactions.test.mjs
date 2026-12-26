@@ -145,6 +145,12 @@ test("plan review cards show native preview and keep cancel distinct from approv
   assert.equal(planAnswerBody({ revision: 2, nativeRequestId: "1" }, "abandoned").outcome, "abandoned");
 });
 
+test("inbox lists application approvals without submitting them", async () => {
+  const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
+  assert.match(inbox, /Application approval/);
+  assert.match(inbox, /Opening a row never submits an answer/);
+});
+
 test("session page shows git receipts and dirty-baseline approval", async () => {
   const page = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
   assert.match(page, /Git receipts/);

@@ -2415,3 +2415,137 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 20 until the owner accepts this receipt.
 
+## Step 20 — Workflow run control, progress and sequence acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: durable run progress, pause at a safe turn boundary, resume, cancel of unsent jobs, distinct native cancel, application approvals in Conversation and Inbox, pinned-version isolation, and live serial sequence acceptance.  
+Out of scope and not started: Step 21 `discover_files`, nested loops/conditions, nested builder UI, crash recovery, Web Push delivery, Auto Plan seeding.
+
+PASS here means the Step 20 exit gate was met with recorded limitations. A11 and A16 are partial evidence only. Full A11–A17 re-verification remains Step 26.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Run progress UI | PASS | Conversation run detail showed current block, completed/waiting/known prompt counts, future known prompts, mode/model, errors, elapsed time, and queued manual follow-up. Unknown totals stayed labeled unknown. No invented percentage was shown. Iteration stayed `unknown` because these serial runs had no loop frame. |
+| Browser close during a native run (A11 partial) | PASS | Session `d76783c6-099d-435a-958c-cb686790634d` started run `1735df56-b4e7-4684-9a00-f6f89f8f5653`. The browser left the conversation while the first native turn was running. The run continued without a browser and completed. Reopening showed `STEP20_A`, `STEP20_B`, and `STEP20_C`, the original prompt once, and three succeeded generated prompts. |
+| Pause and resume | PASS | Session `95463127-811b-4cbc-ad5d-aa43e5f21b87` started run `72a13864-69c3-41fc-b611-792caf0deb2b`. Pause was requested while the first native turn was in flight. After `STEP20_A` succeeded, the run stayed `paused_user`, cursor index 1, and the second prompt was not sent. Resume continued from the durable cursor and finished the remaining pinned prompts. |
+| Desktop and mobile reload | PASS | After pause, desktop reload and a 390×844 layout both showed `paused_user`, current block Second, and the same sequence: First succeeded, Second queued, Third queued. Measured `clientWidth` and `visualViewport` were 390. Physical iPhone was not used. |
+| Pending native interaction after reload | PASS | A later native plan-mode turn on session `6d547664-a75d-4d93-8748-abc92a36f268` waited on `_x.ai/ask_user_question`. Reload kept `awaiting_answer` and the question card. The waiting turn was then cancelled. |
+| Concurrent definition edit (A16 partial) | PASS | While run `72a13864-69c3-41fc-b611-792caf0deb2b` was paused, the definition was edited and published as version 2 with `STEP20_C2`. The in-progress run stayed pinned to version 1. After resume it dispatched the original `STEP20_C` prompt and replied `STEP20_C`. |
+| New invocation uses the published version | PASS | After publish, the composer offered `workflow:74b5cd14-52c6-4dec-beed-68c507c3e56b:2`. Session `6d547664-a75d-4d93-8748-abc92a36f268` started run `f82e64d2-a30b-4c6e-9b6e-246066dea201` pinned to version 2. |
+| Cancel and no next turn | PASS | Cancel of the version 2 run marked the active first prompt cancelled. Later prompts stayed cancelled and were never dispatched. Cancel did not roll back repository state. RepoC receipts on the completed runs remained no-op. |
+| Application approval in Conversation and Inbox | PASS | Starting `Step 18 approval` created run `281064f2-877c-475d-8306-8bf963777a31` at `waiting_interaction`. Conversation showed the Application approval card. Inbox listed `Application approval waiting` and linked to the parent session. Opening the conversation did not approve. The waiting run was then cancelled. |
+| Queue and copy | PASS | Queue rows distinguished generated workflow prompts from a later manual plan-mode prompt. Visible messages kept Copy prompt and Copy result. Run history on the editor listed the pinned runs without rewriting historical versions. |
+| Real provider | PASS | Live Grok Build ACP turns ran on RepoC with inexpensive exact-reply prompts. Browser close, pause/resume, pinned-version isolation, and cancel used those native turns. Dollar billed amount remained unknown. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowRunTest.php` — PASS, including the later inbox cancelled-reason copy fix
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `php apps/server/tests/WorkflowTest.php` — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 18, worker 51. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/workflows/74b5cd14-52c6-4dec-beed-68c507c3e56b`, `http://localhost:5190/conversation/d76783c6-099d-435a-958c-cb686790634d`, `http://localhost:5190/conversation/95463127-811b-4cbc-ad5d-aa43e5f21b87`, `http://localhost:5190/conversation/6d547664-a75d-4d93-8748-abc92a36f268`, and `http://localhost:5190/inbox`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 35 against `/Users/cippo/agentator-step14-fixtures/workspace`. After the later `WorkflowRunTest` rerun, the live worker heartbeat restored it as primary.
+
+### Limitations
+
+- A11 is partial: this step closed the browser tab/conversation during a native run and reopened later. Phone lock, logout, auth expiry, and a second physical client remain Step 26.
+- A16 is partial: concurrent publish left the paused run pinned. Full A11–A17 regression remains Step 26.
+- Optional pause-and-insert was not implemented.
+- A live queued manual follow-up during an active Step 20 run was not sent. PHP tests still cover follow-up reservation behind the reserved workflow segment.
+- Forced interpreter failure stopping later prompts remains covered by PHP tests. The live sequence used cancel.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Crash-safe dispatch reconciliation is Step 24. Product uploads remain Step 30.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Web Push delivery remains Step 29. Inbox records were persisted.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Optional pause-and-insert
+
+### Next
+
+Wait for the owner. Do not start Step 21 until the owner accepts this receipt.
+
+## Step 20 control pass — Workflow run control, progress and sequence acceptance
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 20 control gaps. Cancel unsent now leaves an in-flight native turn running, keeps the waiting cursor until that turn is terminal, records the later outcome, and does not send the next prompt. Cancel active requests native cancel and waits for that outcome. Queue lists generated waiting blocks. Pause/resume/cancel Idempotency-Key replay and stale revision conflicts are covered. Archive does not orphan a historical run. Live follow-up queued behind the reserved segment. Live JSON assertion failure stopped later prompts.  
+Out of scope and not started: Step 21 `discover_files`, nested loops/conditions, nested builder UI, crash recovery, Web Push delivery, Auto Plan seeding.
+
+PASS here means the Step 20 exit gate was re-checked after the control-pass repairs, with recorded limitations. A11 and A16 remain partial evidence only. Full A11–A17 re-verification remains Step 26.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Cancel unsent while a turn is in flight | PASS | PHP tests claim the first prompt, cancel unsent, leave the turn running, then record success without sending the next prompt. Live session `f70dc3a1-adc3-49de-b6d3-7191ce9c4393` cancelled run `14eab84e-7daf-4526-9b41-8c1f03cd6fa0` while the first native turn was running. The turn finished with `STEP20_A`. Second and Third stayed cancelled and were never dispatched. RepoC receipt remained no-op. |
+| Cancel active waits for native outcome | PASS | PHP tests request a native cancel, leave the in-flight turn non-terminal, then record the cancelled outcome. No next prompt is sent. |
+| Idempotency and stale revision | PASS | HTTP pause, resume, and cancel replay the same Idempotency-Key. Pause key reuse with a different body returns 409. Stale `expectedRevision` on resume and cancel returns 409. |
+| Archive does not orphan history | PASS | After a run starts, archiving the definition still returns the pinned run and block list. The temporary definition was restored for later tests. Live failure workflow `be2bda6f-328e-49b4-9a2b-4d7d4dfcf46a` was archived after the run; GET of run `d5e8e2a9-7f2d-43b0-9ace-cc0ea39a90b4` still returned the failed pinned version. |
+| Queued manual follow-up | PASS | Session `00ba0b6a-657c-4202-92c9-443d040ab0b5` started run `627a651e-e553-4202-93b1-9d03cb132862`. A manual follow-up sent during the first native turn stayed queued behind the reserved workflow segment, then ran after the three pinned prompts and replied `STEP20_FOLLOW`. |
+| Live failure stops later prompts | PASS | Workflow `Step 20 live JSON failure` asked for plain text while requiring JSON. The first native reply was `STEP20_PLAIN`. The run failed with `unmet_assertion`. The later prompt was cancelled and `STEP20_AFTER` was never sent. Desktop reload and a 390×844 reload both showed `State: failed` and the failed/cancelled sequence. Measured `clientWidth` and `visualViewport` were 390. |
+| Queue generated waiting blocks | PASS | During the live serial run, Queue showed the active generated prompt plus later generated waiting blocks, distinct from the queued manual follow-up. |
+| Worker start after accumulated receipts | PASS | Startup reconcile now batches completed journal receipts under the JSON body cap. Live proof ran on epoch 37. After the shared-database suite the fixture worker restarted at epoch 38 against `/Users/cippo/agentator-step14-fixtures/workspace`. |
+| Failed run leaves the session failed | PASS | After a failed workflow, held-turn release no longer refreshes the session back to idle. PHP dispatch tests cover this. The live failure conversation showed `State: failed` after reload. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `php apps/server/tests/WorkflowRunTest.php` — PASS, including cancel-unsent, cancel-active, idempotency replay, and archive history
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS, including held-manual release after the cancelled in-flight turn ends and failed-session state
+- `pnpm --filter @agentator/web test` — PASS, 18 tests
+- `pnpm --filter @agentator/worker test` — PASS, 52 tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 18, worker 52. PHP Foundation/Workflow/WorkflowRun/WorkflowDispatch and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/conversation/00ba0b6a-657c-4202-92c9-443d040ab0b5`, `http://localhost:5190/conversation/f70dc3a1-adc3-49de-b6d3-7191ce9c4393`, and `http://localhost:5190/conversation/43218493-15c9-4f62-9275-95f8062016ca`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 38.
+
+### Limitations
+
+- A11 is partial: this control pass rechecked reload after failure. Phone lock, logout, auth expiry, and a second physical client remain Step 26.
+- A16 is partial: the first-pass concurrent publish evidence still stands. Full A11–A17 regression remains Step 26.
+- Optional pause-and-insert was not implemented.
+- The historical cancel-unsent run still stores `succeededTurns: 0` because that count was written before the control-pass increment. New completions of an in-flight cancelled run increment the count. The sequence still showed First succeeded.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Crash-safe dispatch reconciliation is Step 24. Product uploads remain Step 30.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Web Push delivery remains Step 29. Inbox records were persisted.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Optional pause-and-insert
+
+### Next
+
+Wait for the owner. Do not start Step 21 until the owner accepts this receipt.
+

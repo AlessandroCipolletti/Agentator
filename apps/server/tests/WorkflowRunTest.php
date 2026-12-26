@@ -517,6 +517,20 @@ $pauseHttp = $restart->handle(
     json_encode(['expectedRevision' => $httpControl['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 expect($pauseHttp->status === 200 && ($pauseHttp->payload['data']['status'] ?? '') === 'paused_user', 'HTTP pause persists paused_user');
+$pauseReplay = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/pause',
+    $pauseHeaders,
+    json_encode(['expectedRevision' => $httpControl['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($pauseReplay->status === 200 && ($pauseReplay->payload['data']['revision'] ?? null) === ($pauseHttp->payload['data']['revision'] ?? null), 'HTTP pause Idempotency-Key replay returns the same revision');
+$pauseConflict = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/pause',
+    $pauseHeaders,
+    json_encode(['expectedRevision' => 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($pauseConflict->status === 409, 'HTTP pause Idempotency-Key reuse with a different body returns 409');
 $resumeHeaders = $httpHeaders;
 $resumeHeaders['Idempotency-Key'] = 'run-resume-' . $suffix;
 $resumeHttp = $restart->handle(
@@ -526,6 +540,20 @@ $resumeHttp = $restart->handle(
     json_encode(['expectedRevision' => $pauseHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 expect($resumeHttp->status === 200 && ($resumeHttp->payload['data']['status'] ?? '') === 'waiting_interaction', 'HTTP resume returns to waiting_interaction');
+$resumeReplay = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/resume',
+    $resumeHeaders,
+    json_encode(['expectedRevision' => $pauseHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($resumeReplay->status === 200 && ($resumeReplay->payload['data']['revision'] ?? null) === ($resumeHttp->payload['data']['revision'] ?? null), 'HTTP resume Idempotency-Key replay returns the same revision');
+$staleResume = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/resume',
+    array_merge($httpHeaders, ['Idempotency-Key' => 'run-resume-stale-' . $suffix]),
+    json_encode(['expectedRevision' => 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($staleResume->status === 409, 'HTTP stale expectedRevision on resume returns 409');
 $answerHeaders = $httpHeaders;
 $answerHeaders['Idempotency-Key'] = 'run-answer-' . $suffix;
 $answerHttp = $restart->handle(
@@ -544,6 +572,23 @@ $cancelHttp = $restart->handle(
     json_encode(['expectedRevision' => $answerHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 expect($cancelHttp->status === 200 && ($cancelHttp->payload['data']['status'] ?? '') === 'cancelled', 'HTTP cancel marks the run cancelled');
+$cancelReplay = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $httpRunId . '/cancel',
+    $cancelHeaders,
+    json_encode(['expectedRevision' => $answerHttp->payload['data']['revision'] ?? 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($cancelReplay->status === 200 && ($cancelReplay->payload['data']['revision'] ?? null) === ($cancelHttp->payload['data']['revision'] ?? null), 'HTTP cancel Idempotency-Key replay returns the same revision');
+$staleCancelSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run stale cancel ' . $suffix]);
+$staleCancelStart = $runs->start($staleCancelSession, $startInput($staleCancelSession, $sequenceDef, 'stale cancel', 'stale-cancel-' . $suffix));
+$staleCancel = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $staleCancelStart['run']['id'] . '/cancel',
+    array_merge($httpHeaders, ['Idempotency-Key' => 'run-cancel-stale-' . $suffix]),
+    json_encode(['expectedRevision' => 0], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($staleCancel->status === 409, 'HTTP stale expectedRevision on cancel returns 409');
+$runs->cancel((string) $staleCancelStart['run']['id'], ['expectedRevision' => $staleCancelStart['run']['revision'] ?? 0]);
 
 $foreignEnrolled = $workers->enroll('Workflow run foreign worker', '0.0.0');
 $foreignWorker = $workers->authenticate([
@@ -662,6 +707,256 @@ $workerRun = $restart->handle('GET', '/api/v1/workflow-runs/' . $pinId, [
     'Authorization' => 'Bearer ' . $enrolled['secret'],
 ]);
 expect($workerRun->status === 401, 'worker credentials cannot read a workflow run');
+
+$progressGet = $restart->handle('GET', '/api/v1/workflow-runs/' . $pinId, $listHeaders);
+$progress = $progressGet->payload['data']['progress'] ?? [];
+expect($progressGet->status === 200 && is_array($progress), 'GET run includes a progress projection');
+expect(($progress['promptCountKnown'] ?? false) === true && (int) ($progress['knownPromptCount'] ?? 0) === 3, 'serial prompt total is known');
+expect(!isset($progress['progressPercent']) || $progress['progressPercent'] === null, 'progress does not invent a percentage');
+expect(isset($progress['currentBlockLabel']) && is_string($progress['currentBlockLabel']), 'progress names the current block');
+expect(is_array($progress['futureKnownPrompts'] ?? null), 'progress lists future known prompts');
+expect(is_array($progress['queuedManualFollowUp'] ?? null), 'progress lists queued manual follow-up');
+
+$history = $restart->handle('GET', '/api/v1/workflows/' . $promptDef['id'] . '/runs', $listHeaders);
+$historyIds = [];
+foreach (($history->payload['data']['items'] ?? []) as $item) {
+    if (is_array($item) && isset($item['id'])) {
+        $historyIds[] = $item['id'];
+    }
+}
+expect($history->status === 200 && in_array($pinId, $historyIds, true), 'workflow run history lists the pinned run');
+
+$runs->cancel($pinId, ['expectedRevision' => ($runs->get($pinId)['revision'] ?? 0)]);
+$controlDef = $publish('WFRUN control ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Control three',
+    'inputs' => [],
+    'blocks' => [
+        ['id' => 'p1', 'type' => 'prompt', 'label' => 'First', 'template' => 'First {{userPrompt}}', 'nativeMode' => 'agent'],
+        ['id' => 'p2', 'type' => 'prompt', 'label' => 'Second', 'template' => 'Second {{userPrompt}}', 'nativeMode' => 'agent'],
+        ['id' => 'p3', 'type' => 'prompt', 'label' => 'Third', 'template' => 'Third {{userPrompt}}', 'nativeMode' => 'agent'],
+    ],
+]);
+$freshPrompt = $workflows->get($promptDef['id']) ?? $promptDef;
+$newSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run new version ' . $suffix]);
+$newStart = $runs->start($newSession, $startInput($newSession, $freshPrompt, 'new version', 'new-version-' . $suffix));
+expect((int) ($newStart['run']['version'] ?? 0) === (int) $freshPrompt['currentVersion'], 'a new invocation uses the current published version');
+$runs->cancel((string) $newStart['run']['id'], ['expectedRevision' => $newStart['run']['revision'] ?? 0]);
+
+$pauseSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run pause claim ' . $suffix]);
+$pauseStart = $runs->start($pauseSession, $startInput($pauseSession, $controlDef, 'pause before claim', 'pause-claim-' . $suffix));
+$pauseRunId = (string) ($pauseStart['run']['id'] ?? '');
+$pausedClaim = $runs->pause($pauseRunId, ['expectedRevision' => $pauseStart['run']['revision'] ?? 0]);
+expect(($pausedClaim['status'] ?? '') === 'paused_user', 'pause before claim persists paused_user');
+$claimedWhilePaused = $queue->claim($workerId, (int) $worker['epoch'], 4);
+$pausedClaimed = false;
+foreach ($claimedWhilePaused as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $pauseSession['id']) {
+        $pausedClaimed = true;
+    }
+}
+expect($pausedClaimed === false, 'paused workflow prompt is not claimable');
+$resumedClaim = $runs->resume($pauseRunId, ['expectedRevision' => $pausedClaim['revision'] ?? 0]);
+expect(in_array($resumedClaim['status'] ?? '', ['running', 'queued'], true), 'resume makes the paused run active again');
+$afterResumeClaim = $queue->claim($workerId, (int) $worker['epoch'], 4);
+$resumedClaimed = false;
+foreach ($afterResumeClaim as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $pauseSession['id']) {
+        $resumedClaimed = true;
+        $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+            'eventId' => 'pause-claim-finish-' . $suffix,
+            'commandId' => $command['id'],
+            'fencingGeneration' => $command['fencingGeneration'],
+            'attempt' => $command['attempt'],
+            'status' => 'cancelled',
+            'result' => ['text' => null, 'terminal' => 'cancelled'],
+            'receipt' => ['executed' => false],
+        ]);
+    }
+}
+expect($resumedClaimed === true, 'resume allows the waiting prompt to be claimed');
+$runs->cancel($pauseRunId, ['expectedRevision' => ($runs->get($pauseRunId)['revision'] ?? 0)]);
+
+$inbox = new \Agentator\Server\Interaction\InboxService($pdo, $workers);
+$approvalSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run approval inbox ' . $suffix]);
+$approvalStart = $runs->start($approvalSession, $startInput($approvalSession, $sequenceDef, 'inbox approval', 'inbox-approval-' . $suffix));
+$approvalItems = $inbox->list([]);
+$foundApproval = false;
+foreach ($approvalItems['items'] as $item) {
+    if (($item['kind'] ?? '') === 'workflow_approval' && ($item['sessionId'] ?? '') === $approvalSession['id']) {
+        $foundApproval = true;
+        expect(str_contains((string) ($item['href'] ?? ''), '/conversation/' . $approvalSession['id']), 'approval inbox row links to the parent session');
+    }
+}
+expect($foundApproval, 'inbox lists outstanding application approvals');
+$approvalTurns = (int) $pdo->query('SELECT COUNT(*) FROM turns WHERE session_id = ' . $pdo->quote($approvalSession['id']))->fetchColumn();
+expect($approvalTurns === 0, 'approval wait does not increment the agent turn count');
+expect((int) (($approvalStart['run']['progress']['succeededTurns'] ?? -1)) === 0, 'approval answers are excluded from succeeded turn counts');
+$runs->cancel((string) $approvalStart['run']['id'], ['expectedRevision' => $approvalStart['run']['revision'] ?? 0]);
+
+$boundarySession = $sessions->create($workspaceId, $workerId, ['title' => 'Run pause boundary ' . $suffix]);
+$boundaryStart = $runs->start($boundarySession, $startInput($boundarySession, $controlDef, 'pause after first', 'pause-boundary-' . $suffix));
+$boundaryRunId = (string) ($boundaryStart['run']['id'] ?? '');
+$boundaryClaim = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 4) as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $boundarySession['id']) {
+        $boundaryClaim = $command;
+    }
+}
+expect(is_array($boundaryClaim), 'boundary fixture claims the first prompt');
+$pausedBoundary = $runs->pause($boundaryRunId, ['expectedRevision' => ($runs->get($boundaryRunId)['revision'] ?? 0)]);
+expect(($pausedBoundary['status'] ?? '') === 'paused_user', 'pause during an in-flight turn persists paused_user');
+$stillRunning = $pdo->prepare('SELECT status FROM turns WHERE id = :id');
+$stillRunning->execute(['id' => $boundaryClaim['payload']['turnId'] ?? '']);
+expect(in_array((string) $stillRunning->fetchColumn(), ['claimed', 'running', 'dispatching', 'waiting_interaction'], true), 'pause does not inject a stop into the in-flight native turn');
+$queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'pause-boundary-' . $suffix,
+    'commandId' => $boundaryClaim['id'],
+    'fencingGeneration' => $boundaryClaim['fencingGeneration'],
+    'attempt' => $boundaryClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'first done', 'terminal' => 'succeeded'],
+    'receipt' => ['executed' => true],
+]);
+$turns->applyAcceptedEvent((string) $boundaryClaim['id'], [
+    'eventId' => 'pause-boundary-' . $suffix,
+    'commandId' => $boundaryClaim['id'],
+    'fencingGeneration' => $boundaryClaim['fencingGeneration'],
+    'attempt' => $boundaryClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'first done', 'terminal' => 'succeeded'],
+]);
+$runs->applyTurnResult((string) $boundaryClaim['id']);
+$afterBoundary = $runs->get($boundaryRunId) ?? [];
+expect(($afterBoundary['status'] ?? '') === 'paused_user', 'completed in-flight turn leaves the run paused');
+$laterBoundary = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($boundarySession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterBoundary === 1, 'pause at the boundary does not send the next prompt');
+$resumedBoundary = $runs->resume($boundaryRunId, ['expectedRevision' => $afterBoundary['revision'] ?? 0]);
+$laterAfterResume = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($boundarySession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterAfterResume === 2, 'resume continues from the durable cursor and materializes the next prompt');
+$runs->cancel($boundaryRunId, ['expectedRevision' => $resumedBoundary['revision'] ?? 0, 'cancelActive' => true, 'cancelUnsent' => true]);
+$afterCancelJobs = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($boundarySession['id']) . " AND type = 'workflow.prompt' AND status = 'queued'")->fetchColumn();
+expect($afterCancelJobs === 0, 'cancel leaves no queued workflow prompt');
+
+$unsentSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run cancel unsent ' . $suffix]);
+$unsentStart = $runs->start($unsentSession, $startInput($unsentSession, $controlDef, 'cancel unsent', 'cancel-unsent-' . $suffix));
+$unsentRunId = (string) ($unsentStart['run']['id'] ?? '');
+$unsentClaim = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 4) as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $unsentSession['id']) {
+        $unsentClaim = $command;
+    }
+}
+expect(is_array($unsentClaim), 'cancel-unsent fixture claims the first prompt');
+$unsentCancelled = $runs->cancel($unsentRunId, [
+    'expectedRevision' => ($runs->get($unsentRunId)['revision'] ?? 0),
+    'cancelUnsent' => true,
+    'cancelActive' => false,
+]);
+expect(($unsentCancelled['status'] ?? '') === 'cancelled', 'cancel unsent marks the run cancelled');
+$unsentTurn = $pdo->prepare('SELECT status FROM turns WHERE id = :id');
+$unsentTurn->execute(['id' => $unsentClaim['payload']['turnId'] ?? '']);
+expect(in_array((string) $unsentTurn->fetchColumn(), ['claimed', 'running', 'dispatching', 'waiting_interaction'], true), 'cancel unsent leaves the in-flight turn running');
+$laterUnsent = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($unsentSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterUnsent === 1, 'cancel unsent does not materialize the next prompt');
+$queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'cancel-unsent-' . $suffix,
+    'commandId' => $unsentClaim['id'],
+    'fencingGeneration' => $unsentClaim['fencingGeneration'],
+    'attempt' => $unsentClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'first done', 'terminal' => 'succeeded'],
+    'receipt' => ['executed' => true],
+]);
+$turns->applyAcceptedEvent((string) $unsentClaim['id'], [
+    'eventId' => 'cancel-unsent-' . $suffix,
+    'commandId' => $unsentClaim['id'],
+    'fencingGeneration' => $unsentClaim['fencingGeneration'],
+    'attempt' => $unsentClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'first done', 'terminal' => 'succeeded'],
+]);
+$runs->applyTurnResult((string) $unsentClaim['id']);
+$afterUnsent = $runs->get($unsentRunId) ?? [];
+expect(($afterUnsent['status'] ?? '') === 'cancelled', 'completed in-flight turn leaves the run cancelled');
+$unsentBlocks = [];
+foreach (($afterUnsent['blockRuns'] ?? []) as $blockRun) {
+    if (is_array($blockRun)) {
+        $unsentBlocks[(string) ($blockRun['blockId'] ?? '')] = (string) ($blockRun['status'] ?? '');
+    }
+}
+expect(($unsentBlocks['p1'] ?? '') === 'succeeded', 'cancel unsent records the completed in-flight prompt');
+expect((int) ($afterUnsent['progress']['succeededTurns'] ?? 0) === 1, 'cancel unsent counts the completed in-flight prompt');
+$laterAfterUnsent = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($unsentSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterAfterUnsent === 1, 'no next turn is sent after cancel unsent');
+
+$activeSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run cancel active ' . $suffix]);
+$activeStart = $runs->start($activeSession, $startInput($activeSession, $controlDef, 'cancel active', 'cancel-active-' . $suffix));
+$activeRunId = (string) ($activeStart['run']['id'] ?? '');
+$activeClaim = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 4) as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $activeSession['id']) {
+        $activeClaim = $command;
+    }
+}
+expect(is_array($activeClaim), 'cancel-active fixture claims the first prompt');
+$activeCancelled = $runs->cancel($activeRunId, [
+    'expectedRevision' => ($runs->get($activeRunId)['revision'] ?? 0),
+    'cancelUnsent' => false,
+    'cancelActive' => true,
+]);
+expect(($activeCancelled['status'] ?? '') === 'cancelled', 'cancel active marks the run cancelled');
+$activeTurn = $pdo->prepare('SELECT status FROM turns WHERE id = :id');
+$activeTurn->execute(['id' => $activeClaim['payload']['turnId'] ?? '']);
+expect(in_array((string) $activeTurn->fetchColumn(), ['claimed', 'running', 'dispatching', 'waiting_interaction'], true), 'cancel active waits for the native outcome');
+$controlCancel = $pdo->prepare("SELECT COUNT(*) FROM control_messages WHERE session_id = :session_id AND kind = 'cancel'");
+$controlCancel->execute(['session_id' => $activeSession['id']]);
+expect((int) $controlCancel->fetchColumn() >= 1, 'cancel active requests a native cancel');
+$queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'cancel-active-' . $suffix,
+    'commandId' => $activeClaim['id'],
+    'fencingGeneration' => $activeClaim['fencingGeneration'],
+    'attempt' => $activeClaim['attempt'],
+    'status' => 'cancelled',
+    'result' => ['text' => null, 'terminal' => 'cancelled'],
+    'receipt' => ['executed' => false],
+]);
+$turns->applyAcceptedEvent((string) $activeClaim['id'], [
+    'eventId' => 'cancel-active-' . $suffix,
+    'commandId' => $activeClaim['id'],
+    'fencingGeneration' => $activeClaim['fencingGeneration'],
+    'attempt' => $activeClaim['attempt'],
+    'status' => 'cancelled',
+    'result' => ['text' => null, 'terminal' => 'cancelled'],
+]);
+$runs->applyTurnResult((string) $activeClaim['id']);
+$afterActive = $runs->get($activeRunId) ?? [];
+$activeBlocks = [];
+foreach (($afterActive['blockRuns'] ?? []) as $blockRun) {
+    if (is_array($blockRun)) {
+        $activeBlocks[(string) ($blockRun['blockId'] ?? '')] = (string) ($blockRun['status'] ?? '');
+    }
+}
+expect(($activeBlocks['p1'] ?? '') === 'cancelled', 'cancel active records the native cancelled outcome');
+$laterAfterActive = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($activeSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
+expect($laterAfterActive === 1, 'no next turn is sent after cancel active');
+
+$archiveSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run archive pin ' . $suffix]);
+$archiveStart = $runs->start($archiveSession, $startInput($archiveSession, $controlDef, 'archive pin', 'archive-pin-' . $suffix));
+$archiveRunId = (string) ($archiveStart['run']['id'] ?? '');
+$archiveDef = $workflows->get($controlDef['id']) ?? $controlDef;
+$workflows->patch($controlDef['id'], [
+    'expectedRevision' => $archiveDef['revision'],
+    'archived' => true,
+]);
+$archivedGet = $runs->get($archiveRunId) ?? [];
+expect(($archivedGet['id'] ?? '') === $archiveRunId && (int) ($archivedGet['version'] ?? 0) === 1, 'archiving a definition does not orphan the historical run');
+expect(is_array($archivedGet['program']['blocks'] ?? null) && count($archivedGet['program']['blocks']) === 3, 'archived definition still returns the pinned block list');
+$runs->cancel($archiveRunId, ['expectedRevision' => $archivedGet['revision'] ?? 0]);
+$workflows->patch($controlDef['id'], [
+    'expectedRevision' => ($workflows->get($controlDef['id'])['revision'] ?? 0),
+    'archived' => false,
+]);
 
 $ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'WFRUN %'")->fetchAll();
 foreach ($ids as $row) {

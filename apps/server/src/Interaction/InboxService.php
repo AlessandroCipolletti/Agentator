@@ -30,6 +30,7 @@ final class InboxService
         }
         $items = array_merge(
             $this->pendingInteractions(),
+            $this->pendingApprovals(),
             $blocked,
             $this->unreadCompletions($failedSessions),
         );
@@ -96,6 +97,52 @@ final class InboxService
                 'notificationId' => $row['notification_id'] ?? null,
                 'state' => $row['state'],
                 'href' => '/conversation/' . $row['session_id'] . '?interaction=' . $row['id'],
+            ];
+        }
+        return $items;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function pendingApprovals(): array
+    {
+        $statement = $this->pdo->query(
+            "SELECT r.id, r.session_id, r.updated_at, r.cursor_json,
+                    s.title AS session_title, s.project_id, p.name AS project_name,
+                    n.id AS notification_id, n.read_status
+             FROM workflow_runs r
+             JOIN sessions s ON s.id = r.session_id
+             LEFT JOIN projects p ON p.id = s.project_id
+             LEFT JOIN notifications n ON n.session_id = r.session_id AND n.kind = 'workflow_approval' AND n.read_status = 'unread'
+             WHERE r.status = 'waiting_interaction'
+             ORDER BY r.updated_at DESC, r.id DESC
+             LIMIT 200"
+        );
+        $items = [];
+        foreach ($statement !== false ? $statement->fetchAll() : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $cursor = json_decode((string) ($row['cursor_json'] ?? '{}'), true);
+            $waiting = is_array($cursor) && is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : [];
+            if (($waiting['kind'] ?? '') !== 'approval') {
+                continue;
+            }
+            $items[] = [
+                'id' => 'approval:' . $row['id'],
+                'kind' => 'workflow_approval',
+                'title' => 'Application approval waiting',
+                'sessionId' => $row['session_id'],
+                'sessionTitle' => $row['session_title'],
+                'projectId' => $row['project_id'],
+                'projectName' => $row['project_name'],
+                'scope' => $row['project_id'] ? 'project' : 'global',
+                'blockedReason' => 'workflow_approval',
+                'issuedAt' => gmdate('c', strtotime((string) $row['updated_at'] . ' UTC') ?: time()),
+                'unread' => ($row['read_status'] ?? 'unread') !== 'read',
+                'interactionId' => null,
+                'notificationId' => $row['notification_id'] ?? null,
+                'state' => 'waiting_interaction',
+                'href' => '/conversation/' . $row['session_id'],
             ];
         }
         return $items;
@@ -190,7 +237,9 @@ final class InboxService
                 'projectId' => $row['project_id'],
                 'projectName' => $row['project_name'],
                 'scope' => $row['project_id'] ? 'project' : 'global',
-                'blockedReason' => $row['kind'] === 'failed' ? 'failed' : null,
+                'blockedReason' => $row['kind'] === 'failed'
+                    ? (str_contains((string) $row['safe_text'], 'cancelled') ? 'cancelled' : 'failed')
+                    : null,
                 'issuedAt' => gmdate('c', strtotime((string) $row['created_at'] . ' UTC') ?: time()),
                 'unread' => true,
                 'interactionId' => null,

@@ -119,7 +119,7 @@ final class App
         $notifications = new NotificationService($pdo, $changes);
         $inbox = new InboxService($pdo, $workers);
         $workflows = new WorkflowService($pdo, $changes);
-        $runs = new WorkflowRunService($pdo, $changes, $turns);
+        $runs = new WorkflowRunService($pdo, $changes, $turns, $notifications);
         $primary = $workers->primaryWorker();
         $workerId = is_array($primary) && isset($primary['id']) ? (string) $primary['id'] : null;
         $workflows->setCatalogue($capabilities->current($workerId));
@@ -704,7 +704,7 @@ final class App
             }
         }
 
-        $workflowResult = $this->workflowRoute($method, $path, $requestId, $parsed, $query, $workflows, $audit);
+        $workflowResult = $this->workflowRoute($method, $path, $requestId, $parsed, $query, $workflows, $runs, $audit);
         if ($workflowResult !== null) {
             return $workflowResult;
         }
@@ -947,6 +947,7 @@ final class App
         array $parsed,
         array $query,
         WorkflowService $workflows,
+        WorkflowRunService $runs,
         AuditLog $audit,
     ): ?ApiResult {
         if (!str_starts_with($path, '/api/v1/workflows')) {
@@ -1002,6 +1003,12 @@ final class App
             }
             if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/versions/([1-9][0-9]*)$#', $path, $matches) === 1) {
                 return new ApiResult(Envelope::success($workflows->version($matches[1], (int) $matches[2]), $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/runs$#', $path, $matches) === 1) {
+                if ($workflows->get($matches[1]) === null) {
+                    return Envelope::failure('missing', 'Workflow not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($runs->listForDefinition($matches[1], $query), $requestId), 200, $requestId);
             }
         } catch (WorkflowInvalidException $error) {
             $code = $error->getMessage() === 'archive_required' ? 'invalid_workflow' : 'invalid_workflow';

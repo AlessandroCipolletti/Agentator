@@ -357,6 +357,31 @@ export type SessionRecord = {
   currentModel?: string | null;
   gitSummary?: GitTurnSummary | null;
   workflowRun?: WorkflowRunSummary | null;
+  workflowCompleted?: boolean;
+};
+
+export type WorkflowRunProgress = {
+  currentBlockId: string | null;
+  currentBlockLabel: string | null;
+  currentBlockType: string | null;
+  completedPromptCount: number;
+  waitingPromptCount: number;
+  knownPromptCount: number | null;
+  promptCountKnown: boolean;
+  futureKnownPrompts: Array<Record<string, unknown>>;
+  dynamicPlaceholders: Array<Record<string, unknown>>;
+  iteration: string | null;
+  iterationKnown: boolean;
+  progressPercent: number | null;
+  currentMode: string;
+  currentModel: string;
+  error: string | null;
+  blockedReason: string | null;
+  queuedManualFollowUp: Array<Record<string, unknown>>;
+  lastActivityAt: string;
+  elapsedMs: number | null;
+  sequence: Array<Record<string, unknown>>;
+  succeededTurns: number;
 };
 
 export type WorkflowRunSummary = {
@@ -373,6 +398,10 @@ export type WorkflowRunSummary = {
     decisions: string[];
     template: string | null;
   } | null;
+  progress?: WorkflowRunProgress;
+  completedBadge?: boolean;
+  createdAt?: string;
+  finishedAt?: string | null;
 };
 
 export type WorkflowRunRecord = WorkflowRunSummary & {
@@ -387,6 +416,7 @@ export type WorkflowRunRecord = WorkflowRunSummary & {
   policy?: Record<string, unknown>;
   variables?: Array<{ frame: string; name: string; value: unknown; revision: number }>;
   blockRuns?: Array<Record<string, unknown>>;
+  remainingModifications?: Array<Record<string, unknown>>;
   schemaVersion: number;
 };
 
@@ -479,6 +509,9 @@ export type TurnRecord = {
   durationMs: number | null;
   startedAt: string | null;
   finishedAt: string | null;
+  origin?: string | null;
+  runId?: string | null;
+  blockId?: string | null;
 };
 
 export type SessionQueue = {
@@ -660,6 +693,10 @@ export function isWorkflowRunRecord(value: unknown): value is WorkflowRunRecord 
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   return typeof data.id === "string" && typeof data.status === "string" && typeof data.version === "number";
+}
+
+export function isWorkflowRunPage(value: unknown): value is CursorPage<WorkflowRunRecord> {
+  return isCursorPage(value);
 }
 
 export function isInteractionRecord(value: unknown): value is InteractionRecord {

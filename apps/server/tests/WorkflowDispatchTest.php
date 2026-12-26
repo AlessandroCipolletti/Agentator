@@ -271,6 +271,8 @@ expect(is_array($failClaim), 'failure fixture claims the first prompt');
 $finish($failClaim, 'failed', 'disp-fail-' . $suffix, null);
 $failed = $runs->get($failRun) ?? [];
 expect(($failed['status'] ?? '') === 'failed', 'failed prompt marks the run failed');
+$failedSession = $sessions->get($failSession['id']) ?? [];
+expect(($failedSession['state'] ?? '') === 'failed', 'failed workflow leaves the session failed');
 $laterFail = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($failSession['id']) . " AND type = 'workflow.prompt'")->fetchColumn();
 expect($laterFail === 1, 'failed prompt leaves later prompts unsent');
 
@@ -475,6 +477,10 @@ expect((int) $heldSequence->fetchColumn() > $reservedUntil, 'manual message sequ
 $manualClaim = $claimFor($manualSession['id']);
 expect(is_array($manualClaim) && ($manualClaim['type'] ?? '') === 'workflow.prompt', 'reserved workflow prompt remains the next claimable job');
 $runs->cancel((string) ($manualStart['run']['id'] ?? ''), ['expectedRevision' => ($runs->get((string) ($manualStart['run']['id'] ?? ''))['revision'] ?? 0)]);
+$heldDuringCancel = $pdo->prepare('SELECT id FROM commands WHERE turn_id = :turn_id');
+$heldDuringCancel->execute(['turn_id' => $heldManual['turn']['id'] ?? '']);
+expect($heldDuringCancel->fetchColumn() === false, 'held manual message stays queued while the cancelled in-flight turn is still running');
+$finish($manualClaim, 'cancelled', 'man-cancel-' . $suffix, null);
 $released = $pdo->prepare('SELECT id FROM commands WHERE turn_id = :turn_id');
 $released->execute(['turn_id' => $heldManual['turn']['id'] ?? '']);
 expect(is_string($released->fetchColumn()), 'held manual message is released after the run ends');

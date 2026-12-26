@@ -1,5 +1,7 @@
 # Security notes
 
+Step 20 keeps run control on owner routes. Pause, resume, cancel, and approval answers require the owner workspace that owns the session. Opening an inbox approval row never submits a decision. Cancel unsent does not claim a native outcome for an in-flight turn. Cancel does not roll back repository changes.
+
 Step 19 resolves workflow prompt templates in PHP and dispatches one native turn at a time. Unknown paths, oversized prompts, and unapproved model overrides fail before a dispatchable command exists. User text is interpolated once. Worker attachment checks keep file refs inside the session scope roots. Product uploads remain a later step.
 
 Step 18 makes PHP the only workflow interpreter. Custom-mode send pins the current published version, inserts the original user message once, and creates a frozen run. Disabled, archived, or unpublished definitions cannot start. Run GET, pause, resume, cancel, and answer stay on the owner workspace that owns the session. Browser cookies cannot post worker events. Worker tokens cannot call browser run-control routes.

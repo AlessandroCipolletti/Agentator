@@ -27,6 +27,7 @@ import {
   isWorkflowPage,
   isWorkflowValidateResult,
   isWorkflowRunRecord,
+  isWorkflowRunPage,
   isWorkflowVersionRecord,
   type AuthDevicesData,
   type AuthSessionData,
@@ -414,6 +415,12 @@ export async function fetchWorkflowRun(id: string): Promise<WorkflowRunRecord> {
   return parseEnvelope(response, isWorkflowRunRecord);
 }
 
+export async function fetchWorkflowRuns(definitionId: string): Promise<WorkflowRunRecord[]> {
+  const response = await fetch(`/api/v1/workflows/${definitionId}/runs`, { credentials: "include" });
+  const page = await parseEnvelope(response, isWorkflowRunPage);
+  return page.items;
+}
+
 export async function pauseWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
   return mutateJson(`/api/v1/workflow-runs/${id}/pause`, { expectedRevision }, isWorkflowRunRecord);
 }
@@ -422,8 +429,12 @@ export async function resumeWorkflowRun(id: string, expectedRevision: number): P
   return mutateJson(`/api/v1/workflow-runs/${id}/resume`, { expectedRevision }, isWorkflowRunRecord);
 }
 
-export async function cancelWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
-  return mutateJson(`/api/v1/workflow-runs/${id}/cancel`, { expectedRevision }, isWorkflowRunRecord);
+export async function cancelWorkflowRun(
+  id: string,
+  expectedRevision: number,
+  extra: Record<string, unknown> = {},
+): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/cancel`, { expectedRevision, ...extra }, isWorkflowRunRecord);
 }
 
 export async function answerWorkflowRun(id: string, decision: string, expectedRevision: number): Promise<WorkflowRunRecord> {

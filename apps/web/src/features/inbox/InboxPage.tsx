@@ -10,6 +10,7 @@ function kindLabel(kind: InboxItem["kind"]): string {
   if (kind === "completion") return "Completion";
   if (kind === "failed") return "Failed";
   if (kind === "blocked") return "Blocked";
+  if (kind === "workflow_approval") return "Application approval";
   return kind;
 }
 
@@ -57,7 +58,7 @@ export function InboxPage() {
   return (
     <section className="stack inbox-stack">
       <h1>Inbox</h1>
-      <p>Pending questions, permissions, plan reviews, blocked runs, and unread completions. Opening a row never submits an answer.</p>
+      <p>Pending questions, permissions, plan reviews, application approvals, blocked runs, and unread completions. Opening a row never submits an answer.</p>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>

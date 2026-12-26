@@ -131,6 +131,37 @@ final class NotificationService
         );
     }
 
+    public function writeApproval(string $sessionId, string $runId, string $blockId): void
+    {
+        $this->insertSessionNotification(
+            $sessionId,
+            'approval:' . $runId . ':' . $blockId,
+            'workflow_approval',
+            'An application approval is waiting',
+        );
+    }
+
+    public function writeWorkflowFailure(string $sessionId, string $runId, string $reason): void
+    {
+        $safe = $reason === 'cancelled' ? 'A workflow run was cancelled' : 'A workflow run failed';
+        $this->insertSessionNotification(
+            $sessionId,
+            'workflow-failed:' . $runId,
+            'failed',
+            $safe,
+        );
+    }
+
+    public function writeWorkflowCompletion(string $sessionId, string $runId): void
+    {
+        $this->insertSessionNotification(
+            $sessionId,
+            'workflow-complete:' . $runId,
+            'completion',
+            'A workflow run completed',
+        );
+    }
+
     private function insertSessionNotification(string $sessionId, string $dedup, string $kind, string $safeText): void
     {
         $existing = $this->pdo->prepare('SELECT id FROM notifications WHERE event_dedup_key = :event_dedup_key');
