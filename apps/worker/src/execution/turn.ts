@@ -11,7 +11,7 @@ import {
   type NativeSessionRef,
   type NormalizedAgentEvent,
 } from "../provider/types.js";
-import { abortGitGuard, applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
+import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
 import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 
@@ -68,6 +68,22 @@ export async function runProductionTurn(options: {
   const adapter = new GrokAcpAdapter(options.journal, process.env);
   let native: NativeSessionRef | null = null;
   let gitGuard: GitGuard | null = null;
+  const settleGit = (): Record<string, unknown> | null => {
+    if (!gitGuard) return null;
+    const finished = finishGitGuard({
+      journal: options.journal,
+      guard: gitGuard,
+      sessionId,
+      commandId: options.commandId,
+      turnId: options.turnId,
+      expectCommit: gitAuth.commit,
+      expectPush: gitAuth.push,
+      approvedRemote: gitAuth.remote,
+      approvedBranch: gitAuth.branch,
+    });
+    gitGuard = null;
+    return finished.compact;
+  };
   const gitAuth = {
     commit: payloadExpects(options.payload, "commit"),
     push: payloadExpects(options.payload, "push"),
@@ -130,7 +146,7 @@ export async function runProductionTurn(options: {
     const planBefore = mode === "plan" ? snapshotPlans(options.workspaceRoot, scope.cwd) : null;
     const probe = await adapter.probe("default");
     if (!probe.available) {
-      return fail(options, started, probe.blockedReason ?? "adapter_unavailable", false);
+      return fail(options, started, probe.blockedReason ?? "adapter_unavailable", false, null, settleGit());
     }
     const stored = options.journal.nativeSession(sessionId);
     if (stored) {
@@ -156,7 +172,18 @@ export async function runProductionTurn(options: {
     }
     if (options.cancelled()) {
       await adapter.cancelTurn(native);
-      return finish(options, started, "cancelled", null, "cancelled", native.nativeSessionId, null, null, false);
+      const gitSummary = settleGit();
+      if (gitSummary && gitSummary.pause === true) {
+        return fail(
+          options,
+          started,
+          typeof gitSummary.error === "string" ? gitSummary.error : "missing_receipt",
+          false,
+          native.nativeSessionId,
+          gitSummary,
+        );
+      }
+      return finish(options, started, "cancelled", null, "cancelled", native.nativeSessionId, null, null, false, null, null, null, null, gitSummary);
     }
     const events: NormalizedAgentEvent[] = [];
     let nativeFileRef: string | null = null;
@@ -164,7 +191,7 @@ export async function runProductionTurn(options: {
       try {
         nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, options.payload.nativeFileRef)}`;
       } catch {
-        return fail(options, started, "native_file_ref_invalid", false, native.nativeSessionId);
+        return fail(options, started, "native_file_ref_invalid", false, native.nativeSessionId, settleGit());
       }
     }
     for await (const event of adapter.sendTurn(native, {
@@ -311,43 +338,29 @@ export async function runProductionTurn(options: {
             model,
             mode,
             null,
+            settleGit(),
           );
         }
       }
     }
-    let gitSummary: Record<string, unknown> | null = null;
-    if (gitGuard) {
-      const finished = finishGitGuard({
-        journal: options.journal,
-        guard: gitGuard,
-        sessionId,
-        commandId: options.commandId,
-        turnId: options.turnId,
-        expectCommit: gitAuth.commit,
-        expectPush: gitAuth.push,
-        approvedRemote: gitAuth.remote,
-        approvedBranch: gitAuth.branch,
-      });
-      gitGuard = null;
-      gitSummary = finished.compact;
-      if (finished.summary.pause) {
-        return finish(
-          options,
-          started,
-          "failed",
-          outcome.text,
-          finished.summary.error ?? "missing_receipt",
-          native.nativeSessionId,
-          outcome.stopReason,
-          outcome.usage,
-          false,
-          outcome.diagnostic,
-          model,
-          mode,
-          artifact,
-          gitSummary,
-        );
-      }
+    const gitSummary = settleGit();
+    if (gitSummary && gitSummary.pause === true) {
+      return finish(
+        options,
+        started,
+        "failed",
+        outcome.text,
+        typeof gitSummary.error === "string" ? gitSummary.error : "missing_receipt",
+        native.nativeSessionId,
+        outcome.stopReason,
+        outcome.usage,
+        false,
+        outcome.diagnostic,
+        model,
+        mode,
+        artifact,
+        gitSummary,
+      );
     }
     return finish(
       options,
@@ -368,13 +381,14 @@ export async function runProductionTurn(options: {
   } catch (error) {
     const message = error instanceof Error ? error.message : "adapter_failed";
     const retryable = message === "adapter_unavailable" || message === "ACP timeout waiting for initialize";
+    const gitSummary = settleGit();
     if (message === "native_session_unrestorable") {
-      return fail(options, started, message, false, native?.nativeSessionId ?? null);
+      return fail(options, started, message, false, native?.nativeSessionId ?? null, gitSummary);
     }
-    return fail(options, started, message, retryable, native?.nativeSessionId ?? null);
+    return fail(options, started, message, retryable, native?.nativeSessionId ?? null, gitSummary);
   } finally {
     options.bridge?.markWaiting(false);
-    if (gitGuard) abortGitGuard(options.journal, options.commandId);
+    if (gitGuard) settleGit();
     if (renewTimer) clearInterval(renewTimer);
     clearInterval(cancelTimer);
     if (native) {

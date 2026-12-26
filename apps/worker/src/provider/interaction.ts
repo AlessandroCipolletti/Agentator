@@ -226,10 +226,13 @@ export function isSensitivePermission(schema: InteractionSchema): boolean {
   return [
     "git push --force",
     "git push -f",
+    "git push --force-with-lease",
     "push --force",
     "rm -rf",
     "chmod ",
     "chown ",
+    "chgrp ",
+    "setfacl",
     "sudo ",
     "mkfs",
     "dd if=",
@@ -252,7 +255,7 @@ export function validateWorkerAnswer(kind: string, schema: InteractionSchema, an
       | undefined;
     const kindName = typeof selected?.kind === "string" ? selected.kind : "";
     const deny = answer.decision === "deny" || kindName.includes("reject") || optionId.includes("reject");
-    if (!deny && isSensitivePermission(schema)) {
+    if (!deny && isSensitivePermission(schema) && answer.confirmSensitive !== true) {
       throw new Error("sensitive_command_denied");
     }
     return;

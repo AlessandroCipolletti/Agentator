@@ -586,6 +586,9 @@ final class CommandQueue
                 'pushed' => ($repo['pushed'] ?? false) === true,
                 'pushSha' => isset($repo['pushSha']) && is_string($repo['pushSha']) ? substr($repo['pushSha'], 0, 64) : null,
                 'error' => isset($repo['error']) && is_string($repo['error']) ? substr($repo['error'], 0, 64) : null,
+                'sessionId' => isset($repo['sessionId']) && is_string($repo['sessionId']) ? substr($repo['sessionId'], 0, 36) : '',
+                'turnId' => isset($repo['turnId']) && is_string($repo['turnId']) ? substr($repo['turnId'], 0, 36) : '',
+                'commandId' => isset($repo['commandId']) && is_string($repo['commandId']) ? substr($repo['commandId'], 0, 36) : '',
             ];
         }
         return [

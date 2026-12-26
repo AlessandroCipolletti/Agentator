@@ -10,7 +10,7 @@ import { runFixtureTurn } from "./provider/fixture.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
-import { reconcileOrphanLocks } from "./git/index.js";
+import { reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
 import { assertOwnedDirectory, assertPrivateDataDir } from "./security/paths.js";
@@ -98,6 +98,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     journal.setInstallation(config.workerId, epoch, "started");
     applyHeartbeat(started);
     reconcileOrphanLocks(journal);
+    reconcileLostReceipts(journal);
     console.log(`worker start: epoch ${epoch}`);
     heartbeatTimer = setInterval(() => {
       if (stopping) return;

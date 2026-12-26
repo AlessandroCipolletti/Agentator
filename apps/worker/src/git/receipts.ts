@@ -211,6 +211,28 @@ export function compactGitSummary(summary: GitTurnSummary): Record<string, unkno
       pushed: repo.pushed,
       pushSha: repo.pushSha,
       error: repo.error,
+      sessionId: repo.sessionId,
+      turnId: repo.turnId,
+      commandId: repo.commandId,
     })),
   };
+}
+
+export function reconcileLostReceipts(journal: WorkerJournal): number {
+  let restored = 0;
+  for (const row of journal.listGitBaselines()) {
+    if (journal.getGitReceipt(row.commandId, row.identity)) continue;
+    const stored = row.baseline;
+    const baseline = stored as GitBaseline;
+    if (typeof baseline.workTree !== "string" || baseline.workTree === "") continue;
+    reconcileLostReceipt({
+      baseline,
+      sessionId: typeof stored.sessionId === "string" ? stored.sessionId : "",
+      turnId: typeof stored.turnId === "string" ? stored.turnId : "",
+      commandId: row.commandId,
+      journal,
+    });
+    restored += 1;
+  }
+  return restored;
 }

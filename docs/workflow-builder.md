@@ -58,7 +58,7 @@ Native mode ids are not workflow definition ids. Persistence does not reserve `a
 
 `workflow_versions` stores immutable published program JSON, unique on `(definition_id, version)`. Foreign keys do not cascade-delete versions.
 
-Publish copies the validated draft into the next version integer. Later draft edits do not mutate published JSON. Duplicate creates a new id and copies the draft only. Archive keeps historical versions readable. Hard delete is allowed only when no version has been published.
+Publish copies the validated draft into the next version integer. Later draft edits do not mutate published JSON. Duplicate creates a new id, copies the draft only, and rewrites the draft name to the copied definition name. Archive keeps historical versions readable. Hard delete is allowed only when no version has been published.
 
 ## API
 

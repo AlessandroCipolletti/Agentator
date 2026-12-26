@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "name": "Readonly builtin",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "s1",
+      "type": "set_variable",
+      "label": "Overwrite prompt",
+      "name": "userPrompt",
+      "value": { "literal": "changed" }
+    }
+  ]
+}

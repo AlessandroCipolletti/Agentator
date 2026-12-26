@@ -34,7 +34,7 @@ final class PlanPreviewService
         $attempt = isset($input['attempt']) ? (int) $input['attempt'] : 0;
         $truncated = ($input['previewTruncated'] ?? false) === true;
 
-        if ($nativeRequestId === '' || $nativeSessionId === '' || $commandId === '') {
+        if ($nativeRequestId === '' || $nativeSessionId === '' || $commandId === '' || $rootId === '') {
             throw new \InvalidArgumentException('invalid_artifact');
         }
         if (!InteractionValidator::isWorkspaceQualifiedPath($relativePath)) {
@@ -105,6 +105,10 @@ final class PlanPreviewService
                 $this->pdo->rollBack();
                 throw new \RuntimeException('stale');
             }
+            if (!$this->rootInSessionScope((string) $row['session_id'], $rootId)) {
+                $this->pdo->rollBack();
+                throw new \InvalidArgumentException('path_escape');
+            }
             $schema = json_decode((string) $row['schema_json'], true);
             $schema = is_array($schema) ? $schema : [];
             $boundedPreview = InteractionValidator::boundSchema('plan_review', [
@@ -152,5 +156,35 @@ final class PlanPreviewService
             }
             throw $error;
         }
+    }
+
+    private function rootInSessionScope(string $sessionId, string $rootId): bool
+    {
+        if ($sessionId === '' || $rootId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare('SELECT workspace_id, scope_snapshot FROM sessions WHERE id = :id');
+        $statement->execute(['id' => $sessionId]);
+        $session = $statement->fetch();
+        if (!is_array($session)) {
+            return false;
+        }
+        $snapshot = json_decode((string) $session['scope_snapshot'], true);
+        if (!is_array($snapshot)) {
+            return false;
+        }
+        if (($snapshot['kind'] ?? '') === 'global' && $rootId === 'workspace') {
+            return true;
+        }
+        $allowed = [
+            (string) ($snapshot['primaryRootId'] ?? ''),
+            (string) ($snapshot['workspaceId'] ?? $session['workspace_id'] ?? ''),
+        ];
+        foreach (is_array($snapshot['roots'] ?? null) ? $snapshot['roots'] : [] as $root) {
+            if (is_array($root) && isset($root['folderId']) && is_string($root['folderId'])) {
+                $allowed[] = $root['folderId'];
+            }
+        }
+        return in_array($rootId, $allowed, true);
     }
 }

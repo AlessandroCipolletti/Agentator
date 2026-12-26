@@ -4,7 +4,8 @@
     "valid-nested.json",
     "valid-example.json",
     "valid-prompt-flags.json",
-    "valid-expressiveness.json"
+    "valid-expressiveness.json",
+    "valid-object-default.json"
   ],
   "invalid": [
     { "file": "invalid-duplicate-ids.json", "code": "duplicate_id" },
@@ -16,6 +17,8 @@
     { "file": "invalid-nesting.json", "code": "oversize" },
     { "file": "invalid-unknown-key.json", "code": "unknown_field" },
     { "file": "invalid-expr-key.json", "code": "unknown_field" },
-    { "file": "invalid-input-default.json", "code": "invalid_input" }
+    { "file": "invalid-input-default.json", "code": "invalid_input" },
+    { "file": "invalid-forbidden-prompt.json", "code": "forbidden_field" },
+    { "file": "invalid-readonly-builtin.json", "code": "readonly_builtin" }
   ]
 }

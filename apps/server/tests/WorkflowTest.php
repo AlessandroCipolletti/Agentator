@@ -126,6 +126,7 @@ expect(($v2['program']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}
 
 $copy = $workflows->duplicate($created['id']);
 expect(($copy['id'] ?? '') !== $created['id'] && ($copy['currentVersion'] ?? -1) === 0, 'duplicate gets a new id and no shared published identity');
+expect(($copy['name'] ?? '') === 'WFTEST renamed ' . $suffix . ' copy' && ($copy['draft']['name'] ?? '') === ($copy['name'] ?? ''), 'duplicate rewrites the draft name to match the copied definition');
 
 $disabled = $workflows->patch($created['id'], [
     'expectedRevision' => 5,
@@ -299,6 +300,34 @@ $dupHeaders = $httpHeaders;
 $dupHeaders['Idempotency-Key'] = 'workflow-dup-' . $suffix;
 $dupHttp = $app->handle('POST', '/api/v1/workflows/' . $httpId . '/duplicate', $dupHeaders, '{}');
 expect($dupHttp->status === 200 && ($dupHttp->payload['data']['id'] ?? '') !== $httpId, 'HTTP duplicate creates a new definition');
+
+$missingRevisionHeaders = $httpHeaders;
+$missingRevisionHeaders['Idempotency-Key'] = 'workflow-missing-rev-' . $suffix;
+$missingRevisionHttp = $app->handle(
+    'PATCH',
+    '/api/v1/workflows/' . $httpId,
+    $missingRevisionHeaders,
+    json_encode(['name' => 'missing revision'], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($missingRevisionHttp->status === 400 && ($missingRevisionHttp->payload['error']['details']['reason'] ?? '') === 'expected_revision', 'HTTP PATCH without expectedRevision is rejected');
+
+$conflictHeaders = $httpHeaders;
+$conflictHeaders['Idempotency-Key'] = 'workflow-http-' . $suffix;
+$conflictHttp = $app->handle(
+    'POST',
+    '/api/v1/workflows',
+    $conflictHeaders,
+    json_encode(['name' => 'WFTEST conflict ' . $suffix], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($conflictHttp->status === 409, 'HTTP workflow create with a reused Idempotency-Key and a different body returns 409');
+
+$unpublishedHttp = $workflows->create(['name' => 'WFTEST http unpublished ' . $suffix]);
+$deleteHeaders = $httpHeaders;
+$deleteHeaders['Idempotency-Key'] = 'workflow-delete-' . $suffix;
+$deleteHttp = $app->handle('DELETE', '/api/v1/workflows/' . $unpublishedHttp['id'], $deleteHeaders, '{}');
+expect($deleteHttp->status === 200 && ($deleteHttp->payload['data']['deleted'] ?? false) === true, 'HTTP DELETE removes an unpublished workflow');
+$deletedGet = $app->handle('GET', '/api/v1/workflows/' . $unpublishedHttp['id'], $listHeaders);
+expect($deletedGet->status === 404, 'deleted unpublished workflow is no longer readable');
 
 $exportHttp = $app->handle('GET', '/api/v1/workflows/' . $httpId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $httpId . '/export?source=version&version=1']);
 expect($exportHttp->status === 200 && ($exportHttp->payload['data']['program']['blocks'][0]['id'] ?? '') === 'p1', 'HTTP export returns the selected published version');

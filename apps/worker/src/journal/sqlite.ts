@@ -476,6 +476,15 @@ export class WorkerJournal {
     );
   }
 
+  listGitBaselines(): Array<{ commandId: string; identity: string; baseline: Record<string, unknown> }> {
+    const rows = this.db.prepare("SELECT command_id, identity, baseline_json FROM git_baselines").all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      commandId: String(row.command_id ?? ""),
+      identity: String(row.identity ?? ""),
+      baseline: parseJsonObject(row.baseline_json),
+    }));
+  }
+
   getGitBaseline(commandId: string, identity: string): Record<string, unknown> | null {
     const row = this.db.prepare("SELECT baseline_json FROM git_baselines WHERE command_id = ? AND identity = ?").get(commandId, identity) as
       | { baseline_json: string }

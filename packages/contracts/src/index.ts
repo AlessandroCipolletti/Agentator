@@ -350,6 +350,9 @@ export type GitRepoReceipt = {
   pushed: boolean;
   pushSha: string | null;
   error: string | null;
+  sessionId?: string;
+  turnId?: string;
+  commandId?: string;
 };
 
 export type GitTurnSummary = {

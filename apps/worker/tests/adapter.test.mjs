@@ -8,7 +8,7 @@ import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { boundDiagnostic, classifyStopReason, collectAssistantText, extractUsage } from "../dist/provider/normalize.js";
 import { parseScopeSnapshot, resolveSessionScope, writeSandboxProfile } from "../dist/provider/scope-guard.js";
 import { grokAgentArgs } from "../dist/provider/acp-client.js";
-import { boundInteractionSchema, nativeInteractionResult, validateWorkerAnswer } from "../dist/provider/interaction.js";
+import { boundInteractionSchema, isSensitivePermission, nativeInteractionResult, validateWorkerAnswer } from "../dist/provider/interaction.js";
 import { permissionLaunchArgs } from "../dist/provider/scope-guard.js";
 import { GrokAcpAdapter } from "../dist/provider/grok-adapter.js";
 import { authorizedCredentialRef, envContainsSecrets, resolveGrokExecutable, sanitizeAgentEnv } from "../dist/security/env.js";
@@ -116,6 +116,10 @@ test("ACP launch pins model, disables auto-update, and applies the session sandb
   assert.equal(policy.includes("Bash(git reset*)"), true);
   assert.equal(policy.includes("Bash(git -C * reset*)"), true);
   assert.equal(policy.includes("Bash(git -C * push --force*)"), true);
+  assert.equal(policy.includes("Bash(git rebase*)"), true);
+  assert.equal(policy.includes("Bash(git worktree*)"), true);
+  assert.equal(policy.includes("Bash(chgrp *)"), true);
+  assert.equal(policy.includes("Bash(setfacl *)"), true);
   assert.equal(policy.includes("Bash(git push*)"), false);
   assert.equal(policy.includes("Edit(/fixtures/RepoA/**)"), true);
   assert.equal(policy.includes("Write(/fixtures/ReadOnlyLib/**)"), true);
@@ -300,7 +304,10 @@ test("interaction schema keeps native option ids and rejects unknown answers", (
     toolCall: { kind: "execute", rawInput: { command: "git push --force origin main" } },
   });
   assert.throws(() => validateWorkerAnswer("permission", sensitive, { optionId: "allow-once" }));
+  validateWorkerAnswer("permission", sensitive, { optionId: "allow-once", confirmSensitive: true });
   validateWorkerAnswer("permission", sensitive, { optionId: "reject-once", decision: "deny" });
+  assert.equal(isSensitivePermission({ command: "chgrp staff file.txt" }), true);
+  assert.equal(isSensitivePermission({ command: "setfacl -m u:owner:rw file.txt" }), true);
   const plan = boundInteractionSchema("plan_review", {
     planContent: "# Native plan\nKeep hello.txt unchanged.",
     artifact: {

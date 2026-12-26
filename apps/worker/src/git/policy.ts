@@ -7,6 +7,7 @@ const DESTRUCTIVE_MARKERS = [
   "git stash",
   "git pull",
   "git rebase",
+  "git worktree",
   "git checkout --",
   "git restore",
   "filter-branch",

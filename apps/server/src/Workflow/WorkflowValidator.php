@@ -316,6 +316,7 @@ final class WorkflowValidator
             'bool' => is_bool($value),
             'number' => is_int($value) || is_float($value),
             'array' => is_array($value) && array_is_list($value),
+            // json_decode(..., true) turns {} into []. Empty list is accepted as an empty object default.
             'object' => is_array($value) && (!array_is_list($value) || $value === []),
             default => false,
         };

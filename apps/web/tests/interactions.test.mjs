@@ -107,6 +107,7 @@ test("defaults, sanitizing, and permission policy helpers stay conservative", ()
   assert.equal(displayText("[docs](https://example.test)"), "docs");
   assert.equal(isSensitivePermission({ command: "git push --force origin main" }), true);
   assert.equal(isSensitivePermission({ command: "printf ok > out.txt" }), false);
+  assert.equal(isSensitivePermission({ command: "chgrp staff file.txt" }), true);
   assert.deepEqual(
     visiblePermissionOptions([
       { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -128,6 +129,8 @@ test("plan review cards show native preview and keep cancel distinct from approv
   assert.match(cards, /Native session: \{item.nativeSessionId\}/);
   assert.match(cards, /This answer conflicted with the authoritative state/);
   assert.match(cards, /key=\{item\.id\}/);
+  assert.match(cards, /\[item\.id, item\.revision\]/);
+  assert.match(cards, /disabled=\{submitting \|\| questionInvalid !== null\}/);
   assert.equal(cards.includes("setError(null);\n  }, [item.id, item.revision, item.state]"), false);
   assert.equal(cards.includes("Step 13 review card"), false);
   assert.equal(validatePlanDraft("approved", ""), null);
@@ -152,4 +155,7 @@ test("session page shows git receipts and dirty-baseline approval", async () => 
   assert.match(page, /push_unreconciled/);
   assert.match(page, /default_branch_protected/);
   assert.match(page, /read_only_git_mutation/);
+  assert.match(page, /destructive_git_denied/);
+  assert.match(page, /plan_review_pending/);
+  assert.match(page, /repo.sessionId/);
 });

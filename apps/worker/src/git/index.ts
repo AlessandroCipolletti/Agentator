@@ -31,6 +31,7 @@ export {
   collectRepoReceipt,
   collectTurnReceipts,
   reconcileLostReceipt,
+  reconcileLostReceipts,
   compactGitSummary,
   type GitRepoReceipt,
   type GitTurnSummary,

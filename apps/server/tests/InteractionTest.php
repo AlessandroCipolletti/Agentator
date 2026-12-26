@@ -209,6 +209,8 @@ try {
 expect($oversizeNotes, 'oversize plan notes are rejected');
 $cancelPlan = InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'abandoned']);
 expect(($cancelPlan['outcome'] ?? '') === 'abandoned' && ($cancelPlan['outcome'] ?? '') !== 'approved', 'cancel is stored as abandoned and never rewritten as approve');
+$cancelledPlan = InteractionValidator::validateAnswer('plan_review', $planSchema, ['outcome' => 'cancelled']);
+expect(($cancelledPlan['outcome'] ?? '') === 'abandoned', 'cancelled plan outcomes are normalized to abandoned');
 
 $pdo = Database::connect($config);
 $workers = new WorkerAuth($pdo);
@@ -563,6 +565,26 @@ try {
     $agentWhilePlan = $error->getMessage() === 'plan_review_pending';
 }
 expect($agentWhilePlan, 'an Agent-mode follow-up is refused while plan review is pending');
+$workers->heartbeat($worker, [
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$sessionDFresh = $sessions->get($sessionD['id']) ?? $sessionD;
+$planAgentHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionD['id'] . '/messages', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $browser['csrf'],
+    'Idempotency-Key' => 'ix-d-agent-http-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'text' => 'implement now http',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'ix-d-agent-http-' . $suffix,
+    'expectedSessionRevision' => $sessionDFresh['revision'],
+], JSON_UNESCAPED_SLASHES));
+expect($planAgentHttp->status === 422 && ($planAgentHttp->payload['error']['code'] ?? '') === 'invalid_workflow' && ($planAgentHttp->payload['error']['details']['reason'] ?? '') === 'plan_review_pending', 'HTTP Agent send while plan review is pending returns 422 plan_review_pending');
 $previewBody = "Do not implement yet.\n";
 $previewHash = hash('sha256', $previewBody);
 $artifactHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
@@ -603,12 +625,33 @@ $escapeHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandD['attempt'],
     'nativeRequestId' => '2',
     'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => '../secret.plan.md',
     'contentHash' => $previewHash,
     'size' => strlen($previewBody),
     'preview' => $previewBody,
 ], JSON_UNESCAPED_SLASHES));
 expect($escapeHttp->status === 400 && ($escapeHttp->payload['error']['details']['reason'] ?? '') === 'path_escape', 'plan preview rejects path escape');
+$foreignRootHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Idempotency-Key' => 'plan-preview-root-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'epoch' => (int) $worker['epoch'],
+    'commandId' => $commandD['id'],
+    'fencingGeneration' => $commandD['fencingGeneration'],
+    'attempt' => $commandD['attempt'],
+    'nativeRequestId' => '2',
+    'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'not-in-session',
+    'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
+    'contentHash' => $previewHash,
+    'size' => strlen($previewBody),
+    'preview' => $previewBody,
+], JSON_UNESCAPED_SLASHES));
+expect($foreignRootHttp->status === 400 && ($foreignRootHttp->payload['error']['details']['reason'] ?? '') === 'path_escape', 'plan preview rejects a root outside the session scope');
 $hashHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
     'X-Worker-Id' => $enrolled['installationId'],
     'Authorization' => 'Bearer ' . $enrolled['secret'],
@@ -622,6 +665,7 @@ $hashHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandD['attempt'],
     'nativeRequestId' => '2',
     'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
     'contentHash' => str_repeat('b', 64),
     'size' => strlen($previewBody),
@@ -641,6 +685,7 @@ $oversizeHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandD['attempt'],
     'nativeRequestId' => '2',
     'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
     'contentHash' => $previewHash,
     'size' => 300000,
@@ -709,6 +754,7 @@ $latePreview = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandD['attempt'],
     'nativeRequestId' => '2',
     'nativeSessionId' => 'native-d-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => 'InteractionRepo/plans/native-plan.plan.md',
     'contentHash' => $previewHash,
     'size' => strlen($previewBody),
@@ -755,6 +801,7 @@ $truncatedHttp = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandF['attempt'],
     'nativeRequestId' => '4',
     'nativeSessionId' => 'native-f-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => 'InteractionRepo/plans/native-truncated.plan.md',
     'contentHash' => hash('sha256', $truncatedBody),
     'size' => strlen($truncatedBody),
@@ -775,6 +822,7 @@ $shortTruncated = $app->handle('POST', '/api/v1/worker/artifacts', [
     'attempt' => $commandF['attempt'],
     'nativeRequestId' => '4',
     'nativeSessionId' => 'native-f-' . $suffix,
+    'rootId' => 'workspace',
     'relativePath' => 'InteractionRepo/plans/native-truncated.plan.md',
     'contentHash' => hash('sha256', $truncatedBody),
     'size' => strlen($truncatedBody),
@@ -929,6 +977,18 @@ $conflictHttp = $app->handle('POST', '/api/v1/interactions/' . $pendingG['items'
 expect($conflictHttp->status === 409, 'a conflicting second plan answer returns 409');
 $stillH = $interactions->list(['sessionId' => $sessionH['id'], 'state' => 'pending']);
 expect(($stillH['items'][0]['id'] ?? '') === ($pendingH['items'][0]['id'] ?? '') && ($stillH['items'][0]['state'] ?? '') === 'pending', 'answering one waiting plan review does not advance the other session');
+$cancelHttp = $app->handle('POST', '/api/v1/interactions/' . $pendingH['items'][0]['id'] . '/answer', [
+    'Cookie' => Cookies::NAME . '=' . $browser['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $browser['csrf'],
+    'Idempotency-Key' => 'plan-answer-h-cancel-' . $suffix,
+    'Content-Type' => 'application/json',
+], json_encode([
+    'expectedRevision' => $pendingH['items'][0]['revision'],
+    'nativeRequestId' => '6',
+    'outcome' => 'cancelled',
+], JSON_UNESCAPED_SLASHES));
+expect($cancelHttp->status === 200 && ($cancelHttp->payload['data']['answer']['outcome'] ?? '') === 'abandoned', 'HTTP plan cancel is stored as abandoned');
 
 $sessionE = $sessions->create($workspaceId, $workerId, ['title' => 'Interaction E ' . $suffix]);
 $send($sessionE, 'cancel wait', 'ix-e-' . $suffix);
@@ -970,7 +1030,7 @@ $confirmedSensitive = InteractionValidator::validateAnswer('permission', Interac
     'optionId' => 'allow-once',
     'confirmSensitive' => true,
 ]);
-expect(($confirmedSensitive['decision'] ?? '') === 'allow', 'sensitive allow requires an explicit confirmation');
+expect(($confirmedSensitive['decision'] ?? '') === 'allow' && ($confirmedSensitive['confirmSensitive'] ?? false) === true, 'sensitive allow requires an explicit confirmation and keeps that confirmation');
 
 $notifications = new \Agentator\Server\Interaction\NotificationService($pdo, $changes);
 $unread = $notifications->list(['unread' => '1']);

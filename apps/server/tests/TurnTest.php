@@ -401,7 +401,7 @@ $wfHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionD['id'] . '/message
     'clientMessageId' => 'http-wf-' . $suffix,
     'expectedSessionRevision' => $freshD['revision'],
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($wfHttp->status === 422, 'HTTP workflow selection returns 422');
+expect($wfHttp->status === 422 && ($wfHttp->payload['error']['code'] ?? '') === 'invalid_workflow', 'HTTP workflow selection returns 422');
 $workerOnMessages = $app->handle('POST', '/api/v1/sessions/' . $sessionD['id'] . '/messages', [
     'X-Worker-Id' => $enrolled['installationId'],
     'Authorization' => 'Bearer ' . $enrolled['secret'],

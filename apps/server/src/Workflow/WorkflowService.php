@@ -199,10 +199,12 @@ final class WorkflowService
     {
         $row = $this->requireRow($id);
         $name = mb_substr((string) $row['name'] . ' copy', 0, self::MAX_NAME);
+        $draft = $this->decode((string) $row['draft_json']);
+        $draft['name'] = $name;
         return $this->create([
             'name' => $name,
             'description' => $row['description'],
-            'draft' => $this->decode((string) $row['draft_json']),
+            'draft' => $draft,
         ]);
     }
 

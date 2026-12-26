@@ -215,6 +215,10 @@ export function SessionPage() {
 
   async function send(nextModel = modelId, nextMode = mode) {
     if (!session || sending || draft.trim() === "") return;
+    if (session.state === "awaiting_plan_review" && nextMode === "agent") {
+      setError("Plan Mode stays until the native plan review is answered (plan_review_pending).");
+      return;
+    }
     if (catalogue && (!catalogue.models.some((item) => item.id === nextModel) || !catalogue.modes.some((item) => item.id === nextMode))) {
       setError("The selected model or mode is not available (unsupported_capability).");
       return;
@@ -398,6 +402,11 @@ export function SessionPage() {
                         Baseline {repo.baselineHead || "none"} → {repo.resultingHead || "none"}
                         {repo.remote ? ` · remote ${repo.remote}` : ""}
                       </p>
+                      {repo.sessionId || repo.turnId || repo.commandId ? (
+                        <p>
+                          Session {repo.sessionId || "none"} · turn {repo.turnId || "none"} · command {repo.commandId || "none"}
+                        </p>
+                      ) : null}
                       {repo.error ? <p>Git error: {repo.error}</p> : null}
                     </li>
                   ))}
@@ -430,6 +439,9 @@ export function SessionPage() {
             ) : null}
             {session.blockedReason === "unrelated_dirty_staged" || session.blockedReason === "private_file_staged" ? (
               <p>The commit included unrelated dirty files or private worker state. Those files were not accepted.</p>
+            ) : null}
+            {session.blockedReason === "destructive_git_denied" ? (
+              <p>A destructive Git command was denied. Force push, reset, clean, stash, pull, rebase, and worktree changes stay blocked.</p>
             ) : null}
             {showRunning ? <p>Turn in progress.</p> : null}
             {showWaiting ? (
@@ -644,7 +656,15 @@ export function SessionPage() {
             ) : null}
             {catalogue?.limitations?.length ? <p>Capability limits: {catalogue.limitations.join("; ")}</p> : null}
             <div className="row">
-              <button type="submit" disabled={sending || draft.trim() === "" || session.archivedAt !== null}>
+              <button
+                type="submit"
+                disabled={
+                  sending ||
+                  draft.trim() === "" ||
+                  session.archivedAt !== null ||
+                  (session.state === "awaiting_plan_review" && mode === "agent")
+                }
+              >
                 {sending ? "Sending…" : "Send"}
               </button>
               <button type="button" disabled title="Attachments arrive later">

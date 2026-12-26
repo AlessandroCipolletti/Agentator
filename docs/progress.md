@@ -1868,3 +1868,39 @@ Control-pass commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`,
 
 Wait for the owner. Do not start Step 16 until the owner accepts this receipt.
 
+## Steps 12–15 control pass
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: a combined control pass against the Step 12, 13, 14, and 15 plans, the current code, and the earlier per-step receipts. Remaining in-scope gaps were closed without starting Step 16.
+
+The owner asked whether Steps 12–15 were implemented at 100% and to add, improve, and finish remaining in-scope work. The control pass kept Step 16 unstarted and closed these gaps:
+
+- A confirmed sensitive allow is stored with `confirmSensitive` and the worker delivers it. Unconfirmed sensitive allows stay denied. Worker needles now include `chgrp` and `setfacl`.
+- Question Submit stays disabled until the draft is valid. Card errors clear when the interaction revision changes.
+- Plan cancel `cancelled` is stored as `abandoned`. Plan preview uploads must name a root inside the session scope. Global sessions may still use `workspace`.
+- HTTP Agent send while plan review is pending returns 422 `plan_review_pending`. The composer disables Agent send in that state.
+- Worker start reconciles stored Git baselines that have no receipt. Early cancel and other early exits finish the Git guard instead of aborting it. Launch args deny `git rebase`, `git worktree`, `chgrp`, and `setfacl`. Compact receipts keep session, turn, and command linkage. The session page explains `destructive_git_denied`.
+- Duplicate rewrites the draft name. Shared fixtures now cover object default `{}`, forbidden prompt keys, and read-only built-ins. HTTP tests cover DELETE of an unpublished workflow, PATCH without `expectedRevision`, and Idempotency-Key conflict. Conversation workflow selection asserts `invalid_workflow`.
+
+Live re-check, fixture workspace `/Users/cippo/agentator-step14-fixtures/workspace`, conversation `f6323faf-bb68-46e5-90be-4885d70a8be5`, native session `5438baa2-6a88-4300-983b-896cbc6078ae`:
+
+| Test | Result | Evidence |
+|---|---|---|
+| Question Submit stays disabled | PASS | Clarification `c83e81d9-9955-4ca8-b187-3071a1fe5145` showed Submit disabled until `STEP1215_A` was selected. The answer was acknowledged. |
+| Plan preview stays in session scope | PASS | Plan review `9587cb13-e6c2-4acc-af77-01b729c0ef67` stored artifact `RepoA/plans/native-f6323faf.plan.md`, hash `47e33b70925a888227e07e2e0baa62cb036dc0751bbc418df516292008186ef8`, 450 bytes. |
+| Agent send blocked during plan review | PASS | While state was `awaiting_plan_review`, Agent-mode Send stayed disabled with prompt `implement now`. |
+| Plan cancel stored as abandoned | PASS | UI Cancel recorded `abandoned`. Interaction acknowledged. Session returned to `idle`. No files were edited. |
+| Git receipt linkage | PASS | RepoA and RepoB receipts were `no-op` / success and showed session `f6323faf-…`, turn `2f8bb121-…`, command `da026bb5-…`. HEADs stayed `68eae21e…` and `12925e52…`. |
+| Workflows placeholder | PASS | `/workflows` states that definitions are stored by the API and the editor arrives in Step 16. No workflow rows were seeded. |
+
+Control-pass commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `node tests/e2e/secret-scan.mjs` succeeded. Contracts tests: 11 passed. Web tests: 11 passed. Worker tests: 49 passed. After tests, `workflow_definitions` count is 0, `workflow_versions` count is 0, schema version is 12, and no `Auto Plan` row exists. PHP `8200`, Vite `5190`, and the fixture ACP worker were restarted after the shared-database suite. Desktop and a 390×844 viewport showed the Git receipt linkage. Mobile selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. The UI font remained the required sans-serif stack. Physical iPhone was not used. Grok Build CLI remained `2.0.21`. Dollar billed amount remains unknown.
+
+Remaining documented limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; full private upload/plan-preview productization remains Step 30; after faithful permission denial the native runtime may end that turn as `cancelled`; claim still marks a turn `running` as soon as the online worker leases it; unexpected `elicitation/create` is cancelled rather than mapped onto the proven question path; macOS child network is still proxy-only. Step 14 limitations: native sandbox cannot write fixture remotes outside the workspace, so authorized push is completed by the worker after permission approval; global sessions lock every nested writable git root. Step 15 limitations: editor UI is Step 16; validate/preview is Step 17; interpreter is Step 18; conversation workflow send still 422; optional assert/stop/sequence/repeat were not added.
+
+### Next
+
+Wait for the owner. Do not start Step 16 until the owner accepts this receipt.
+

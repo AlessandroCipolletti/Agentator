@@ -131,8 +131,14 @@ export function permissionLaunchArgs(scope: ResolvedScope): string[] {
     "Bash(git -C * clean*)",
     "Bash(git -C * stash*)",
     "Bash(git -C * pull*)",
+    "Bash(git rebase*)",
+    "Bash(git -C * rebase*)",
+    "Bash(git worktree*)",
+    "Bash(git -C * worktree*)",
     "Bash(chmod *)",
     "Bash(chown *)",
+    "Bash(chgrp *)",
+    "Bash(setfacl *)",
   ]) {
     args.push("--deny", rule);
   }

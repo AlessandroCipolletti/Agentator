@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "Object default",
+  "inputs": [
+    {
+      "name": "options",
+      "type": "object",
+      "required": false,
+      "default": {}
+    }
+  ],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Use {{userPrompt}}",
+      "nativeMode": "agent"
+    }
+  ]
+}

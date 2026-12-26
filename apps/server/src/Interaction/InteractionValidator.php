@@ -351,11 +351,15 @@ final class InteractionValidator
         if ($resolvedDecision === 'allow' && self::isSensitivePermission($schema) && ($answer['confirmSensitive'] ?? false) !== true) {
             throw new \InvalidArgumentException('sensitive_command_denied');
         }
-        return [
+        $normalized = [
             'nativeRequestId' => isset($answer['nativeRequestId']) && is_string($answer['nativeRequestId']) ? $answer['nativeRequestId'] : '',
             'optionId' => $optionId,
             'decision' => $resolvedDecision,
         ];
+        if ($resolvedDecision === 'allow' && self::isSensitivePermission($schema)) {
+            $normalized['confirmSensitive'] = true;
+        }
+        return $normalized;
     }
 
     /**
@@ -367,6 +371,9 @@ final class InteractionValidator
         $outcome = isset($answer['outcome']) && is_string($answer['outcome']) ? $answer['outcome'] : '';
         if (!in_array($outcome, ['approved', 'request_changes', 'abandoned', 'cancelled'], true)) {
             throw new \InvalidArgumentException('invalid_plan_outcome');
+        }
+        if ($outcome === 'cancelled') {
+            $outcome = 'abandoned';
         }
         $feedback = isset($answer['feedback']) && is_string($answer['feedback']) ? trim($answer['feedback']) : '';
         if (strlen($feedback) > self::MAX_TEXT) {

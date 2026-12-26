@@ -106,6 +106,9 @@ $gitSummary = [
             'pushed' => false,
             'pushSha' => null,
             'error' => null,
+            'sessionId' => $session['id'],
+            'turnId' => 'turn-a',
+            'commandId' => 'command-a',
         ],
         [
             'identity' => '/tmp/repo-b.git',
@@ -118,6 +121,9 @@ $gitSummary = [
             'pushed' => false,
             'pushSha' => null,
             'error' => 'missing_receipt',
+            'sessionId' => $session['id'],
+            'turnId' => 'turn-b',
+            'commandId' => 'command-b',
         ],
     ],
 ];
@@ -147,6 +153,7 @@ $projected = $turns->projection($sessions->get($session['id']) ?? $session);
 expect(($projected['state'] ?? '') === 'paused', 'partial multi-repo failure pauses the session');
 expect(($projected['blockedReason'] ?? '') === 'partial_git_failure', 'paused session explains the partial git failure');
 expect(($projected['gitSummary']['repos'][0]['success'] ?? false) === true, 'successful repo receipt stays visible');
+expect(($projected['gitSummary']['repos'][0]['sessionId'] ?? '') === $session['id'] && ($projected['gitSummary']['repos'][0]['commandId'] ?? '') === 'command-a', 'compact git receipts keep session and command linkage');
 expect(($projected['gitSummary']['repos'][1]['success'] ?? true) === false, 'failed repo receipt stays visible');
 $receipt = $pdo->prepare('SELECT git_summary FROM execution_receipts WHERE command_id = :command_id');
 $receipt->execute(['command_id' => $command['id']]);

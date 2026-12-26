@@ -41,7 +41,11 @@ export async function beginGitGuard(options: {
   const writableBaselines = writable.map((repo) => captureIdentityBaseline(repo));
   const readOnlyBaselines = readOnly.map((repo) => captureIdentityBaseline(repo));
   for (const baseline of writableBaselines) {
-    options.journal.rememberGitBaseline(options.commandId, baseline);
+    options.journal.rememberGitBaseline(options.commandId, {
+      ...baseline,
+      sessionId: options.sessionId,
+      turnId: options.turnId,
+    });
   }
   const dirty = writableBaselines.filter((baseline) => baseline.dirty.length > 0);
   if (dirty.length > 0 && !options.journal.dirtyBaselineApproved(options.sessionId)) {

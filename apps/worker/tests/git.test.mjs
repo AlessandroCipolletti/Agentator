@@ -17,6 +17,7 @@ import {
   applyGitPermissionDecision,
   permissionImpliesGit,
   reconcileLostReceipt,
+  reconcileLostReceipts,
   reconcileOrphanLocks,
   releaseRepoLocks,
   resolveGitIdentity,
@@ -164,6 +165,8 @@ test("dirty baseline, private files, no-op, already-applied, and destructive com
   assert.equal(classifyGitCommand("git -C /tmp/RepoA clean -fd"), "deny");
   assert.equal(classifyGitCommand("git -C /tmp/RepoA stash"), "deny");
   assert.equal(classifyGitCommand("git -C /tmp/RepoA pull"), "deny");
+  assert.equal(classifyGitCommand("git rebase main"), "deny");
+  assert.equal(classifyGitCommand("git worktree add ../other"), "deny");
   assert.equal(classifyGitCommand("git -C /tmp/RepoA push --force origin step14"), "deny");
   assert.equal(classifyGitCommand("git commit -m step"), "needs_permission");
   assert.equal(classifyGitCommand("git -C /tmp/RepoA push origin step14"), "needs_permission");
@@ -407,6 +410,24 @@ test("lost receipt reconciles from HEAD and does not create a second commit", ()
     journal,
   });
   assert.equal(again.resultingHead, receipt.resultingHead);
+  assert.equal(git(repo, ["rev-list", "--count", "HEAD"]), "2");
+  journal.close();
+});
+
+test("worker start restores a lost receipt from a stored baseline", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-git-lost-start-"));
+  const repo = initRepo(join(root, "RepoA"));
+  const baseline = captureBaseline(repo);
+  writeFileSync(join(repo, "start.txt"), "start\n");
+  safeStageAndCommit({ workTree: repo, files: ["start.txt"], message: "start", baselineDirty: [] });
+  const data = mkdtempSync(join(tmpdir(), "agentator-git-lost-start-data-"));
+  const journal = new WorkerJournal(data);
+  journal.rememberGitBaseline("lost-start", { ...baseline, sessionId: "s", turnId: "t" });
+  assert.equal(reconcileLostReceipts(journal), 1);
+  const restored = journal.getGitReceipt("lost-start", baseline.identity);
+  assert.equal(restored?.outcome, "changed");
+  assert.equal(restored?.sessionId, "s");
+  assert.equal(reconcileLostReceipts(journal), 0);
   assert.equal(git(repo, ["rev-list", "--count", "HEAD"]), "2");
   journal.close();
 });

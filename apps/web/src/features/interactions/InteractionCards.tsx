@@ -94,7 +94,7 @@ function InteractionCard({
 
   useEffect(() => {
     setError(null);
-  }, [item.id]);
+  }, [item.id, item.revision]);
 
   useEffect(() => {
     if (!focused) return;
@@ -105,6 +105,7 @@ function InteractionCard({
 
   const kindClass =
     item.kind === "permission" ? "card-permission" : item.kind === "plan_review" ? "card-plan" : "card-question";
+  const questionInvalid = item.kind === "question" ? validateQuestionDrafts(item.schema.questions ?? [], drafts) : null;
 
   async function submit(body: Record<string, unknown>) {
     if (!pending || submitting) return;
@@ -168,7 +169,7 @@ function InteractionCard({
           <p>Question batch: {(item.schema.questions ?? []).length}</p>
           <QuestionFields item={item} drafts={drafts} disabled={!pending || submitting} onChange={setDrafts} />
           {pending ? (
-            <button type="submit" disabled={submitting}>
+            <button type="submit" disabled={submitting || questionInvalid !== null}>
               {submitting ? "Submitting…" : "Submit answer"}
             </button>
           ) : null}
