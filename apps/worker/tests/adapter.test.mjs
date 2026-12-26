@@ -77,6 +77,17 @@ test("production worker config cannot select the fake adapter", () => {
   });
   assert.equal(config.fixtureAdapter, false);
   assert.equal(config.grokAdapter, "acp-stdio");
+  assert.throws(() => loadWorkerConfig({
+    CONTROL_PLANE_URL: "http://127.0.0.1:8200",
+    WORKER_ID: "worker",
+    WORKER_SECRET_REF: "file:/tmp/worker.secret",
+    WORKSPACE_ROOT: "/Users/owner/Workspace",
+    MAX_CONCURRENT_SESSIONS: "1",
+    POLL_INTERVAL_MS: "2500",
+    GROK_ADAPTER: "acp-stdio",
+    AGENT_DATA_DIR: "/tmp/agentator-agent-data",
+    FIXTURE_ADAPTER: "1",
+  }), /FIXTURE_ADAPTER cannot override/);
   const runtime = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src/runtime.ts"), "utf8");
   assert.match(runtime, /SIGNED_OFF_ADAPTER/);
   assert.match(runtime, /runProductionTurn/);
@@ -128,6 +139,9 @@ test("scope guard fails closed for missing roots and project workspace cwd", () 
   const profile = readFileSync(join(scope.cwd, ".grok", "sandbox.toml"), "utf8");
   assert.match(profile, /extends = "strict"/);
   assert.match(profile, /restrict_network = true/);
+  assert.equal(scope.readWrite.includes(scope.cwd), true);
+  assert.match(profile, /read_write = \[/);
+  assert.equal(profile.includes(scope.cwd), true);
   assert.throws(
     () =>
       resolveSessionScope(

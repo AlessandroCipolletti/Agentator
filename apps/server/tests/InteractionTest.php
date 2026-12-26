@@ -243,9 +243,15 @@ expect(count($pendingA['items']) === 1 && ($pendingA['items'][0]['state'] ?? '')
 $turnA = $pdo->prepare('SELECT status FROM turns WHERE id = :id');
 $turnA->execute(['id' => $pendingA['items'][0]['turnId']]);
 expect($turnA->fetchColumn() === 'waiting_interaction', 'turn becomes waiting_interaction before UI publish');
+$ownerWait = $pdo->prepare("SELECT final_status FROM messages WHERE turn_id = :turn_id AND role = 'owner'");
+$ownerWait->execute(['turn_id' => $pendingA['items'][0]['turnId']]);
+expect($ownerWait->fetchColumn() === 'waiting_interaction', 'owner transcript status follows the waiting turn');
 $sessionState = $pdo->prepare('SELECT state FROM sessions WHERE id = :id');
 $sessionState->execute(['id' => $sessionA['id']]);
 expect($sessionState->fetchColumn() === 'awaiting_answer', 'session projection becomes awaiting_answer');
+$sessionA = $sessions->get($sessionA['id']) ?? $sessionA;
+$projectedA = $turns->projection($sessionA);
+expect(($projectedA['blockedReason'] ?? '') === 'awaiting_answer', 'awaiting answer sets the blocked reason');
 $cursorAfter = $changes->since($cursorBefore);
 $kinds = array_column($cursorAfter['items'], 'eventKind');
 expect(in_array('pending', $kinds, true), 'pending interaction write shares the change cursor transaction');
@@ -442,6 +448,9 @@ $pendingD = $interactions->list(['sessionId' => $sessionD['id'], 'state' => 'pen
 $sessionDState = $pdo->prepare('SELECT state FROM sessions WHERE id = :id');
 $sessionDState->execute(['id' => $sessionD['id']]);
 expect($sessionDState->fetchColumn() === 'awaiting_plan_review', 'session projection becomes awaiting_plan_review');
+$sessionD = $sessions->get($sessionD['id']) ?? $sessionD;
+$projectedD = $turns->projection($sessionD);
+expect(($projectedD['blockedReason'] ?? '') === 'awaiting_plan_review', 'awaiting plan review sets the blocked reason');
 $kindMix = false;
 try {
     $interactions->answer((string) $pendingD['items'][0]['id'], [

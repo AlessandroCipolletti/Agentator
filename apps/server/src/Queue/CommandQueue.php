@@ -255,6 +255,11 @@ final class CommandQueue
             return ['eventId' => $eventId, 'accepted' => false, 'duplicate' => false, 'reason' => 'stale_epoch'];
         }
 
+        $storedEvent = $event;
+        if (isset($storedEvent['result']) && is_array($storedEvent['result'])) {
+            $storedEvent['result'] = $this->redactResult($storedEvent['result']);
+        }
+
         $this->pdo->beginTransaction();
         try {
             $insertEvent = $this->pdo->prepare(
@@ -265,7 +270,7 @@ final class CommandQueue
                 'worker_id' => $workerRowId,
                 'event_id' => $eventId,
                 'command_id' => $commandId,
-                'payload' => json_encode($event, JSON_UNESCAPED_SLASHES),
+                'payload' => json_encode($storedEvent, JSON_UNESCAPED_SLASHES),
             ]);
             $receipt = $this->pdo->prepare(
                 'INSERT INTO execution_receipts
@@ -290,7 +295,10 @@ final class CommandQueue
             );
             $update->execute([
                 'status' => $status,
-                'result_json' => json_encode($event['result'] ?? [], JSON_UNESCAPED_SLASHES),
+                'result_json' => json_encode(
+                    isset($event['result']) && is_array($event['result']) ? $this->redactResult($event['result']) : [],
+                    JSON_UNESCAPED_SLASHES
+                ),
                 'id' => $commandId,
             ]);
             $fresh = $this->find($commandId);
@@ -484,5 +492,32 @@ final class CommandQueue
                 : null,
             'result' => is_array($result) ? $result : null,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     * @return array<string, mixed>
+     */
+    private function redactResult(array $result): array
+    {
+        $clean = [];
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact'] as $key) {
+            if (array_key_exists($key, $result)) {
+                $clean[$key] = $result[$key];
+            }
+        }
+        if (isset($clean['nativeSessionRef']) && is_string($clean['nativeSessionRef'])) {
+            $clean['nativeSessionRef'] = substr($clean['nativeSessionRef'], 0, 191);
+        }
+        if (isset($clean['nativeId']) && is_string($clean['nativeId'])) {
+            $clean['nativeId'] = substr($clean['nativeId'], 0, 191);
+        }
+        if (isset($clean['stopReason']) && is_string($clean['stopReason'])) {
+            $clean['stopReason'] = substr($clean['stopReason'], 0, 64);
+        }
+        if (isset($clean['text']) && is_string($clean['text'])) {
+            $clean['text'] = substr($clean['text'], 0, 8000);
+        }
+        return $clean;
     }
 }

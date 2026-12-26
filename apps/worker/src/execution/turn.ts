@@ -63,7 +63,7 @@ export async function runProductionTurn(options: {
     return fail(options, started, error instanceof Error ? error.message : "unsupported_capability", false);
   }
 
-  const adapter = new GrokAcpAdapter(options.journal, process.env, true, null);
+  const adapter = new GrokAcpAdapter(options.journal, process.env);
   let native: NativeSessionRef | null = null;
   const renewTimer = options.renew
     ? setInterval(() => {

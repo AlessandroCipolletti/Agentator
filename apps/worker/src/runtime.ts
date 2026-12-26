@@ -6,7 +6,7 @@ import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
-import { fixtureAdapterEnabled, runFixtureTurn } from "./provider/fixture.js";
+import { runFixtureTurn } from "./provider/fixture.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
@@ -119,7 +119,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         }
         rememberControl(control, cancelledTurns, acceptedAnswers);
         await flushOutbox(client, journal, epoch);
-        if (config.fixtureAdapter || fixtureAdapterEnabled()) {
+        if (config.fixtureAdapter) {
           const liveControl = await client.control(controlCursor);
           controlCursor = Number(liveControl.nextCursor ?? controlCursor);
           rememberControl(liveControl, cancelledTurns, acceptedAnswers);
@@ -154,7 +154,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
               epoch,
               workspaceRoot,
               agentDataDir: config.agentDataDir,
-              fixtureAdapter: config.fixtureAdapter || fixtureAdapterEnabled(),
+              fixtureAdapter: config.fixtureAdapter,
               grokAdapter: config.grokAdapter,
               cancelledTurns,
               acceptedAnswers,

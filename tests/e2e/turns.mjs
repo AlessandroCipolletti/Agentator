@@ -128,7 +128,7 @@ function startWorker(extra = {}) {
       WORKSPACE_ROOT: workspace,
       MAX_CONCURRENT_SESSIONS: "2",
       POLL_INTERVAL_MS: "400",
-      GROK_ADAPTER: "acp-stdio",
+      GROK_ADAPTER: "fixture",
       AGENT_DATA_DIR: dataDir,
       FIXTURE_ADAPTER: "1",
       FIXTURE_DELAY_MS: "700",

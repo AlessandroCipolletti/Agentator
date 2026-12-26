@@ -76,6 +76,12 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /unsupported_capability/);
   assert.equal(session.includes('value="fixture"'), false);
   assert.match(session, /Work is queued/);
+  assert.match(session, /awaiting_answer/);
+  assert.match(session, /Waiting for an owner/);
+  assert.match(session, /permission decision/);
+  assert.match(session, /plan review/);
+  assert.match(session, /!session \|\|/);
+  assert.equal(session.includes("Approvals arrive with the interaction bridge"), false);
   assert.match(session, /cancelledUnsent/);
   assert.match(session, /resyncRequired/);
   assert.match(session, /same idempotency key/);

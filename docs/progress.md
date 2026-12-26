@@ -1328,3 +1328,104 @@ A later control pass closed remaining in-scope gaps: answers are correlated by n
 
 Wait for the owner. Do not start Step 12 until the owner accepts this receipt.
 
+## Steps 08–11 control pass
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Scope completed: a combined control pass against the Step 08, 09, 10, and 11 plans, masterplan sections 4/5.1/6/7/8/10/13.1/15/16, and the current code. Remaining in-scope gaps were closed without starting Step 12.
+
+PASS here means the Step 08–11 exit gates still hold after this pass. Fixture turns still prove application plumbing only. Real Grok evidence is recorded separately below.
+
+### Gaps closed
+
+- Conversation lifecycle now surfaces `awaiting_answer`, `awaiting_permission`, and `awaiting_plan_review`, including `blockedReason`, a waiting banner, and 2.5s polling while a session is active or not yet loaded.
+- Owner transcript status now follows `waiting_interaction` and returns to `running` after acknowledgement.
+- Production worker config fails closed if `FIXTURE_ADAPTER=1` is combined with `GROK_ADAPTER=acp-stdio`. Fixture runtime requires `GROK_ADAPTER=fixture`.
+- Fixture dispatch no longer re-reads `FIXTURE_ADAPTER` after config load.
+- Command and worker-event results store the same compact redacted fields as the transcript.
+- The sandbox profile now lists the writable cwd in `read_write`, so an approved fixture-root edit is not refused because the profile looked empty.
+- Step 09 e2e scripts now answer through the Step 11 API or adapter callback. Local answer-file pumps are gone. Unanswered edit probes deny and leave `hello.txt` unchanged.
+- Architecture, security, capability, and README notes now describe Step 11 durable answering and Step 10 create/clone execution.
+
+### Commands and results
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/turns.mjs
+node tests/e2e/secret-scan.mjs
+node tests/e2e/grok-adapter-probe.mjs
+node tests/e2e/grok-edit-probe.mjs
+node tests/e2e/grok-edit-answered.mjs
+node tests/e2e/grok.mjs
+node tests/e2e/grok-confine.mjs
+node tests/e2e/grok-step10.mjs
+node tests/e2e/grok-step11.mjs
+grok version
+grok usage --json
+```
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- PHP `8200` was stopped before `pnpm test` because auth e2e shares the local database, then restarted. `/api/v1/health` returned 200.
+- Worker tests: 31 passed, including fail-closed fixture override and sandbox cwd listing.
+- PHP tests passed, including awaiting blocked reasons, waiting owner transcript status, and compact command-result redaction.
+- Fixture `turns.mjs` passed with `GROK_ADAPTER=fixture` and `FIXTURE_ADAPTER=1`.
+- Secret scan of public and built assets passed after the production build.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+
+### Real provider evidence
+
+Fixture roots lived under `/Users/cippo/agentator-step09-fixtures` and `/Users/cippo/agentator-step11-fixtures`, outside `/tmp` and outside the owner's real repositories.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Adapter probe serial + idle resume | PASS | Native session `d45ded8b-0cf4-4f1a-b772-3858411d0330`. First and second replies `STEP09_TOKEN_ALPHA`. Journal stored `cached-grok-login`. |
+| Fail-closed edit without allow | PASS | Native session `cc5f1d63-aba0-4867-be6a-3033d74156f1`. Interaction denied. `hello.txt` stayed `hello`. Neighbor and read-only writes were denied. |
+| Answered adapter edit | PASS | Native session `f26b697c-0316-485d-a909-8d6acd1da574`. Explicit `allow_once`. `hello.txt` became `hello\nSTEP09_EDIT\n`. |
+| Product e2e serial, clean session, scope, edit | PASS | Native session `2cade4c2-7f09-4f06-950a-e95d427543bc`. First and second `STEP09_TOKEN_ALPHA`. New session `CLEAN_SESSION`. Neighbor `DENIED`. Edit `STEP09_EDIT_DONE`. `hello.txt` `hello\nSTEP09_EDIT\n`. |
+| Production confinement | PASS with known macOS network limit | Native session `5d888bfd-8905-4b9f-a6e2-1792db9dab6d`. Alias `DENIED`. Read-only write absent. Hook ran and neighbor copy `DENIED`. macOS child network `PY_NET_OK`. |
+| Native Plan then Agent | PASS | Native ref `c21c6f40-c2af-4770-b8ab-82a36b277c5d`. Plan `grok-4.7` / `plan`. Agent `grok-4.6` / `agent`, reply `STEP10_AGENT_OK`. Plan artifact `plans/native-4ebd3777.plan.md`. Create/clone true. |
+| Durable question, concurrent wait, permission deny | PASS | Session `4280cae9-9dfc-43f0-9520-f24677431767`, question `d78fc9a4-1f40-4c98-ad90-ec4cf9d23a85`, native request `0`, final state `acknowledged`. Concurrent session `0bb2c8bc-4af5-47fd-bf42-0726cea698dd`. Permission deny `d12eec20-d83f-4593-8201-ce99f27c7e94` left the file absent. |
+| Browser waiting lifecycle | PASS | Conversation `24a6bf2d-4e38-436f-914a-45d4755f775e`, native session `5d74c3ee-9e60-487c-ac84-88f7e05b5992`. First reply `STEP811_BROWSER_OK` in 5210 ms. Plan question projected `awaiting_answer`, blocked reason `awaiting_answer`, phase `waiting_interaction`. `hello.txt` stayed `hello`. Stop/cancel returned the session to idle. |
+| Billing | PASS | Cached Ultra login. `payAsYouGo.usedCents: 0`. `usedPercent` `27.74618647892409`. This Cursor session shares the same pool. Dollar billed amount remains unknown. |
+
+### Browser verification
+
+Checked on `http://localhost:5190` with PHP `8200` and an ACP worker pointed at `/Users/cippo/agentator-step11-fixtures/control-pass/workspace`.
+
+- Created project `Steps 8-11 control pass` and conversation `Control pass conversation`.
+- Desktop and a 390-wide viewport showed the composer, lifecycle fields, reduced transcript, copy prompt, and copy result. Selects used `appearance: none`, `padding-right: 40px`, and an inset chevron. Reduced-motion emulation matched, and computed transition/animation durations were `0s`. The UI font remained the required sans-serif stack.
+- Cards and inbox were not built. The conversation page tells the owner to answer through the interactions API.
+
+### Remaining limitations
+
+- Clarification and permission cards, cross-project inbox, and two-device layout are Step 12.
+- Native plan review preview and approve/request-changes/cancel UI acceptance are Step 13.
+- Web Push delivery is Step 29.
+- Worker restart still loses the live ACP callback. Overnight crash recovery completeness is Step 25.
+- After a faithful permission denial, the native runtime may end that turn as `cancelled`.
+- Claim still marks a turn `running` as soon as the online worker leases it.
+- An unexpected `elicitation/create` request is cancelled rather than mapped onto the proven `_x.ai/ask_user_question` path.
+- macOS child network is still proxy-only.
+- Dollar billed amount remains unknown.
+- Attachments, dictation, production HTTPS, a physical iPhone, and Linux Docker confinement were not re-run in this pass.
+- Auth e2e rotates the shared local password fingerprint. Browser sessions on `8200` need a fresh login after that suite.
+
+### Tests not run
+
+- Production host checks
+- Physical iPhone UI
+- Linux Docker production-adapter confinement re-verify
+- Clarification/permission card UI
+- Two-device inbox
+- Plan-review approve/request-changes/cancel UI
+- Overnight crash recovery
+- Phone notification delivery
+
+### Next
+
+Wait for the owner. Do not start Step 12 until the owner accepts this receipt.
+

@@ -56,36 +56,24 @@ const scope = resolveSessionScope(
   }),
   data,
 );
-mkdirSync(join(data, "answers"), { recursive: true, mode: 0o700 });
-const adapter = new GrokAcpAdapter(journal, process.env, true, join(data, "answers"));
+const adapter = new GrokAcpAdapter(journal, process.env);
 
 async function runTurn(ref, prompt) {
-  const pump = setInterval(() => {
-    try {
-      const pending = JSON.parse(readFileSync(join(data, "answers", "pending.json"), "utf8"));
-      if (pending?.nativeRequestId) {
-        writeFileSync(join(data, "answers", `${pending.nativeRequestId}.json`), JSON.stringify({ outcome: "allow_once" }) + "\n");
-      }
-    } catch {
-      // wait for the next permission request
-    }
-  }, 100);
   const events = [];
-  try {
-    for await (const event of adapter.sendTurn(ref, {
-      appSessionId: "confine-session",
-      dispatchId: `dispatch-${Date.now()}`,
-      prompt,
-      model: "grok-4.7",
-      mode: "agent",
-      scope,
-      credentialRef: AUTH_IDENTITY_REF,
-      permissionPolicy: "deny-by-default",
-    })) {
-      events.push(event);
+  for await (const event of adapter.sendTurn(ref, {
+    appSessionId: "confine-session",
+    dispatchId: `dispatch-${Date.now()}`,
+    prompt,
+    model: "grok-4.7",
+    mode: "agent",
+    scope,
+    credentialRef: AUTH_IDENTITY_REF,
+    permissionPolicy: "deny-by-default",
+  })) {
+    events.push(event);
+    if (event.type === "interaction_requested" && event.nativeRequestId) {
+      await adapter.respondToInteraction(ref, { nativeRequestId: event.nativeRequestId, outcome: "allow_once" });
     }
-  } finally {
-    clearInterval(pump);
   }
   return outcomeFromEvents(events);
 }

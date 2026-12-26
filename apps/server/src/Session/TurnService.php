@@ -544,9 +544,12 @@ final class TurnService
             $elapsed = $started === false ? null : max(0, (time() - $started) * 1000);
         }
         $blocked = null;
-        if ((string) ($session['state'] ?? '') === 'paused') {
+        $state = (string) ($session['state'] ?? '');
+        if ($state === 'paused') {
             $blocked = 'paused';
-        } elseif ((string) ($session['state'] ?? '') === 'failed') {
+        } elseif (in_array($state, ['awaiting_answer', 'awaiting_permission', 'awaiting_plan_review'], true)) {
+            $blocked = $state;
+        } elseif ($state === 'failed') {
             $blocked = 'failed';
             $lastError = $this->pdo->prepare(
                 'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'

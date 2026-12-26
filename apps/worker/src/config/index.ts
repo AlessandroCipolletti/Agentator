@@ -70,14 +70,22 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = loadWorkerEnv()): Work
   if (missing.length > 0) {
     throw new Error(`Worker config invalid: ${missing.join(", ")}`);
   }
+  const grokAdapter = env.GROK_ADAPTER as string;
+  const fixtureAdapter = env.FIXTURE_ADAPTER === "1";
+  if (fixtureAdapter && grokAdapter === "acp-stdio") {
+    throw new Error("Worker config invalid: FIXTURE_ADAPTER cannot override GROK_ADAPTER=acp-stdio");
+  }
+  if (!fixtureAdapter && grokAdapter !== "acp-stdio") {
+    throw new Error("Worker config invalid: GROK_ADAPTER");
+  }
   return {
     controlPlaneUrl: env.CONTROL_PLANE_URL as string,
     workerId: env.WORKER_ID as string,
     workspaceRoot: env.WORKSPACE_ROOT as string,
     maxConcurrentSessions: Number(env.MAX_CONCURRENT_SESSIONS),
     pollIntervalMs: Number(env.POLL_INTERVAL_MS),
-    grokAdapter: env.GROK_ADAPTER as string,
+    grokAdapter,
     agentDataDir: env.AGENT_DATA_DIR as string,
-    fixtureAdapter: env.FIXTURE_ADAPTER === "1",
+    fixtureAdapter,
   };
 }

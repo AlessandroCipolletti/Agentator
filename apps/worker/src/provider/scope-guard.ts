@@ -87,13 +87,15 @@ export function resolveSessionScope(
 
   const cwd = snapshot.kind === "global" ? canonicalWorkspace : primary.canonical;
   const profileName = `agentator-${createHash("sha256").update(cwd).digest("hex").slice(0, 12)}`;
+  const extraWrite =
+    snapshot.kind === "global"
+      ? []
+      : resolvedRoots.filter((root) => root.access === "read_write" && root.canonical !== cwd).map((root) => root.canonical);
+  const cwdWritable = snapshot.kind === "global" || primary.access === "read_write";
   return {
     snapshot,
     cwd,
-    readWrite:
-      snapshot.kind === "global"
-        ? []
-        : resolvedRoots.filter((root) => root.access === "read_write" && root.canonical !== cwd).map((root) => root.canonical),
+    readWrite: cwdWritable ? [cwd, ...extraWrite] : extraWrite,
     readOnly: snapshot.kind === "global" ? [] : resolvedRoots.filter((root) => root.access === "read_only").map((root) => root.canonical),
     deny: [...deny],
     profileName,

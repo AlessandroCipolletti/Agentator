@@ -197,6 +197,10 @@ expect($ownerUsage === null, 'owner prompts do not display turn usage');
 expect(is_array($assistantUsage) && ($assistantUsage['inputTokens'] ?? null) === 8, 'assistant messages keep nullable usage');
 $redacted = $turns->redactResult($event['result']);
 expect(!isset($redacted['diff']) && !isset($redacted['thinking']) && isset($redacted['text']), 'result redaction keeps only compact fields');
+$storedResult = $pdo->prepare('SELECT result_json FROM commands WHERE id = :id');
+$storedResult->execute(['id' => $claimedTurn['id']]);
+$storedEncoded = (string) $storedResult->fetchColumn();
+expect(!str_contains($storedEncoded, 'should-not-store') && !str_contains($storedEncoded, 'secret-thought') && !str_contains($storedEncoded, '"ls"'), 'command results store only compact redacted fields');
 
 $sessionA = $sessions->get($sessionA['id']) ?? $sessionA;
 $turns->resume($sessionA);

@@ -116,7 +116,14 @@ export function SessionPage() {
     const load = () =>
       loadSession(sessionId).catch(() => setError("Session could not be loaded."));
     void load();
-    const active = session?.state === "queued" || session?.state === "running" || session?.state === "paused";
+    const active =
+      !session ||
+      session.state === "queued" ||
+      session.state === "running" ||
+      session.state === "paused" ||
+      session.state === "awaiting_answer" ||
+      session.state === "awaiting_permission" ||
+      session.state === "awaiting_plan_review";
     const interval = active ? 2500 : 8000;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
@@ -157,8 +164,13 @@ export function SessionPage() {
   const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
   const canCreate =
     !createProjectId || (!!project && project.archivedAt === null && !project.brokenRoots && (project.roots ?? []).every((root) => root.status === "available"));
+  const waiting =
+    session?.state === "awaiting_answer" ||
+    session?.state === "awaiting_permission" ||
+    session?.state === "awaiting_plan_review";
   const showRunning = reachability === "online" && session?.state === "running";
   const showQueued = session?.state === "queued";
+  const showWaiting = reachability === "online" && waiting;
 
   const lifecycle = useMemo(() => {
     if (!session) return null;
@@ -366,6 +378,16 @@ export function SessionPage() {
             <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
             <p>Blocked reason: {session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</p>
             {showRunning ? <p>Turn in progress.</p> : null}
+            {showWaiting ? (
+              <p>
+                Waiting for an owner
+                {session.state === "awaiting_permission"
+                  ? " permission decision"
+                  : session.state === "awaiting_plan_review"
+                    ? " plan review"
+                    : " answer"}. The native turn is still held.
+              </p>
+            ) : null}
             {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
             {showQueued ? <p>Work is queued. It has not started.</p> : null}
             {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
@@ -401,7 +423,18 @@ export function SessionPage() {
           <p>Rebind requires an idle session and an online worker. A fresh session is the alternative.</p>
           {running ? (
             <>
-              <p>No unresolved approvals are stored yet. Approvals arrive with the interaction bridge.</p>
+              {waiting ? (
+                <p>
+                  An interaction is waiting
+                  {session.state === "awaiting_permission"
+                    ? " for a permission decision"
+                    : session.state === "awaiting_plan_review"
+                      ? " for plan review"
+                      : " for an answer"}. Answer it through the interactions API. Cards and inbox arrive in a later step.
+                </p>
+              ) : (
+                <p>No unresolved approvals are pending for this session.</p>
+              )}
               <label>
                 <input type="checkbox" checked={confirmArchive} onChange={(event) => setConfirmArchive(event.target.checked)} /> Confirm
                 archive of a running session

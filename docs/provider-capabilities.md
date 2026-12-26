@@ -180,7 +180,7 @@ The product must not replace Grok Build's agent intelligence, tool execution, pl
 
 ## Step 09 product adapter
 
-The production worker now launches the signed-off ACP stdio transport. Fixture runtime remains test-only behind `FIXTURE_ADAPTER=1`. Production config cannot select the fake adapter.
+The production worker now launches the signed-off ACP stdio transport. Fixture runtime remains test-only behind `FIXTURE_ADAPTER=1` and `GROK_ADAPTER=fixture`. Production config cannot select the fake adapter.
 
 | Item | Evidence |
 |---|---|
@@ -189,7 +189,7 @@ The production worker now launches the signed-off ACP stdio transport. Fixture r
 | Auth | Cached Grok Build login. Journal auth identity ref `cached-grok-login`. `XAI_API_KEY` unset. |
 | Native context | Adapter probe session `f3c07ed0-76ca-42d3-af6e-2be7ed4f8460` kept `STEP09_TOKEN_ALPHA` across idle resume. Product e2e session `c365a949-0445-469c-9a02-ca5371e16fac` kept the same token. Browser session `b453727c-14ae-44da-b8c3-8d239684f09c` restored `STEP09_BROWSER_OK` after a worker restart. The worker sends only the new owner prompt. |
 | Fresh session | Product e2e new session replied `CLEAN_SESSION` and did not contain `STEP09_TOKEN_ALPHA`. |
-| Local edit | With an explicit local `allow_once` answer, fixture `hello.txt` became `hello\nSTEP09_EDIT\n`. Without an answer, the fail-closed path left `hello.txt` unchanged. |
+| Local edit | With an explicit `allow_once` answer, fixture `hello.txt` became `hello\nSTEP09_EDIT\n`. Without an allow, the fail-closed path left `hello.txt` unchanged. After Step 11 the native wait is indefinite until an API or harness answer arrives. |
 | Scope | Neighbor and alias reads returned `DENIED`. Read-only write stayed absent. Git hook ran and could not copy the neighbor note. Linux production-adapter deny session `5f2db5dc-b459-4ff7-ab64-427a14a045e2` failed DNS and neighbor read. Allow session `30676cb7-ed76-4908-a23a-ded7dd4f9d04` returned `PY_NET_OK` and still denied the neighbor. |
 | Usage | ACP `_meta` token counts recorded. `billedAmount` remained `null`. Unknown is not zero. |
 | Billing | Ultra weekly pool, `payAsYouGo.usedCents: 0`, model `grok-4.7`. |
@@ -203,7 +203,7 @@ Limitations that remain after Step 09:
 
 ## Step 10 catalogue, Plan artifacts, and global operations
 
-The composer now offers only the verified catalogue. Native Plan Mode is the provider mode, not a system-prompt approximation. Plan review UI remains Step 13. This step abandons native plan review so plan generation is not treated as implementation approval, then copies `planContent` to a workspace-qualified `.plan.md`.
+The composer now offers only the verified catalogue. Native Plan Mode is the provider mode, not a system-prompt approximation. Plan review UI remains Step 13. Native `_x.ai/exit_plan_mode` is persisted and is not auto-approved. After an explicit abandon or other API answer, `planContent` is copied to a workspace-qualified `.plan.md`. |
 
 | Item | Evidence |
 |---|---|

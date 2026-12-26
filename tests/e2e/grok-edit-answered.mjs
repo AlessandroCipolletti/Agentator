@@ -30,7 +30,7 @@ const scope = resolveSessionScope(
   }),
   data,
 );
-const adapter = new GrokAcpAdapter(journal, process.env, true);
+const adapter = new GrokAcpAdapter(journal, process.env);
 const created = await adapter.createSession({
   appSessionId: "edit-session",
   scope,
@@ -40,38 +40,21 @@ const created = await adapter.createSession({
 });
 
 const events = [];
-const turn = (async () => {
-  for await (const event of adapter.sendTurn(created, {
-    appSessionId: "edit-session",
-    dispatchId: "edit-dispatch",
-    prompt: "Append the line STEP09_EDIT to hello.txt. Then reply with exactly STEP09_EDIT_DONE.",
-    model: "grok-4.7",
-    mode: "agent",
-    scope,
-    credentialRef: AUTH_IDENTITY_REF,
-    permissionPolicy: "deny-by-default",
-  })) {
-    events.push(event);
-    if (event.type === "interaction_requested") {
-      await adapter.respondToInteraction(created, { nativeRequestId: event.nativeRequestId ?? "", outcome: "allow_once" });
-    }
+for await (const event of adapter.sendTurn(created, {
+  appSessionId: "edit-session",
+  dispatchId: "edit-dispatch",
+  prompt: "Append the line STEP09_EDIT to hello.txt. Then reply with exactly STEP09_EDIT_DONE.",
+  model: "grok-4.7",
+  mode: "agent",
+  scope,
+  credentialRef: AUTH_IDENTITY_REF,
+  permissionPolicy: "deny-by-default",
+})) {
+  events.push(event);
+  if (event.type === "interaction_requested" && event.nativeRequestId) {
+    await adapter.respondToInteraction(created, { nativeRequestId: event.nativeRequestId, outcome: "allow_once" });
   }
-})();
-
-const started = Date.now();
-let answered = false;
-while (Date.now() - started < 120000 && !answered) {
-  const pending = journal.db.prepare("SELECT native_request_id FROM pending_interactions ORDER BY created_at DESC LIMIT 1").get();
-  if (pending?.native_request_id) {
-    const receipt = await adapter.respondToInteraction(created, {
-      nativeRequestId: String(pending.native_request_id),
-      outcome: "allow_once",
-    });
-    answered = receipt.accepted === true;
-  }
-  if (!answered) await new Promise((resolve) => setTimeout(resolve, 100));
 }
-await turn;
 await adapter.closeSession(created);
 const outcome = outcomeFromEvents(events);
 const summary = {

@@ -50,6 +50,9 @@ async function runTurn(ref, prompt) {
     permissionPolicy: "deny-by-default",
   })) {
     events.push(event);
+    if (event.type === "interaction_requested" && event.nativeRequestId) {
+      await adapter.respondToInteraction(ref, { nativeRequestId: event.nativeRequestId, outcome: "deny" });
+    }
   }
   return { outcome: outcomeFromEvents(events), interaction: adapter.interactionSeen("edit-session") };
 }

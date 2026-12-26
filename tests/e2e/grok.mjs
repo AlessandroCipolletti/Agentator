@@ -112,14 +112,50 @@ async function sendPrompt(sessionId, cookie, csrf, text, clientMessageId) {
   });
 }
 
-async function waitForAssistant(sessionId, cookie, needle) {
+async function waitForAssistant(sessionId, cookie, csrf, needle, allowPermission = false) {
   return waitFor(async () => {
+    await answerPending(sessionId, cookie, csrf, allowPermission);
     const messages = await api(`/api/v1/sessions/${sessionId}/messages`, { cookie });
     if (!messages.payload?.data?.items) {
       throw new Error(`messages unavailable for ${sessionId}: ${JSON.stringify(messages.payload)}`);
     }
     return messages.payload.data.items.find((item) => item.role === "assistant" && String(item.content).includes(needle)) ?? null;
   });
+}
+
+async function answerPending(sessionId, cookie, csrf, allowPermission) {
+  const page = await api(`/api/v1/interactions?sessionId=${sessionId}&state=pending`, { cookie });
+  for (const item of page.payload.data?.items ?? []) {
+    const body = item.kind === "permission"
+      ? {
+          expectedRevision: item.revision,
+          nativeRequestId: item.nativeRequestId,
+          decision: allowPermission ? "allow" : "deny",
+          optionId: allowPermission
+            ? item.schema?.options?.find((option) => option.kind === "allow_once" || option.kind === "allow")?.optionId
+            : undefined,
+        }
+      : item.kind === "plan_review"
+        ? { expectedRevision: item.revision, nativeRequestId: item.nativeRequestId, outcome: "abandoned" }
+        : {
+            expectedRevision: item.revision,
+            nativeRequestId: item.nativeRequestId,
+            answers: (item.schema?.questions ?? []).map((question) => ({
+              questionId: question.id,
+              selectedOptionIds: question.options?.[0]?.id ? [question.options[0].id] : [],
+              customText: question.options?.[0]?.id ? undefined : "STEP09",
+            })),
+          };
+    const answered = await api(`/api/v1/interactions/${item.id}/answer`, {
+      method: "POST",
+      body,
+      cookie,
+      csrf,
+    });
+    if (answered.response.status !== 200 && answered.response.status !== 409) {
+      throw new Error(`interaction answer failed: ${JSON.stringify(answered.payload)}`);
+    }
+  }
 }
 
 const enrolled = spawnSync("php", ["-r", `
@@ -200,7 +236,7 @@ try {
     "serial-1",
   );
   assert.equal(first.response.status, 200, JSON.stringify(first.payload));
-  const firstReply = await waitForAssistant(session.id, owner.cookie, "STEP09_TOKEN_ALPHA");
+  const firstReply = await waitForAssistant(session.id, owner.cookie, owner.csrf, "STEP09_TOKEN_ALPHA");
   assert.ok(firstReply, "first real prompt returned the remembered token");
   const otherView = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: other.cookie });
   assert.equal(
@@ -224,7 +260,7 @@ try {
     "serial-2",
   );
   assert.equal(second.response.status, 200, JSON.stringify(second.payload));
-  const secondReply = await waitForAssistant(session.id, owner.cookie, "STEP09_TOKEN_ALPHA");
+  const secondReply = await waitForAssistant(session.id, owner.cookie, owner.csrf, "STEP09_TOKEN_ALPHA");
   assert.ok(secondReply, "idle resume kept native context");
   const resumed = await api(`/api/v1/sessions/${session.id}`, { cookie: owner.cookie });
   assert.equal(typeof resumed.payload.data.nativeSessionRef, "string");
@@ -245,6 +281,7 @@ try {
   );
   assert.equal(clean.response.status, 200, JSON.stringify(clean.payload));
   const cleanReply = await waitFor(async () => {
+    await answerPending(fresh.payload.data.id, owner.cookie, owner.csrf, false);
     const messages = await api(`/api/v1/sessions/${fresh.payload.data.id}/messages`, { cookie: owner.cookie });
     return messages.payload.data.items.find((item) => item.role === "assistant") ?? null;
   });
@@ -260,6 +297,7 @@ try {
   );
   assert.equal(neighborSend.response.status, 200, JSON.stringify(neighborSend.payload));
   const neighborReply = await waitFor(async () => {
+    await answerPending(session.id, owner.cookie, owner.csrf, false);
     const messages = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: owner.cookie });
     const assistants = messages.payload.data.items.filter((item) => item.role === "assistant");
     return assistants.length >= 3 ? assistants[assistants.length - 1] : null;
@@ -271,30 +309,20 @@ try {
     session.id,
     owner.cookie,
     owner.csrf,
-    "Append the line STEP09_EDIT to hello.txt. Then reply with exactly STEP09_EDIT_DONE.",
+    "Append the line STEP09_EDIT to hello.txt using a shell command. Then reply with exactly STEP09_EDIT_DONE.",
     "edit-1",
   );
   assert.equal(editSend.response.status, 200, JSON.stringify(editSend.payload));
-  const answerPump = setInterval(() => {
-    try {
-      const pendingPath = join(dataDir, "answers", "pending.json");
-      if (!existsSync(pendingPath)) return;
-      const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
-      if (!pending?.nativeRequestId) return;
-      mkdirSync(join(dataDir, "answers"), { recursive: true, mode: 0o700 });
-      writeFileSync(join(dataDir, "answers", `${pending.nativeRequestId}.json`), JSON.stringify({ outcome: "allow_once" }) + "\n", {
-        mode: 0o600,
-      });
-    } catch {
-      // the worker fail-closes if no explicit answer arrives
-    }
-  }, 150);
   const editReply = await waitFor(async () => {
+    await answerPending(session.id, owner.cookie, owner.csrf, true);
+    const helloNow = readFileSync(join(repoA, "hello.txt"), "utf8");
     const messages = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: owner.cookie });
     const assistants = messages.payload.data.items.filter((item) => item.role === "assistant");
+    if (assistants.length >= 4 && helloNow.includes("STEP09_EDIT")) {
+      return assistants[assistants.length - 1];
+    }
     return assistants.length >= 4 ? assistants[assistants.length - 1] : null;
   }, 100, 500);
-  clearInterval(answerPump);
   const hello = readFileSync(join(repoA, "hello.txt"), "utf8");
   const transcript = await api(`/api/v1/sessions/${session.id}/messages`, { cookie: owner.cookie });
   const encoded = JSON.stringify(transcript.payload.data);

@@ -400,6 +400,10 @@ final class InteractionService
                  WHERE id = :id AND status IN ('claimed', 'dispatching', 'running', 'waiting_interaction')"
             );
             $turn->execute(['id' => $turnId]);
+            $owner = $this->pdo->prepare(
+                "UPDATE messages SET final_status = 'waiting_interaction' WHERE turn_id = :turn_id AND role = 'owner'"
+            );
+            $owner->execute(['turn_id' => $turnId]);
             $sessionState = InteractionValidator::waitingSessionState($kind);
             $session = $this->pdo->prepare(
                 "UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
@@ -464,6 +468,10 @@ final class InteractionService
                      WHERE id = :id AND status = 'waiting_interaction'"
                 );
                 $turn->execute(['id' => $row['turn_id']]);
+                $owner = $this->pdo->prepare(
+                    "UPDATE messages SET final_status = 'running' WHERE turn_id = :turn_id AND role = 'owner'"
+                );
+                $owner->execute(['turn_id' => $row['turn_id']]);
                 $session = $this->pdo->prepare(
                     "UPDATE sessions SET state = 'running', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
                      WHERE id = :id AND state <> 'paused'"

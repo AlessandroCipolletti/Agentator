@@ -37,7 +37,6 @@ type LiveSession = {
   fencingGeneration: number;
   cancelled: boolean;
   interaction: boolean;
-  waitForAnswers: boolean;
   pendingEvents: NormalizedAgentEvent[];
   planContent: string | null;
   pendingRequests: Map<string, { kind: string; method: string; schema: Record<string, unknown> }>;
@@ -55,8 +54,6 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
   constructor(
     private readonly journal: WorkerJournal,
     private readonly hostEnv: NodeJS.ProcessEnv = process.env,
-    private readonly waitForAnswers = false,
-    private readonly answerDir: string | null = null,
   ) {}
 
   async probe(_profileId: string): Promise<CapabilityReport> {
@@ -106,7 +103,6 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         fencingGeneration: 0,
         cancelled: false,
         interaction: false,
-        waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
         planContent: null,
         pendingRequests: new Map(),
@@ -151,7 +147,6 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         fencingGeneration: 0,
         cancelled: false,
         interaction: false,
-        waitForAnswers: this.waitForAnswers,
         pendingEvents: [],
         planContent: null,
         pendingRequests: new Map(),
