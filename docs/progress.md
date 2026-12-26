@@ -1780,3 +1780,91 @@ Control-pass commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`,
 
 Wait for the owner. Do not start Step 15 until the owner accepts this receipt.
 
+## Step 15 — Generic workflow schema and versioned persistence
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 14 PASS. Steps 04–05 provide migrations, envelope, auth, and idempotency.  
+Scope completed: schema-versioned workflow programs; required block kinds; prompt, discovery, variable, loop, condition, and approval fields; typed expression AST; shared PHP/TS fixtures; `workflow_definitions` and `workflow_versions`; draft/publish/duplicate/enable/archive/delete; import/export; input declaration validation.  
+Out of scope and not started: Step 16 workflow editor and composer modes, Step 17 `POST /workflows/validate` and dry-run preview, Step 18 interpreter and runs.
+
+PASS here means the Step 15 exit gate was met against the real PHP API and MariaDB. This step does not execute workflows and did not call Grok.
+
+### Commands and results
+
+```bash
+pnpm db:migrate
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+node tests/e2e/secret-scan.mjs
+```
+
+- Applied `20261226_0012_workflow_definitions`. Schema version is 12.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` succeeded.
+- Contracts tests: 11 passed, including shared workflow fixture agreement.
+- Web tests: 11 passed.
+- Worker tests: 48 passed.
+- PHP tests passed, including WorkflowTest fixture agreement, CRUD, publish immutability, archive, import/export, stale revision, idempotent create, and empty-seed checks.
+- PHP `8200` and the fixture worker were stopped before the full `pnpm test` because auth e2e shares the local database and a live worker can steal `primaryWorker()`. Both were restarted afterwards.
+- Secret scan of public and built assets passed after the production build.
+- After tests, `workflow_definitions` count is 0, `workflow_versions` count is 0, and no `Auto Plan` row exists.
+
+### Persistence and API evidence
+
+| Test | Result | Evidence |
+|---|---|---|
+| Empty seed | PASS | Migration SQL contains no `INSERT` into workflow tables. After migrate and tests, definition count is 0. Boot loads no workflow JSON seed. |
+| Shared fixtures | PASS | PHP and TypeScript both accept `valid-minimal-prompt`, `valid-nested`, `valid-example`, `valid-prompt-flags`, and `valid-expressiveness`. Both reject duplicate ids, unknown block type, unknown variable, unknown schemaVersion, invalid inputs, oversize trees, excess nesting, unknown keys, expression extra keys, and mistyped input defaults. |
+| Create, list, rename, duplicate, disable, archive | PASS | Service and HTTP checks stored a draft, listed it, renamed it, duplicated it under a new id, disabled it, and archived it. |
+| Publish immutability | PASS | Publish created v1, a later draft edit left GET v1 unchanged, and a second publish created v2 with the edited template. |
+| Invalid structures | PASS | Duplicate ids and unknown variable refs were rejected. HTTP invalid create returned 422 `invalid_workflow` with `details.errors`. |
+| Import/export | PASS | Import of the illustrative example stored a draft only. Malformed import was rejected. Export returned published v1 JSON. Production install did not import the example. |
+| Stale revision and idempotency | PASS | PATCH with stale `expectedRevision` returned 409. Idempotent POST replay returned the same definition id. |
+| Archive preserves versions | PASS | After archive, GET v1 still returned the original published program. Hard delete of a published definition was refused. |
+| Auth separation | PASS | Unauthenticated browsers and worker secrets cannot use workflow routes. |
+| No name-keyed runtime | PASS | Composer workflow invocation remains `workflow_unsupported`. No route or scheduler branch is keyed on a workflow name. |
+
+Browser UI was not required for this exit gate. The workflows screen remains a later editor placeholder and does not seed definitions.
+
+### Migration
+
+`workflow_definitions`: id, name, description, current version, enabled/archive flags, draft JSON, revision, timestamps.  
+`workflow_versions`: definition id, version, schema version, immutable program JSON, created; primary key `(definition_id, version)`. Foreign keys do not cascade-delete versions.
+
+### Remaining limitations
+
+- Workflow editor UI and composer custom modes are Step 16.
+- `POST /workflows/validate` and dry-run preview are Step 17.
+- Interpreter, runs, and approval execution are Step 18.
+- Sending a workflow from a conversation still returns 422 until the interpreter exists.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Physical iPhone, Web Push, uploads, and dictation remain later steps.
+
+### Tests not run
+
+- Browser editor authoring (Step 16)
+- Workflow execution and native prompt dispatch (Steps 18–19)
+- Physical iPhone UI
+- Production host checks
+
+### Control pass
+
+The owner asked whether Step 15 was complete and to add, improve, and finish remaining in-scope work. The control pass kept Step 16 unstarted and closed these gaps:
+
+- Prompt, discovery, loop, retry, and input-default fields are now validated instead of stored unchecked.
+- Unknown keys are rejected on programs, inputs, blocks, retry policy, and expression objects, including `eval`.
+- Shared fixtures now include the section 9.6 expressiveness example, prompt flags, nesting overflow, unknown keys, expression extra keys, and mistyped defaults.
+- The documentation JSON Schema now describes the stored block kinds, expressions, and `additionalProperties: false`. PHP and TypeScript validators remain authoritative.
+- List search escapes `%` and `_`. Duplicate names use `mb_substr`. Definition name and description caps use character length.
+- Import can update an existing draft without publishing. Create writes a workflow change cursor in the same transaction.
+
+Control-pass commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `node tests/e2e/secret-scan.mjs` succeeded. Contracts tests: 11 passed. Web tests: 11 passed. Worker tests: 48 passed. PHP WorkflowTest passed, including HTTP GET, export, archive plus historical version, enabled/disabled filters, malformed import, nesting rejection, import update, and change-cursor write. PHP `8200` and the fixture worker were stopped before the full `pnpm test` because auth e2e shares the local database and a live worker can steal `primaryWorker()`. After tests, `workflow_definitions` count is 0, `workflow_versions` count is 0, schema version is 12, and no `Auto Plan` row exists. Browser UI was still not required for this exit gate.
+
+### Next
+
+Wait for the owner. Do not start Step 16 until the owner accepts this receipt.
+

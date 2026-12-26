@@ -1,3 +1,15 @@
+export {
+  WORKFLOW_SCHEMA_VERSION,
+  WORKFLOW_MAX_JSON_BYTES,
+  WORKFLOW_MAX_BLOCKS,
+  WORKFLOW_MAX_NESTING,
+  WORKFLOW_BUILTINS,
+  WORKFLOW_BLOCK_TYPES,
+  emptyWorkflowDraft,
+  validateWorkflowProgram,
+} from "./workflow.js";
+export type { WorkflowIssue, WorkflowValidation } from "./workflow.js";
+
 export const API_PREFIX = "/api/v1";
 export const SCHEMA_VERSION = 1;
 export const JSON_BODY_MAX_BYTES = 65536;

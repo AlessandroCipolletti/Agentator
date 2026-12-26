@@ -11,4 +11,5 @@ require dirname(__DIR__) . '/tests/TurnTest.php';
 require dirname(__DIR__) . '/tests/CapabilityTest.php';
 require dirname(__DIR__) . '/tests/InteractionTest.php';
 require dirname(__DIR__) . '/tests/GitTest.php';
+require dirname(__DIR__) . '/tests/WorkflowTest.php';
 exit($failures === 0 ? 0 : 1);

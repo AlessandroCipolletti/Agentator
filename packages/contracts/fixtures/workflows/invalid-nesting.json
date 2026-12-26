@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "name": "Too nested",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "l1",
+      "type": "for_each",
+      "items": {
+        "var": "userAttachments"
+      },
+      "itemVar": "item1",
+      "blocks": [
+        {
+          "id": "l2",
+          "type": "for_each",
+          "items": {
+            "var": "userAttachments"
+          },
+          "itemVar": "item2",
+          "blocks": [
+            {
+              "id": "l3",
+              "type": "for_each",
+              "items": {
+                "var": "userAttachments"
+              },
+              "itemVar": "item3",
+              "blocks": [
+                {
+                  "id": "l4",
+                  "type": "for_each",
+                  "items": {
+                    "var": "userAttachments"
+                  },
+                  "itemVar": "item4",
+                  "blocks": [
+                    {
+                      "id": "l5",
+                      "type": "for_each",
+                      "items": {
+                        "var": "userAttachments"
+                      },
+                      "itemVar": "item5",
+                      "blocks": [
+                        {
+                          "id": "l6",
+                          "type": "for_each",
+                          "items": {
+                            "var": "userAttachments"
+                          },
+                          "itemVar": "item6",
+                          "blocks": [
+                            {
+                              "id": "l7",
+                              "type": "for_each",
+                              "items": {
+                                "var": "userAttachments"
+                              },
+                              "itemVar": "item7",
+                              "blocks": [
+                                {
+                                  "id": "l8",
+                                  "type": "for_each",
+                                  "items": {
+                                    "var": "userAttachments"
+                                  },
+                                  "itemVar": "item8",
+                                  "blocks": [
+                                    {
+                                      "id": "l9",
+                                      "type": "for_each",
+                                      "items": {
+                                        "var": "userAttachments"
+                                      },
+                                      "itemVar": "item9",
+                                      "blocks": [
+                                        {
+                                          "id": "p1",
+                                          "type": "prompt",
+                                          "label": "Ask",
+                                          "template": "Hello {{userPrompt}}"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

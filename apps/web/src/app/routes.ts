@@ -27,7 +27,7 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/workflows",
     label: "Workflows",
-    summary: "The workflow builder arrives later. This screen does not load or seed any workflow definitions.",
+    summary: "Workflow definitions are stored by the API. The editor arrives later. This screen does not seed any workflow.",
   },
   {
     path: "/settings",

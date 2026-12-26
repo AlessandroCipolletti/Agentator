@@ -2,7 +2,7 @@
 
 Private single-owner orchestrator for local Grok Build sessions. The remote control plane is a static Vite SPA plus PHP/MySQL. The Mac worker starts manually and talks to Grok Build over ACP stdio.
 
-This repository is at Step 14: the Mac worker serializes overlapping writable Git roots with canonical common-dir locks, captures dirty baselines, and performs authorized normal commit and push with per-repo receipts. The conversation view shows Git receipts and dirty-baseline, lock, and partial-failure pauses. Workflows, uploads, and dictation are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and `GROK_ADAPTER=fixture`, and is not production Grok proof. Production worker config uses `GROK_ADAPTER=acp-stdio` and cannot select the fake adapter.
+This repository is at Step 15: the API stores owner-created workflow drafts and immutable published versions. Invalid structures are rejected. A fresh database contains no workflow definitions, including Auto Plan. The workflow editor, uploads, and dictation are later steps. The fixture adapter is enabled only with `FIXTURE_ADAPTER=1` and `GROK_ADAPTER=fixture`, and is not production Grok proof. Production worker config uses `GROK_ADAPTER=acp-stdio` and cannot select the fake adapter.
 
 ## Requirements
 

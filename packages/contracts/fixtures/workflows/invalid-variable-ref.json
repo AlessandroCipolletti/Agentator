@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "name": "Bad ref",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Use {{missingVar}}"
+    }
+  ]
+}

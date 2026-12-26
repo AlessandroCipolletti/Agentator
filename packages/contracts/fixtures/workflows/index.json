@@ -1,0 +1,21 @@
+{
+  "valid": [
+    "valid-minimal-prompt.json",
+    "valid-nested.json",
+    "valid-example.json",
+    "valid-prompt-flags.json",
+    "valid-expressiveness.json"
+  ],
+  "invalid": [
+    { "file": "invalid-duplicate-ids.json", "code": "duplicate_id" },
+    { "file": "invalid-unknown-type.json", "code": "unknown_block" },
+    { "file": "invalid-variable-ref.json", "code": "unknown_variable" },
+    { "file": "invalid-unknown-schema.json", "code": "unknown_schema" },
+    { "file": "invalid-inputs.json", "code": "invalid_input" },
+    { "file": "invalid-oversize.json", "code": "oversize" },
+    { "file": "invalid-nesting.json", "code": "oversize" },
+    { "file": "invalid-unknown-key.json", "code": "unknown_field" },
+    { "file": "invalid-expr-key.json", "code": "unknown_field" },
+    { "file": "invalid-input-default.json", "code": "invalid_input" }
+  ]
+}

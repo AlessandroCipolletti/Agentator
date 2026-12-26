@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "name": "Unknown key",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Hello {{userPrompt}}",
+      "eval": "process.exit(1)"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "Unknown type",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "x1",
+      "type": "spawn_agent",
+      "label": "Nope"
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "name": "Nested control",
+  "inputs": [
+    {
+      "name": "reviewEvery",
+      "type": "number",
+      "required": false,
+      "default": 4
+    }
+  ],
+  "blocks": [
+    {
+      "id": "d1",
+      "type": "discover_files",
+      "root": "primary",
+      "glob": "plans/run-specific/steps/*.plan.md",
+      "sort": "natural",
+      "saveAs": "subplans",
+      "minItems": 1,
+      "requireContiguousIndex": true
+    },
+    {
+      "id": "l1",
+      "type": "for_each",
+      "items": { "var": "subplans" },
+      "itemVar": "step",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "prompt",
+          "label": "Implement",
+          "template": "Implement {{step.relativePath}}",
+          "nativeMode": "agent",
+          "attachments": [{ "var": "step" }]
+        },
+        {
+          "id": "c1",
+          "type": "if",
+          "condition": {
+            "op": "eq",
+            "left": {
+              "op": "mod",
+              "left": { "var": "completedIterations" },
+              "right": { "var": "reviewEvery" }
+            },
+            "right": { "literal": 0 }
+          },
+          "then": [
+            {
+              "id": "p2",
+              "type": "prompt",
+              "label": "Batch review",
+              "template": "Review the last items {{step.basename}}",
+              "attachments": [
+                {
+                  "op": "lastN",
+                  "array": { "var": "subplans" },
+                  "n": { "literal": 4 }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "type": "approval",
+      "label": "Owner gate",
+      "template": "Approve the completed loop for {{userPrompt}}",
+      "saveAs": "ownerDecision",
+      "decisions": ["approve", "reject"]
+    },
+    {
+      "id": "s1",
+      "type": "set_variable",
+      "name": "done",
+      "value": { "literal": true }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "Expression extra key",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "s1",
+      "type": "set_variable",
+      "name": "ready",
+      "value": {
+        "op": "eq",
+        "left": { "literal": 1 },
+        "right": { "literal": 1 },
+        "eval": "1 === 1"
+      }
+    }
+  ]
+}

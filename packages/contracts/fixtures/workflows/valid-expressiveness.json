@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "name": "Expressiveness example",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Create plan",
+      "template": "Create a detailed implementation plan from {{userPrompt}}",
+      "nativeMode": "plan",
+      "saveResultAs": "masterPlan"
+    },
+    {
+      "id": "p2",
+      "type": "prompt",
+      "label": "Expand plan",
+      "template": "Expand the master plan with technical and product details",
+      "nativeMode": "plan",
+      "attachments": [{ "var": "masterPlan" }]
+    },
+    {
+      "id": "p3",
+      "type": "prompt",
+      "label": "Split plan",
+      "template": "Split the master plan into numbered implementation subplans",
+      "attachments": [{ "var": "masterPlan" }]
+    },
+    {
+      "id": "d1",
+      "type": "discover_files",
+      "root": "primary",
+      "glob": "plans/run-specific/steps/*.plan.md",
+      "sort": "numeric",
+      "saveAs": "subplans",
+      "minItems": 1,
+      "requireContiguousIndex": true
+    },
+    {
+      "id": "l1",
+      "type": "for_each",
+      "items": { "var": "subplans" },
+      "itemVar": "step",
+      "maxItems": 200,
+      "blocks": [
+        {
+          "id": "p4",
+          "type": "prompt",
+          "label": "Implement",
+          "template": "Implement this subplan completely",
+          "nativeMode": "agent",
+          "attachments": [{ "var": "step" }]
+        },
+        {
+          "id": "p5",
+          "type": "prompt",
+          "label": "Review",
+          "template": "Review this step against its plan, improve and verify",
+          "attachments": [{ "var": "step" }]
+        },
+        {
+          "id": "p6",
+          "type": "prompt",
+          "label": "Commit step",
+          "template": "Commit the changes for this step in all applicable repositories"
+        },
+        {
+          "id": "c1",
+          "type": "if",
+          "condition": {
+            "op": "eq",
+            "left": {
+              "op": "mod",
+              "left": { "var": "completedIterations" },
+              "right": { "literal": 4 }
+            },
+            "right": { "literal": 0 }
+          },
+          "then": [
+            {
+              "id": "p7",
+              "type": "prompt",
+              "label": "Batch review",
+              "template": "Review the most recent four completed subplans",
+              "attachments": [
+                {
+                  "op": "slice",
+                  "array": { "var": "subplans" },
+                  "start": {
+                    "op": "sub",
+                    "left": { "var": "iterationIndex" },
+                    "right": { "literal": 4 }
+                  },
+                  "end": { "var": "iterationIndex" }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p8",
+      "type": "prompt",
+      "label": "Final review",
+      "template": "Review the entire master plan; fix omissions and verify",
+      "attachments": [{ "var": "masterPlan" }]
+    },
+    {
+      "id": "p9",
+      "type": "prompt",
+      "label": "Final commit",
+      "template": "Commit final improvements if there are changes"
+    },
+    {
+      "id": "p10",
+      "type": "prompt",
+      "label": "Push",
+      "template": "Push the approved branches"
+    }
+  ]
+}

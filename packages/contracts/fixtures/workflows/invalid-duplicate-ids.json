@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "name": "Duplicate ids",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "One",
+      "template": "First {{userPrompt}}"
+    },
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Two",
+      "template": "Second {{userPrompt}}"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 99,
+  "name": "Unknown schema",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Hello {{userPrompt}}"
+    }
+  ]
+}

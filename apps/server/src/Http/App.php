@@ -26,6 +26,8 @@ use Agentator\Server\Session\CapabilityCatalogue;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
 use Agentator\Server\Storage\PrivateStorage;
+use Agentator\Server\Workflow\WorkflowInvalidException;
+use Agentator\Server\Workflow\WorkflowService;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
 use Agentator\Server\Workspace\WorkspaceCommand;
@@ -115,6 +117,7 @@ final class App
         $previews = new PlanPreviewService($pdo, $changes);
         $notifications = new NotificationService($pdo, $changes);
         $inbox = new InboxService($pdo, $workers);
+        $workflows = new WorkflowService($pdo, $changes);
 
         if ($path === '/api/v1/auth/login' && $method === 'POST') {
             if ($body === '' || !JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
@@ -176,7 +179,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -476,6 +479,7 @@ final class App
         InteractionService $interactions,
         NotificationService $notifications,
         InboxService $inbox,
+        WorkflowService $workflows,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -682,6 +686,11 @@ final class App
                     'reason' => $error->getMessage(),
                 ]);
             }
+        }
+
+        $workflowResult = $this->workflowRoute($method, $path, $requestId, $parsed, $query, $workflows, $audit);
+        if ($workflowResult !== null) {
+            return $workflowResult;
         }
 
         $workspace = $this->requireWorkspace($workers, $queue, $inventory, $requestId);
@@ -895,6 +904,88 @@ final class App
             return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $reason]);
         }
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $query
+     */
+    private function workflowRoute(
+        string $method,
+        string $path,
+        string $requestId,
+        array $parsed,
+        array $query,
+        WorkflowService $workflows,
+        AuditLog $audit,
+    ): ?ApiResult {
+        if (!str_starts_with($path, '/api/v1/workflows')) {
+            return null;
+        }
+        try {
+            if ($method === 'GET' && $path === '/api/v1/workflows') {
+                return new ApiResult(Envelope::success($workflows->list($query), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/workflows') {
+                $created = $workflows->create($parsed);
+                $audit->record('workflow_create', 'owner', 'ok', 'workflow', (string) $created['id']);
+                return new ApiResult(Envelope::success($created, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/workflows/import') {
+                $imported = $workflows->import($parsed);
+                $audit->record('workflow_import', 'owner', 'ok', 'workflow', (string) $imported['id']);
+                return new ApiResult(Envelope::success($imported, $requestId), 200, $requestId);
+            }
+            if (preg_match('#^/api/v1/workflows/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $workflow = $workflows->get($matches[1]);
+                if ($workflow === null) {
+                    return Envelope::failure('missing', 'Workflow not found', false, $requestId);
+                }
+                if ($method === 'GET') {
+                    return new ApiResult(Envelope::success($workflow, $requestId), 200, $requestId);
+                }
+                if ($method === 'PATCH') {
+                    $updated = $workflows->patch($matches[1], $parsed);
+                    $audit->record('workflow_patch', 'owner', 'ok', 'workflow', $matches[1]);
+                    return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+                }
+                if ($method === 'DELETE') {
+                    $workflows->delete($matches[1]);
+                    $audit->record('workflow_delete', 'owner', 'ok', 'workflow', $matches[1]);
+                    return new ApiResult(Envelope::success(['deleted' => true, 'id' => $matches[1]], $requestId), 200, $requestId);
+                }
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/duplicate$#', $path, $matches) === 1) {
+                if ($workflows->get($matches[1]) === null) {
+                    return Envelope::failure('missing', 'Workflow not found', false, $requestId);
+                }
+                $copy = $workflows->duplicate($matches[1]);
+                $audit->record('workflow_duplicate', 'owner', 'ok', 'workflow', (string) $copy['id']);
+                return new ApiResult(Envelope::success($copy, $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/export$#', $path, $matches) === 1) {
+                return new ApiResult(Envelope::success($workflows->export($matches[1], $query), $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/versions/([1-9][0-9]*)$#', $path, $matches) === 1) {
+                return new ApiResult(Envelope::success($workflows->version($matches[1], (int) $matches[2]), $requestId), 200, $requestId);
+            }
+        } catch (WorkflowInvalidException $error) {
+            $code = $error->getMessage() === 'archive_required' ? 'invalid_workflow' : 'invalid_workflow';
+            return Envelope::failure($code, 'Workflow structure is invalid', false, $requestId, [
+                'errors' => $error->errors(),
+            ]);
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() === 'conflict') {
+                return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+            }
+            throw $error;
+        } catch (\InvalidArgumentException $error) {
+            if ($error->getMessage() === 'missing') {
+                return Envelope::failure('missing', 'Workflow not found', false, $requestId);
+            }
+            return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $error->getMessage()]);
+        }
+        return Envelope::failure('missing', 'Route not found', false, $requestId);
     }
 
     /** @param array<string, mixed> $server */

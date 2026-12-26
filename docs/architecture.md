@@ -9,6 +9,8 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
+Step 15 stores schema-versioned workflow drafts and immutable published versions in `workflow_definitions` and `workflow_versions`. PHP and TypeScript validators share the same fixtures. Publish copies a validated draft into the next version integer; later draft edits do not rewrite published JSON. Archive keeps historical versions. Hard delete is allowed only before the first publish. Migrate inserts zero workflow rows. Schema version is 12. The interpreter is not part of this step.
+
 Step 14 locks writable Git repositories by canonical common-dir identity, including a linked worktree gitdir mapped to that same identity, without enabling worktree execution. Locks are acquired in stable sorted order through SQLite plus the process interlock, held across native waits, and released after confirmed completion, cancellation, and cleanup. Overlapping writable sessions wait. Disjoint writable sessions may run in parallel under the global concurrency limit. Before mutation the worker snapshots branch, HEAD, identity, and dirty files. Unrelated dirt pauses the session as `dirty_baseline` until the owner approves; the worker never stashes, resets, or cleans automatically. Native `.grok` runtime files are treated as private and are not staged. After a turn the worker inspects actual Git state for per-repo receipts. A commit or push is treated as authorized only after the owner allows the native permission card. If that allowed push is a normal push and the remote SHA does not yet match the local HEAD, the worker performs that approved push and reconciles the remote ref. A denied push does not update the remote. Partial multi-repo failure keeps successful commits, pauses the session, and does not retry or roll back automatically. Direct working directories remain the execution mode. Schema version remains 11; compact Git summaries live on `execution_receipts.git_summary`. Git commands run on the Mac worker, never on the PHP host.
 
 Step 13 renders native plan-review cards with the actual plan artifact or a bounded preview, plus approve, request-changes with notes, and cancel. Cancel is stored as `abandoned` and is never rewritten as approve. Session status `awaiting_plan_review` stays until the native review is answered. An Agent-mode follow-up is refused while that review is pending. The worker writes the full native `planContent` to a workspace-qualified `.plan.md`, hashes the stored file, and posts a bounded preview through `POST /worker/artifacts`. Preview uploads keep the pending revision and are refused after the review is answered. Waiting plan reviews persist the native session ref as soon as the request is stored. A waiting-lease expiry marks the interaction stale, the turn uncertain, and the session failed. A failed lease renew is logged and does not crash the worker. Heartbeat continues on its own interval so claim backoff cannot leave a live worker stale. Schema version remains 11; preview metadata lives on the interaction schema.
@@ -36,7 +38,7 @@ Step 07 stores projects, project roots, and session scope snapshots. A project s
 - Opaque UUIDs, UTC timestamps, versioned InnoDB migrations, parameterized SQL.
 - JSON bodies are capped. Invalid JSON is rejected.
 - Clients have no direct database access.
-- Change cursors and entity revisions are committed in the same transaction as visible project, session, queue, and inventory writes.
+- Change cursors and entity revisions are committed in the same transaction as visible project, session, queue, inventory, and workflow writes.
 - No native provider calls while a database transaction is open.
 
 ## Later tables
@@ -45,7 +47,9 @@ Created through Step 08: auth_sessions, workers, idempotency_records, audit_even
 
 Created through Step 11: interactions, notifications, notification_outbox.
 
-Still later: workflow_definitions, workflow_versions, workflow_runs, workflow_block_runs, workflow_variables, attachments, credentials_metadata, usage_records, push_subscriptions.
+Created through Step 15: workflow_definitions, workflow_versions.
+
+Still later: workflow_runs, workflow_block_runs, workflow_variables, attachments, credentials_metadata, usage_records, push_subscriptions.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

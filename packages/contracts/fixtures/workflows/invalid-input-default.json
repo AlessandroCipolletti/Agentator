@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "Bad default",
+  "inputs": [
+    {
+      "name": "count",
+      "type": "number",
+      "required": false,
+      "default": "four"
+    }
+  ],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Hello {{userPrompt}}"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "name": "Example only",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Draft plan",
+      "template": "Prepare a plan for {{userPrompt}}",
+      "nativeMode": "plan",
+      "saveResultAs": "planningResult"
+    },
+    {
+      "id": "d1",
+      "type": "discover_files",
+      "root": "primary",
+      "glob": "plans/run-specific/steps/*.plan.md",
+      "sort": "natural",
+      "saveAs": "subplans",
+      "minItems": 1
+    },
+    {
+      "id": "l1",
+      "type": "for_each",
+      "items": { "var": "subplans" },
+      "itemVar": "step",
+      "blocks": [
+        {
+          "id": "p2",
+          "type": "prompt",
+          "label": "Implement",
+          "template": "Implement the attached plan {{step.relativePath}}",
+          "nativeMode": "agent",
+          "attachments": [{ "var": "step" }]
+        },
+        {
+          "id": "p3",
+          "type": "prompt",
+          "label": "Verify",
+          "template": "Review implementation against the attached plan.",
+          "attachments": [{ "var": "step" }]
+        }
+      ]
+    }
+  ]
+}

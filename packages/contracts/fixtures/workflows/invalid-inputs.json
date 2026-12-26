@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "name": "Bad inputs",
+  "inputs": [
+    {
+      "name": "userPrompt",
+      "type": "string",
+      "required": true
+    }
+  ],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Hello {{userPrompt}}"
+    }
+  ]
+}

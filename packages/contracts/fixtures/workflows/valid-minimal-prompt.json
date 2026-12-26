@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "Minimal prompt",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Ask",
+      "template": "Do the work for {{userPrompt}}",
+      "nativeMode": "agent",
+      "saveResultAs": "workResult"
+    }
+  ]
+}

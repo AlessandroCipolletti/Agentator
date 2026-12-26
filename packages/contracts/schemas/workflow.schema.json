@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentator.local/schemas/workflow.schema.json",
+  "title": "Agentator workflow program",
+  "description": "Documentation schema for workflow schemaVersion 1. PHP and TypeScript validators remain authoritative and share packages/contracts/fixtures/workflows.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "inputs", "blocks"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "name": { "type": "string", "maxLength": 191 },
+    "description": { "type": "string", "maxLength": 1000 },
+    "inputs": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/input" }
+    },
+    "blocks": {
+      "type": "array",
+      "maxItems": 200,
+      "items": { "$ref": "#/$defs/block" }
+    }
+  },
+  "$defs": {
+    "ident": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+    "modeId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "required"],
+      "properties": {
+        "name": { "$ref": "#/$defs/ident" },
+        "type": { "enum": ["string", "bool", "number", "array", "object"] },
+        "required": { "type": "boolean" },
+        "default": {}
+      }
+    },
+    "expression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": { "literal": {} }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["var"],
+          "properties": { "var": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "left", "right"],
+          "properties": {
+            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "add", "sub", "mul", "div", "mod"] },
+            "left": { "$ref": "#/$defs/expression" },
+            "right": { "$ref": "#/$defs/expression" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "args"],
+          "properties": {
+            "op": { "enum": ["and", "or"] },
+            "args": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/$defs/expression" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "arg"],
+          "properties": {
+            "op": { "const": "not" },
+            "arg": { "$ref": "#/$defs/expression" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "value"],
+          "properties": {
+            "op": { "enum": ["length", "present"] },
+            "value": { "$ref": "#/$defs/expression" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "array", "start"],
+          "properties": {
+            "op": { "const": "slice" },
+            "array": { "$ref": "#/$defs/expression" },
+            "start": { "$ref": "#/$defs/expression" },
+            "end": { "$ref": "#/$defs/expression" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "array", "n"],
+          "properties": {
+            "op": { "const": "lastN" },
+            "array": { "$ref": "#/$defs/expression" },
+            "n": { "$ref": "#/$defs/expression" }
+          }
+        }
+      ]
+    },
+    "block": {
+      "oneOf": [
+        { "$ref": "#/$defs/prompt" },
+        { "$ref": "#/$defs/discoverFiles" },
+        { "$ref": "#/$defs/setVariable" },
+        { "$ref": "#/$defs/forEach" },
+        { "$ref": "#/$defs/ifBlock" },
+        { "$ref": "#/$defs/approval" }
+      ]
+    },
+    "prompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "label", "template"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "prompt" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "template": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "nativeMode": { "anyOf": [{ "const": "inherit" }, { "$ref": "#/$defs/modeId" }] },
+        "model": { "anyOf": [{ "const": "inherit" }, { "$ref": "#/$defs/modeId" }] },
+        "speed": { "anyOf": [{ "const": "inherit" }, { "$ref": "#/$defs/modeId" }] },
+        "effort": { "anyOf": [{ "const": "inherit" }, { "$ref": "#/$defs/modeId" }] },
+        "attachments": {
+          "oneOf": [
+            { "$ref": "#/$defs/expression" },
+            {
+              "type": "array",
+              "maxItems": 16,
+              "items": { "$ref": "#/$defs/expression" }
+            }
+          ]
+        },
+        "includeUserAttachments": { "type": "boolean" },
+        "saveResultAs": { "$ref": "#/$defs/ident" },
+        "resultType": { "enum": ["text", "json"] },
+        "expectedArtifacts": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "acceptanceRequired": { "type": "boolean" },
+        "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 86400000 },
+        "retryPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxAttempts": { "type": "integer", "minimum": 0, "maximum": 5 },
+            "retryOn": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+            }
+          }
+        },
+        "waitForUser": { "type": "boolean" },
+        "requirePlanReview": { "type": "boolean" },
+        "requireApprovalBeforeNext": { "type": "boolean" },
+        "autoProgress": { "type": "boolean" }
+      }
+    },
+    "discoverFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "root", "glob", "saveAs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "discover_files" },
+        "label": { "type": "string", "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "root": { "anyOf": [{ "const": "primary" }, { "$ref": "#/$defs/ident" }] },
+        "glob": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "sort": { "enum": ["natural", "name", "numeric"] },
+        "saveAs": { "$ref": "#/$defs/ident" },
+        "minItems": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 0 },
+        "requireContiguousIndex": { "type": "boolean" }
+      }
+    },
+    "setVariable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "name", "value"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "set_variable" },
+        "label": { "type": "string", "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "name": { "$ref": "#/$defs/ident" },
+        "value": { "$ref": "#/$defs/expression" }
+      }
+    },
+    "forEach": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "items", "itemVar", "blocks"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "for_each" },
+        "label": { "type": "string", "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "items": { "$ref": "#/$defs/expression" },
+        "itemVar": { "$ref": "#/$defs/ident" },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } },
+        "maxItems": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "exportVars": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/ident" }
+        }
+      }
+    },
+    "ifBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "condition", "then"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "if" },
+        "label": { "type": "string", "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "condition": { "$ref": "#/$defs/expression" },
+        "then": { "type": "array", "items": { "$ref": "#/$defs/block" } },
+        "else": { "type": "array", "items": { "$ref": "#/$defs/block" } }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "type": { "const": "approval" },
+        "label": { "type": "string", "maxLength": 191 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "template": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "saveAs": { "$ref": "#/$defs/ident" },
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/ident" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "name": "Prompt flags",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "p1",
+      "type": "prompt",
+      "label": "Plan",
+      "description": "Stores wait, review, and progression flags without auto-approving.",
+      "template": "Plan {{userPrompt}}",
+      "nativeMode": "plan",
+      "model": "inherit",
+      "speed": "inherit",
+      "effort": "inherit",
+      "attachments": { "var": "userAttachments" },
+      "includeUserAttachments": true,
+      "saveResultAs": "planningResult",
+      "resultType": "text",
+      "expectedArtifacts": ["master.plan.md"],
+      "acceptanceRequired": true,
+      "timeoutMs": 600000,
+      "retryPolicy": { "maxAttempts": 0, "retryOn": ["timeout", "failed"] },
+      "waitForUser": true,
+      "requirePlanReview": true,
+      "requireApprovalBeforeNext": true,
+      "autoProgress": false
+    }
+  ]
+}
