@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { canonicalizeExisting, displayRelative, isInsideRoot, resolveInsideRoot } from "../security/paths.js";
@@ -47,6 +47,60 @@ export type PlanPreview = {
   preview: string;
   previewTruncated: boolean;
 };
+
+export function previewWorkspaceFile(options: {
+  workspaceRoot: string;
+  relativePath: string;
+  expectedHash?: string;
+}): {
+  relativePath: string;
+  contentHash: string;
+  size: number;
+  preview: string;
+  previewTruncated: boolean;
+} {
+  const relativePath = options.relativePath.replace(/^\/+/, "");
+  if (
+    relativePath === ""
+    || relativePath.includes("..")
+    || relativePath.includes("\\")
+    || relativePath.includes("\0")
+    || relativePath.startsWith("/")
+  ) {
+    throw new Error("path_traversal");
+  }
+  const workspace = canonicalizeExisting(options.workspaceRoot);
+  const joined = resolveInsideRoot(workspace, relativePath);
+  const link = lstatSync(joined);
+  if (link.isSymbolicLink()) {
+    throw new Error("symlink_escape");
+  }
+  const stats = statSync(joined);
+  if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_PLAN_BYTES) {
+    throw new Error("plan_artifact_unreadable");
+  }
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
+    throw new Error("plan_artifact_unowned");
+  }
+  const name = basename(relativePath);
+  if (!name.endsWith(".plan.md") && !name.endsWith(".md") && !name.endsWith(".json") && !name.endsWith(".txt")) {
+    throw new Error("unsupported_format");
+  }
+  const body = readFileSync(joined);
+  const contentHash = `sha256:${createHash("sha256").update(body).digest("hex")}`;
+  const expected = typeof options.expectedHash === "string" ? options.expectedHash.replace(/^sha256:/, "") : "";
+  if (expected !== "" && expected !== contentHash.slice("sha256:".length)) {
+    throw new Error("attachment_mismatch");
+  }
+  const preview = clipUtf8(body.toString("utf8"), MAX_PLAN_PREVIEW);
+  return {
+    relativePath: displayRelative(workspace, joined),
+    contentHash,
+    size: stats.size,
+    preview,
+    previewTruncated: body.length > Buffer.byteLength(preview),
+  };
+}
 
 export function preparePlanPreview(options: {
   workspaceRoot: string;

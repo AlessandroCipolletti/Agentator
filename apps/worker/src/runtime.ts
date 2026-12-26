@@ -12,7 +12,7 @@ import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
-import { placePlanInDirectory } from "./workspace/plans.js";
+import { placePlanInDirectory, previewWorkspaceFile } from "./workspace/plans.js";
 import { reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { WorkerJournal } from "./journal/sqlite.js";
@@ -425,6 +425,8 @@ async function runCommand(options: {
     executed = applyTurnArtifactChecks(options.workspaceRoot, options.command.payload ?? {}, executed);
   } else if (options.command.type === "workflow.discover") {
     executed = executeDiscoverCommand(options.workspaceRoot, options.command.payload ?? {}, options.command.id);
+  } else if (options.command.type === "workflow.preview") {
+    executed = executePreviewCommand(options.workspaceRoot, options.command.payload ?? {}, options.command.id);
   } else if (options.command.type === "workspace.create_folder" || options.command.type === "workspace.clone_repo") {
     executed = executeWorkspaceCommand({
       type: options.command.type,
@@ -590,6 +592,39 @@ async function staleJournalInteractions(
 
 function isNativeTurn(type: string): boolean {
   return type === "session.turn" || type === "workflow.prompt";
+}
+
+function executePreviewCommand(
+  workspaceRoot: string,
+  payload: Record<string, unknown>,
+  commandId: string,
+): { status: string; result: Record<string, unknown>; receipt: Record<string, unknown> } {
+  try {
+    const preview = previewWorkspaceFile({
+      workspaceRoot,
+      relativePath: typeof payload.relativePath === "string" ? payload.relativePath : "",
+      expectedHash: typeof payload.contentHash === "string" ? payload.contentHash : undefined,
+    });
+    return {
+      status: "succeeded",
+      result: {
+        relativePath: preview.relativePath,
+        contentHash: preview.contentHash,
+        size: preview.size,
+        preview: preview.preview,
+        previewTruncated: preview.previewTruncated,
+        rootId: typeof payload.rootId === "string" ? payload.rootId : null,
+      },
+      receipt: { commandId, executed: true, size: preview.size, previewTruncated: preview.previewTruncated },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "preview_failed";
+    return {
+      status: "failed",
+      result: { error: reason, terminal: "failed", retryable: false },
+      receipt: { commandId, executed: false, reason },
+    };
+  }
 }
 
 function executeDiscoverCommand(

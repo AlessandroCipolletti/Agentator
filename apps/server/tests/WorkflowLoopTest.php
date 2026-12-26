@@ -376,6 +376,14 @@ foreach (($branchFinished['blockRuns'] ?? []) as $blockRun) {
 expect($decision === false && $thenStatus === 'skipped' && $elseStatus === 'succeeded', 'skipped branches are recorded and their prompts are not sent');
 $thenCommands = (int) $pdo->query("SELECT COUNT(*) FROM messages WHERE session_id = " . $pdo->quote($branchSession['id']) . " AND content LIKE '%Then branch%'")->fetchColumn();
 expect($thenCommands === 0, 'skipped then-branch prompt is not dispatched');
+$skippedReason = null;
+$branchSequence = $runs->get((string) ($branchFinished['id'] ?? ''))['progress']['sequence'] ?? [];
+foreach ($branchSequence as $item) {
+    if (is_array($item) && ($item['status'] ?? '') === 'skipped' && ($item['blockId'] ?? '') === 'pThen') {
+        $skippedReason = $item['reason'] ?? null;
+    }
+}
+expect($skippedReason === 'branch_not_taken', 'sequence projection includes the skipped branch reason');
 
 $unknownDef = $publish('WFLOOP unknown ' . $suffix, [
     'schemaVersion' => 1,

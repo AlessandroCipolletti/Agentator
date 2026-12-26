@@ -698,6 +698,23 @@ final class TurnService
         $this->refreshSessionState($sessionId);
     }
 
+    public function reconcileStoredState(string $sessionId): void
+    {
+        $session = $this->sessionRow($sessionId);
+        if ($session === null || (string) $session['state'] === 'paused') {
+            return;
+        }
+        $next = $this->computedSessionState($sessionId);
+        if ($next === (string) $session['state']) {
+            return;
+        }
+        $update = $this->pdo->prepare(
+            'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
+        );
+        $update->execute(['state' => $next, 'id' => $sessionId]);
+        $this->changes->append('session', $sessionId, (int) $session['revision'] + 1, $next);
+    }
+
     /** @param array<string, mixed> $result */
     public function redactResult(array $result): array
     {
@@ -784,17 +801,7 @@ final class TurnService
             $this->changes->append('session', $sessionId, (int) $session['revision'], 'queue');
             return;
         }
-        $next = 'idle';
-        $waiting = $this->waitingInteractionKind($sessionId);
-        if ($waiting !== null) {
-            $next = $waiting;
-        } elseif ($this->hasActiveTurn($sessionId)) {
-            $next = 'running';
-        } elseif ($this->hasQueuedTurn($sessionId)) {
-            $next = 'queued';
-        } elseif ($this->lastTurnFailed($sessionId) || $this->latestWorkflowRunFailed($sessionId)) {
-            $next = 'failed';
-        }
+        $next = $this->computedSessionState($sessionId);
         $update = $this->pdo->prepare(
             'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
         );
@@ -890,6 +897,51 @@ final class TurnService
     private function hasOpenWork(string $sessionId): bool
     {
         return $this->hasActiveTurn($sessionId) || $this->hasQueuedTurn($sessionId);
+    }
+
+    private function computedSessionState(string $sessionId): string
+    {
+        $waiting = $this->waitingInteractionKind($sessionId);
+        if ($waiting !== null) {
+            return $waiting;
+        }
+        if ($this->hasActiveTurn($sessionId)) {
+            return 'running';
+        }
+        if ($this->pausedUserRun($sessionId)) {
+            if ($this->hasQueuedManualTurn($sessionId)) {
+                return 'queued';
+            }
+            if ($this->lastTurnFailed($sessionId)) {
+                return 'failed';
+            }
+            return 'paused';
+        }
+        if ($this->hasQueuedTurn($sessionId)) {
+            return 'queued';
+        }
+        if ($this->lastTurnFailed($sessionId) || $this->latestWorkflowRunFailed($sessionId)) {
+            return 'failed';
+        }
+        return 'idle';
+    }
+
+    private function hasQueuedManualTurn(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM turns WHERE session_id = :session_id AND status = 'queued' AND run_id IS NULL LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function pausedUserRun(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM workflow_runs WHERE session_id = :session_id AND status = 'paused_user' LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return (bool) $statement->fetchColumn();
     }
 
     private function lastTurnFailed(string $sessionId): bool
@@ -1078,18 +1130,35 @@ final class TurnService
         if ($heldManual) {
             return max($max, $reservedUntil) + 1;
         }
-        if (!$workflowOwned || $nextReserved < 1) {
-            return $max + 1;
+        if ($workflowOwned && $nextReserved >= 1) {
+            $cursor['nextReserved'] = $nextReserved + 1;
+            if ((int) $cursor['nextReserved'] > $reservedUntil) {
+                $cursor['reservedUntil'] = (int) $cursor['nextReserved'];
+            }
+            $update = $this->pdo->prepare(
+                'UPDATE workflow_runs SET cursor_json = :cursor_json, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+            );
+            $update->execute([
+                'cursor_json' => json_encode($cursor, JSON_UNESCAPED_SLASHES),
+                'id' => $run['id'],
+            ]);
+            return $nextReserved;
         }
-        $cursor['nextReserved'] = $nextReserved + 1;
-        $update = $this->pdo->prepare(
-            'UPDATE workflow_runs SET cursor_json = :cursor_json, updated_at = UTC_TIMESTAMP() WHERE id = :id'
-        );
-        $update->execute([
-            'cursor_json' => json_encode($cursor, JSON_UNESCAPED_SLASHES),
-            'id' => $run['id'],
-        ]);
-        return $nextReserved;
+        $sequence = max($max + 1, $nextReserved);
+        if ($sequence >= $nextReserved) {
+            $cursor['nextReserved'] = $sequence + 1;
+            if ((int) $cursor['nextReserved'] > $reservedUntil) {
+                $cursor['reservedUntil'] = (int) $cursor['nextReserved'];
+            }
+            $update = $this->pdo->prepare(
+                'UPDATE workflow_runs SET cursor_json = :cursor_json, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+            );
+            $update->execute([
+                'cursor_json' => json_encode($cursor, JSON_UNESCAPED_SLASHES),
+                'id' => $run['id'],
+            ]);
+        }
+        return $sequence;
     }
 
     private function activeWorkflowRunId(string $sessionId): ?string

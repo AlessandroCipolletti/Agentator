@@ -441,6 +441,20 @@ export async function answerWorkflowRun(id: string, decision: string, expectedRe
   return mutateJson(`/api/v1/workflow-runs/${id}/answer`, { decision, expectedRevision }, isWorkflowRunRecord);
 }
 
+export async function previewWorkflowRun(
+  id: string,
+  body: { expectedRevision: number; relativePath: string; contentHash?: string; rootId?: string },
+): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/preview`, body, isWorkflowRunRecord);
+}
+
+export async function insertPausedWorkflowRun(
+  id: string,
+  body: { expectedRevision: number; text: string; clientMessageId: string },
+): Promise<WorkflowRunRecord> {
+  return mutateJson(`/api/v1/workflow-runs/${id}/insert`, body, isWorkflowRunRecord);
+}
+
 async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {
   await mutateJson(path, body, (value): value is Record<string, unknown> => !!value && typeof value === "object", method);
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { currentAttachmentMeta, validateAttachmentRefs } from "../dist/execution/attachments.js";
 import { discoverFiles, verifyExpectedArtifact } from "../dist/workspace/discover.js";
-import { placePlanInDirectory } from "../dist/workspace/plans.js";
+import { placePlanInDirectory, previewWorkspaceFile } from "../dist/workspace/plans.js";
 
 function fixtureRoot() {
   const root = mkdtempSync(join(tmpdir(), "agentator-discover-"));
@@ -210,5 +210,26 @@ test("secret files are excluded and unsupported or oversized matches fail visibl
     relativePath: "RepoA/plans/run-abc/steps/missing.plan.md",
     basename: "missing.plan.md",
   }], [{ folderId: "repo-a", relativePath: "RepoA" }]), /attachment_missing/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("bounded plan preview returns file contents and rejects traversal or hash mismatch", () => {
+  const root = fixtureRoot();
+  const preview = previewWorkspaceFile({
+    workspaceRoot: root,
+    relativePath: "RepoA/plans/run-abc/steps/02-api.plan.md",
+  });
+  assert.equal(preview.preview, "# two\n");
+  assert.equal(preview.previewTruncated, false);
+  assert.match(preview.contentHash, /^sha256:[0-9a-f]{64}$/);
+  assert.throws(() => previewWorkspaceFile({
+    workspaceRoot: root,
+    relativePath: "../outside.plan.md",
+  }), /traversal|outside|Path/);
+  assert.throws(() => previewWorkspaceFile({
+    workspaceRoot: root,
+    relativePath: "RepoA/plans/run-abc/steps/02-api.plan.md",
+    expectedHash: "sha256:" + "b".repeat(64),
+  }), /attachment_mismatch/);
   rmSync(root, { recursive: true, force: true });
 });

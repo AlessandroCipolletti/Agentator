@@ -398,6 +398,7 @@ final class App
                     $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
                     $runs->applyTurnResult((string) ($event['commandId'] ?? ''));
                     $runs->applyDiscoverResult((string) ($event['commandId'] ?? ''));
+                    $runs->applyPreviewResult((string) ($event['commandId'] ?? ''));
                     if (in_array((string) ($event['status'] ?? ''), ['cancelled', 'failed', 'rejected'], true)) {
                         $commandId = (string) ($event['commandId'] ?? '');
                         $command = $queue->find($commandId);
@@ -453,6 +454,7 @@ final class App
                     $turns->applyAcceptedEvent($commandId, $receipt['event']);
                     $runs->applyTurnResult($commandId);
                     $runs->applyDiscoverResult($commandId);
+                    $runs->applyPreviewResult($commandId);
                 }
             }
             $runs->tickDue();
@@ -828,6 +830,8 @@ final class App
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
                 }
                 if ($method === 'GET') {
+                    $turns->reconcileStoredState($matches[1]);
+                    $session = $conversations->get($matches[1]) ?? $session;
                     return new ApiResult(Envelope::success($turns->projection($session), $requestId), 200, $requestId);
                 }
                 if ($method === 'PATCH') {
@@ -1061,7 +1065,7 @@ final class App
                 }
                 return new ApiResult(Envelope::success($run, $requestId), 200, $requestId);
             }
-            if ($method === 'POST' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})/(pause|resume|cancel|answer)$#', $path, $matches) === 1) {
+            if ($method === 'POST' && preg_match('#^/api/v1/workflow-runs/([0-9a-f-]{36})/(pause|resume|cancel|answer|preview|insert)$#', $path, $matches) === 1) {
                 $run = $this->ownedWorkflowRun($runs, $conversations, $matches[1], $workspace['workspaceId']);
                 if ($run === null) {
                     return Envelope::failure('missing', 'Workflow run not found', false, $requestId);
@@ -1070,6 +1074,8 @@ final class App
                     'pause' => $runs->pause($matches[1], $parsed),
                     'resume' => $runs->resume($matches[1], $parsed),
                     'cancel' => $runs->cancel($matches[1], $parsed),
+                    'preview' => $runs->requestPreview($matches[1], $parsed),
+                    'insert' => $runs->insertPaused($matches[1], $parsed),
                     default => $runs->answer($matches[1], $parsed),
                 };
                 $audit->record('workflow_run_' . $matches[2], 'owner', 'ok', 'workflow_run', $matches[1]);

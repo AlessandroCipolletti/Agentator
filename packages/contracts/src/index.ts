@@ -406,6 +406,25 @@ export type WorkflowRunSummary = {
   } | null;
   progress?: WorkflowRunProgress;
   completedBadge?: boolean;
+  lastPreview?: {
+    relativePath: string;
+    contentHash: string;
+    size: number;
+    preview: string;
+    previewTruncated: boolean;
+    rootId?: string | null;
+  } | null;
+  previewPending?: {
+    commandId: string;
+    relativePath: string;
+    contentHash: string;
+  } | null;
+  previewError?: string | null;
+  pauseAndInsert?: {
+    turnId: string;
+    messageId: string;
+    sequence: number;
+  } | null;
   createdAt?: string;
   finishedAt?: string | null;
 };

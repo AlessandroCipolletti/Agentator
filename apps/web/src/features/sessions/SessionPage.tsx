@@ -37,6 +37,8 @@ import {
   cancelWorkflowRun,
   pauseWorkflowRun,
   resumeWorkflowRun,
+  previewWorkflowRun,
+  insertPausedWorkflowRun,
 } from "../../api/client";
 import { InteractionCards } from "../interactions";
 import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../workflows";
@@ -90,7 +92,17 @@ export function SessionPage() {
   const loadedTitleRef = useRef("");
   const [sequencePage, setSequencePage] = useState(0);
   const [queuePage, setQueuePage] = useState(0);
-  const [planPreview, setPlanPreview] = useState<{ path: string; size?: number; hash?: string } | null>(null);
+  const [planPreview, setPlanPreview] = useState<{
+    path: string;
+    size?: number;
+    hash?: string;
+    rootId?: string;
+    content?: string;
+    truncated?: boolean;
+    error?: string;
+    loading?: boolean;
+  } | null>(null);
+  const [insertDraft, setInsertDraft] = useState("");
   const sequencePageSize = 20;
   const stickToBottomRef = useRef(true);
   const scrollYRef = useRef(0);
@@ -132,6 +144,46 @@ export function SessionPage() {
     if (reason) return `${fallback} (${reason}).`;
     if (message && message !== "Response data was invalid") return `${fallback}: ${message}`;
     return fallback;
+  }
+
+  async function openPlanPreview(next: { path: string; size?: number; hash?: string; rootId?: string }) {
+    setPlanPreview({ ...next, loading: true });
+    if (!session?.workflowRun?.id) {
+      setPlanPreview({ ...next, error: "No associated workflow run", loading: false });
+      return;
+    }
+    try {
+      const current = await fetchWorkflowRun(session.workflowRun.id);
+      let run = await previewWorkflowRun(session.workflowRun.id, {
+        expectedRevision: current.revision,
+        relativePath: next.path,
+        contentHash: next.hash,
+        rootId: next.rootId,
+      });
+      for (let attempt = 0; attempt < 20 && run.previewPending && !run.lastPreview?.preview; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        run = await fetchWorkflowRun(session.workflowRun.id);
+      }
+      if (run.lastPreview?.relativePath === next.path && typeof run.lastPreview.preview === "string") {
+        setPlanPreview({
+          ...next,
+          content: run.lastPreview.preview,
+          truncated: run.lastPreview.previewTruncated,
+          size: run.lastPreview.size,
+          hash: run.lastPreview.contentHash,
+          loading: false,
+        });
+        setRunDetail(run);
+        return;
+      }
+      setPlanPreview({
+        ...next,
+        error: run.previewError ?? "Preview is not ready",
+        loading: false,
+      });
+    } catch (caught) {
+      setPlanPreview({ ...next, error: requestError(caught, "Plan preview was rejected"), loading: false });
+    }
   }
 
   useEffect(() => {
@@ -757,6 +809,7 @@ export function SessionPage() {
                     {runDetail.progress.sequence.slice(sequencePage * sequencePageSize, (sequencePage + 1) * sequencePageSize).map((item, itemIndex) => (
                       <li key={`${String(item.frame ?? "")}:${String(item.blockId)}:${itemIndex}`}>
                         {String(item.type)} · {String(item.label ?? item.blockId)} · {String(item.status)}
+                        {item.reason ? ` · ${String(item.reason)}` : ""}
                         {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
                       </li>
                     ))}
@@ -802,10 +855,13 @@ export function SessionPage() {
                                   {path}{size}{hash}
                                   <button
                                     type="button"
-                                    onClick={() => setPlanPreview({
+                                    onClick={() => void openPlanPreview({
                                       path,
                                       size: typeof record.size === "number" ? record.size : undefined,
                                       hash: typeof record.contentHash === "string" ? record.contentHash : undefined,
+                                      rootId: typeof (record as { rootId?: unknown }).rootId === "string"
+                                        ? (record as { rootId: string }).rootId
+                                        : undefined,
                                     })}
                                   >
                                     Open plan preview
@@ -825,7 +881,10 @@ export function SessionPage() {
                   <p>{planPreview.path}</p>
                   {planPreview.size != null ? <p>{planPreview.size} bytes</p> : null}
                   {planPreview.hash ? <p>Hash {planPreview.hash.slice(0, 19)}</p> : null}
-                  <p>This bounded preview shows the frozen file identity. File contents stay on the Mac worker.</p>
+                  {planPreview.loading ? <p>Loading bounded plan preview from the Mac worker.</p> : null}
+                  {planPreview.error ? <p>Preview failed: {planPreview.error}</p> : null}
+                  {planPreview.content ? <pre>{planPreview.content}</pre> : null}
+                  {planPreview.truncated ? <p>Preview truncated at the bounded size limit.</p> : null}
                   <button type="button" onClick={() => setPlanPreview(null)}>
                     Close plan preview
                   </button>
@@ -898,6 +957,37 @@ export function SessionPage() {
                 >
                   Resume workflow
                 </button>
+              </div>
+              {session.workflowRun.status === "paused_user" ? (
+                <section className="stack">
+                  <h3>Insert prompt while paused</h3>
+                  <p>This sends one manual prompt at the current safe boundary. Remaining reserved workflow turns keep their order.</p>
+                  <label>
+                    Inserted prompt
+                    <textarea value={insertDraft} onChange={(event) => setInsertDraft(event.target.value)} />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={insertDraft.trim() === ""}
+                    onClick={() => {
+                      const text = insertDraft.trim();
+                      void insertPausedWorkflowRun(session.workflowRun!.id, {
+                        expectedRevision: session.workflowRun!.revision,
+                        text,
+                        clientMessageId: `insert-${Date.now()}`,
+                      })
+                        .then(() => {
+                          setInsertDraft("");
+                          return loadSession(session.id);
+                        })
+                        .catch((caught) => setError(requestError(caught, "Pause-and-insert was rejected")));
+                    }}
+                  >
+                    Insert prompt while paused
+                  </button>
+                </section>
+              ) : null}
+              <div className="row">
                 <button
                   type="button"
                   disabled={["failed", "completed", "cancelled"].includes(session.workflowRun.status)}
@@ -977,10 +1067,11 @@ export function SessionPage() {
                     Plan artifact: {message.artifact.relativePath} · {message.artifact.size} bytes · {message.artifact.contentHash.slice(0, 12)}
                     <button
                       type="button"
-                      onClick={() => setPlanPreview({
+                      onClick={() => void openPlanPreview({
                         path: message.artifact!.relativePath,
                         size: message.artifact!.size,
                         hash: message.artifact!.contentHash,
+                        rootId: message.artifact!.rootId,
                       })}
                     >
                       Open plan preview

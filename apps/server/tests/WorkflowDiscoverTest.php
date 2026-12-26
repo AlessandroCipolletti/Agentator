@@ -224,7 +224,58 @@ foreach (($afterReplay['variables'] ?? []) as $variable) {
 }
 expect($savedReplay === $saved, 'replayed discovery keeps the same frozen membership');
 
-$prompt = $claimFor($session['id']);
+$previewRun = $runs->get($runId) ?? [];
+$previewRequested = $runs->requestPreview($runId, [
+    'expectedRevision' => (int) ($previewRun['revision'] ?? 0),
+    'relativePath' => 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md',
+    'contentHash' => 'sha256:' . str_repeat('a', 64),
+]);
+expect(is_array($previewRequested['previewPending'] ?? null), 'preview request queues a worker command');
+$previewClaim = null;
+$claimedPrompt = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 4) as $command) {
+    if (($command['payload']['sessionId'] ?? '') !== $session['id']) {
+        continue;
+    }
+    if (($command['type'] ?? '') === 'workflow.preview') {
+        $previewClaim = $command;
+    }
+    if (($command['type'] ?? '') === 'workflow.prompt') {
+        $claimedPrompt = $command;
+    }
+}
+expect(is_array($previewClaim), 'worker can claim the bounded preview command');
+$previewAccepted = $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'disc-preview-' . $suffix,
+    'commandId' => $previewClaim['id'],
+    'fencingGeneration' => $previewClaim['fencingGeneration'],
+    'attempt' => $previewClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => [
+        'relativePath' => 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md',
+        'contentHash' => 'sha256:' . str_repeat('a', 64),
+        'size' => 12,
+        'preview' => '# two',
+        'previewTruncated' => false,
+    ],
+    'receipt' => ['executed' => true],
+]);
+expect(($previewAccepted['accepted'] ?? false) === true, 'preview result is accepted');
+$runs->applyPreviewResult((string) $previewClaim['id']);
+$previewed = $runs->get($runId) ?? [];
+expect(($previewed['lastPreview']['preview'] ?? '') === '# two', 'run projection stores the bounded plan preview');
+$unknownPreview = false;
+try {
+    $runs->requestPreview($runId, [
+        'expectedRevision' => (int) ($previewed['revision'] ?? 0),
+        'relativePath' => 'DiscoverRepo/plans/run-abc/steps/missing.plan.md',
+    ]);
+} catch (InvalidArgumentException $error) {
+    $unknownPreview = $error->getMessage() === 'unknown_artifact';
+}
+expect($unknownPreview, 'preview refuses a path that is not a frozen run artifact');
+
+$prompt = is_array($claimedPrompt) ? $claimedPrompt : $claimFor($session['id']);
 expect(is_array($prompt) && ($prompt['type'] ?? '') === 'workflow.prompt', 'later prompt is materialized after discovery');
 expect(($prompt['payload']['attachments'][0]['relativePath'] ?? '') === 'DiscoverRepo/plans/run-abc/steps/02-api.plan.md', 'prompt dispatch attaches the frozen discovered ref');
 expect(($prompt['payload']['attachments'][0]['contentHash'] ?? '') === 'sha256:' . str_repeat('a', 64), 'prompt dispatch keeps the frozen content hash');

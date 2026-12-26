@@ -218,6 +218,10 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(blocks, /label="End"/);
   assert.match(blocks, /literal: 1/);
   assert.match(session, /Open plan preview/);
+  assert.match(session, /Loading bounded plan preview from the Mac worker/);
+  assert.match(session, /Insert prompt while paused/);
+  assert.match(session, /item.reason/);
+  assert.doesNotMatch(session, /File contents stay on the Mac worker/);
   assert.match(session, /Previous sequence page/);
   assert.match(session, /waiting_dynamic/);
 });

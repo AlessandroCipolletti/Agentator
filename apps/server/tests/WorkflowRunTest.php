@@ -468,6 +468,75 @@ try {
 expect($secondAnswer, 'a second approval answer is rejected');
 $runs->cancel($pauseId, ['expectedRevision' => ($runs->get($pauseId)['revision'] ?? 0)]);
 
+$insertDef = $publish('WFRUN insert ' . $suffix, json_decode((string) file_get_contents(dirname($root, 2) . '/packages/contracts/fixtures/workflows/valid-three-prompt.json'), true));
+$insertSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run insert ' . $suffix]);
+$insertStart = $runs->start($insertSession, $startInput($insertSession, $insertDef, 'insert fixture', 'insert-start-' . $suffix));
+$insertRunId = (string) ($insertStart['run']['id'] ?? '');
+$runs->completeFixturePrompt($insertRunId, 'first insert prompt');
+$insertPaused = $runs->pause($insertRunId, ['expectedRevision' => ($runs->get($insertRunId)['revision'] ?? 0)]);
+expect(($insertPaused['status'] ?? '') === 'paused_user', 'pause before insert persists paused_user');
+$inserted = $runs->insertPaused($insertRunId, [
+    'expectedRevision' => (int) ($insertPaused['revision'] ?? 0),
+    'text' => 'Inserted while paused',
+    'clientMessageId' => 'insert-' . $suffix,
+]);
+expect(($inserted['status'] ?? '') === 'paused_user', 'pause-and-insert keeps the run paused');
+$insertClaim = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 4) as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $insertSession['id'] && ($command['type'] ?? '') === 'session.turn') {
+        $insertClaim = $command;
+        break;
+    }
+}
+expect(is_array($insertClaim) && (($insertClaim['payload']['pauseAndInsert'] ?? false) === true), 'paused insert materializes one immediate manual turn');
+$insertEvent = $queue->acceptEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'insert-ok-' . $suffix,
+    'commandId' => $insertClaim['id'],
+    'fencingGeneration' => $insertClaim['fencingGeneration'],
+    'attempt' => $insertClaim['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'inserted reply', 'terminal' => 'succeeded'],
+    'receipt' => ['executed' => true],
+]);
+expect(($insertEvent['accepted'] ?? false) === true, 'inserted turn result is accepted');
+$turns->applyAcceptedEvent((string) $insertClaim['id'], [
+    'eventId' => 'insert-ok-' . $suffix,
+    'commandId' => $insertClaim['id'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'inserted reply', 'terminal' => 'succeeded'],
+]);
+$afterInsert = $runs->get($insertRunId) ?? [];
+expect(($afterInsert['status'] ?? '') === 'paused_user', 'run stays paused after the inserted turn finishes');
+$insertSessionState = $pdo->prepare('SELECT state FROM sessions WHERE id = :id');
+$insertSessionState->execute(['id' => $insertSession['id']]);
+expect($insertSessionState->fetchColumn() === 'paused', 'session returns to paused after pause-and-insert');
+$laterPrompts = (int) $pdo->query("SELECT COUNT(*) FROM commands WHERE session_id = " . $pdo->quote($insertSession['id']) . " AND type = 'workflow.prompt' AND status = 'queued'")->fetchColumn();
+expect($laterPrompts === 1, 'pause-and-insert does not dispatch the next reserved workflow prompt');
+$insertHttp = $restart->handle(
+    'POST',
+    '/api/v1/workflow-runs/' . $insertRunId . '/insert',
+    array_merge($httpHeaders, ['Idempotency-Key' => 'insert-http-' . $suffix]),
+    json_encode([
+        'expectedRevision' => (int) ($afterInsert['revision'] ?? 0),
+        'text' => 'Second insert',
+        'clientMessageId' => 'insert-http-' . $suffix,
+    ], JSON_UNESCAPED_SLASHES) ?: '{}',
+);
+expect($insertHttp->status === 200 && ($insertHttp->payload['data']['status'] ?? '') === 'paused_user', 'HTTP pause-and-insert stays on the paused run');
+$runs->cancel($insertRunId, ['expectedRevision' => ($runs->get($insertRunId)['revision'] ?? 0)]);
+
+$staleSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run stale ' . $suffix]);
+$staleStart = $runs->start($staleSession, $startInput($staleSession, $insertDef, 'stale fixture', 'stale-' . $suffix));
+$staleRunId = (string) ($staleStart['run']['id'] ?? '');
+$runs->completeFixturePrompt($staleRunId, 'one');
+$runs->completeFixturePrompt($staleRunId, 'two');
+$runs->completeFixturePrompt($staleRunId, 'three');
+$pdo->prepare("UPDATE sessions SET state = 'failed' WHERE id = :id")->execute(['id' => $staleSession['id']]);
+$turns->reconcileStoredState($staleSession['id']);
+$staleState = $pdo->prepare('SELECT state FROM sessions WHERE id = :id');
+$staleState->execute(['id' => $staleSession['id']]);
+expect($staleState->fetchColumn() === 'idle', 'completed workflow session returns idle when stored state is stale failed');
+
 $busySession = $sessions->create($workspaceId, $workerId, ['title' => 'Run I ' . $suffix]);
 $busyStart = $runs->start($busySession, $startInput($busySession, $sequenceDef, 'busy run', 'busy-' . $suffix));
 $busyConflict = false;

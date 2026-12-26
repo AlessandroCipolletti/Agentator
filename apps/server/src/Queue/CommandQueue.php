@@ -9,8 +9,8 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt', 'workflow.discover'];
-    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo'];
     public const NATIVE_TURN_TYPES = ['session.turn', 'workflow.prompt'];
     public const LEASE_SECONDS = 30;
 
@@ -98,7 +98,7 @@ final class CommandQueue
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
-                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workspace.create_folder', 'workspace.clone_repo')
+                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
                  LIMIT 40
@@ -128,6 +128,8 @@ final class CommandQueue
                 } elseif ($otherClaims >= 2) {
                     continue;
                 } elseif ((string) $row['type'] === 'workflow.discover' && !$this->workflowDiscoverClaimable($row)) {
+                    continue;
+                } elseif ((string) $row['type'] === 'workflow.preview' && !$this->workflowPreviewClaimable($row)) {
                     continue;
                 }
                 $fence = (int) $row['fencing_generation'] + 1;
@@ -540,6 +542,19 @@ final class CommandQueue
         return is_string($status) && in_array($status, ['queued', 'running', 'recovering'], true);
     }
 
+    /** @param array<string, mixed> $command */
+    private function workflowPreviewClaimable(array $command): bool
+    {
+        $payload = json_decode((string) ($command['payload'] ?? '{}'), true);
+        $runId = is_array($payload) && isset($payload['runId']) && is_string($payload['runId']) ? $payload['runId'] : '';
+        if ($runId === '') {
+            return false;
+        }
+        $statement = $this->pdo->prepare('SELECT id FROM workflow_runs WHERE id = :id LIMIT 1');
+        $statement->execute(['id' => $runId]);
+        return is_string($statement->fetchColumn());
+    }
+
     /** @return array<string, mixed>|null */
     public function find(string $id): ?array
     {
@@ -577,7 +592,7 @@ final class CommandQueue
     private function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy', 'preview', 'previewTruncated', 'contentHash', 'size', 'relativePath', 'rootId'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }
@@ -599,6 +614,9 @@ final class CommandQueue
         }
         if (isset($clean['text']) && is_string($clean['text'])) {
             $clean['text'] = substr($clean['text'], 0, 8000);
+        }
+        if (isset($clean['preview']) && is_string($clean['preview'])) {
+            $clean['preview'] = substr($clean['preview'], 0, 24000);
         }
         if (isset($clean['gitSummary'])) {
             $clean['gitSummary'] = $this->boundGitSummary($clean['gitSummary']);

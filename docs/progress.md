@@ -2909,3 +2909,74 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 24 until the owner accepts this control-pass receipt.
 
+## Steps 20–23 combined control pass — 2026-12-26
+
+Owner request: verify that every MUST in the Step 20, 21, 22, and 23 plans was implemented, then improve and complete remaining in-scope gaps. Step 24 was not started. No commit was made. Auto Plan was not seeded. Browser tests were not run, by owner request. The unauthorized 38-turn paid native workflow was not run.
+
+### Scope checked
+
+Plans read in full: `20-workflow-run-control-acceptance.plan.md`, `21-file-discovery-and-attachments.plan.md`, `22-variables-loops-and-conditions.plan.md`, `23-nested-workflow-ui-acceptance.plan.md`. Previous Step 20–23 receipts remain the first-pass evidence. This pass re-checked the live code, tests, and remaining MUST gaps.
+
+### Gaps closed in this pass
+
+- Bounded plan preview now returns file contents. `POST /api/v1/workflow-runs/:id/preview` queues a durable `workflow.preview` command. The worker reads the frozen path inside the approved workspace, checks the frozen hash, and returns a preview capped at 24000 bytes. Conversation shows that body. PHP does not glob or read the Mac filesystem. Unknown paths, traversal, symlink, hash mismatch, and oversize files fail visibly.
+- Skipped sequence items now include `branch_not_taken`. Conversation prints that reason next to the skipped status.
+- Optional pause-and-insert is implemented. `POST /api/v1/workflow-runs/:id/insert` works only while the run is `paused_user` and no turn is in flight. It sends one manual prompt at that safe boundary, writes an audit event, keeps the remaining reserved workflow turns in order, and leaves the run paused.
+- A completed workflow session that was left `failed` after a later successful run now returns `idle` on conversation load. Live sessions `4a677ae4-2ca8-40ec-a655-40e8bc6cb13b` and `c83c0cbd-8bba-4c04-8203-dec443a06a69` were reconciled from `failed` to `idle`.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| Step 20 run detail, pause/resume/cancel, approvals, pinned version | PASS | Existing run-control tests still pass, including HTTP pause/resume/cancel replay and 409, pinned v1 after publish, and no next turn after cancel. |
+| Step 20 session idle when no queued work remains | PASS | `TurnService::reconcileStoredState` repairs a stale `failed` session after a completed run. PHP test: completed workflow session returns idle when stored state is stale failed. |
+| Step 20 skipped blocks and reason | PASS | Loop test: sequence projection includes the skipped branch reason. |
+| Step 20 pause-and-insert at a safe boundary | PASS | PHP tests: pause-and-insert keeps the run paused, materializes one immediate manual turn, does not dispatch the next reserved workflow prompt, and HTTP insert stays on the paused run. |
+| Step 21 discovery, frozen refs, fail/ask, expected artifacts | PASS | Discover tests still pass, including natural `01/02/10` order, replay idempotency, ask-policy mismatch, and no silent substitution. |
+| Step 21 bounded remote plan preview | PASS | Worker test reads preview contents and rejects traversal or hash mismatch. Discover test stores `# two` on the run projection and refuses a path that is not a frozen artifact. Unauthenticated preview POST returns 401. |
+| Step 22 nested loops, every-N, caps, N=0/1/4/5/10 | PASS | Loop tests still pass, including 30 loop turns at N=10, every-4 at 4 and 8, skipped branches, and no hardcoded 38/40 runtime counts. |
+| Step 23 nested UI, skipped branches, pagination, copy, run navigation | PASS | Source and web tests cover skipped reason, bounded preview loading, pause-and-insert, sequence pagination, and copy prompt/result. Browser click-through was not run. |
+| A13 no Auto Plan seed | PASS | Live Auto Plan count is 0. Fresh migrate still inserts zero workflow rows. |
+| A14 fixture N=10 counts | PASS | Existing loop tests still record 30 loop turns and reviews at 4 and 8. |
+| A15 missing/zero items and changed plan | PASS | Existing discover and loop tests still fail empty required discovery and pause a changed attachment without substitution. |
+| A11 / A16 partial | PASS | Prior receipts remain the recorded evidence. This pass did not reopen a browser. |
+| Schema and runtime | PASS | Live schema is `20261226_0015_interaction_command_scope`. No new migration. |
+| Browser tests | NOT APPLICABLE | Not run, by owner request. |
+| Exhaustive paid 38-turn native run | NOT APPLICABLE | Not authorized. Not run. |
+
+### Commands
+
+- `php -l` on the changed PHP files — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 17, web 18, worker 60. PHP suite, smoke, auth e2e, worker e2e, turns e2e, and secret scan passed.
+- `pnpm build` — PASS
+- Unauthenticated `GET /api/v1/workflow-runs/:id` and `POST /api/v1/workflow-runs/:id/preview` — 401
+- PHP health on `8200` — 200
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace` at epoch 54. Vite `5190` was restarted.
+
+### Limitations
+
+- Native transport still attaches one file. A last-N list of more than one ref pauses `attachment_unsupported`. Multiple ACP `resource_link` attachments remain unproven.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Crash journal and fence recovery remain Step 24. Worker restart still loses the live ACP callback.
+- Quota and worker-offline pause classes remain later-step handling.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: dollar billed amount is unknown.
+- Auth e2e rotates local browser sessions.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks (owner request)
+- Exhaustive paid 38-turn native Grok workflow (not authorized)
+- Physical iPhone UI
+- Production host checks
+- Full A11–A17 regression (Step 26)
+- Web Push delivery (Step 29)
+- Crash journal, lease fencing, and dispatch reconciliation (Step 24)
+
+### Next
+
+Wait for the owner. Do not start Step 24 until the owner accepts this combined Steps 20–23 control-pass receipt.
+
