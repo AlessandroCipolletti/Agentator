@@ -138,6 +138,9 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /native:/);
   assert.match(session, /workflow/);
   assert.match(session, /Start workflow/);
+  assert.match(session, /workflow prompt/);
+  assert.match(session, /block \$\{message\.blockId\}/);
+  assert.match(session, /Attachments:/);
   assert.match(session, /entityType === "workflow"/);
   assert.match(session, /chooseSeqRef/);
   assert.match(editor, /Reload workflow/);

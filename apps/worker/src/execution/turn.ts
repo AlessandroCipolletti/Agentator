@@ -13,6 +13,7 @@ import {
 } from "../provider/types.js";
 import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
+import { attachmentRefsFromPayload, validateAttachmentRefs } from "./attachments.js";
 import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 
 export type ProductionTurnResult = {
@@ -187,12 +188,21 @@ export async function runProductionTurn(options: {
     }
     const events: NormalizedAgentEvent[] = [];
     let nativeFileRef: string | null = null;
-    if (typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== "") {
-      try {
-        nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, options.payload.nativeFileRef)}`;
-      } catch {
-        return fail(options, started, "native_file_ref_invalid", false, native.nativeSessionId, settleGit());
+    try {
+      const refs = attachmentRefsFromPayload(options.payload);
+      const validated = validateAttachmentRefs(options.workspaceRoot, refs);
+      const requested = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
+        ? options.payload.nativeFileRef
+        : validated;
+      if (typeof requested === "string" && requested !== "") {
+        nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, requested)}`;
       }
+      if (refs.length > 0 && nativeFileRef === null) {
+        return fail(options, started, "attachment_unsupported", false, native.nativeSessionId, settleGit());
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "attachment_unresolved";
+      return fail(options, started, message, false, native.nativeSessionId, settleGit());
     }
     for await (const event of adapter.sendTurn(native, {
       appSessionId: sessionId,

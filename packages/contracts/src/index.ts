@@ -431,6 +431,14 @@ export type TranscriptMessage = {
   modelSpeed?: string | null;
   modelEffort?: string | null;
   artifact?: PlanArtifactRef | null;
+  attachmentRefs?: Array<{
+    rootId?: string;
+    relativePath: string;
+    basename?: string;
+    contentHash?: string;
+    size?: number;
+  }>;
+  blockId?: string | null;
 };
 
 export type PlanArtifactRef = {

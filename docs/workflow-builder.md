@@ -2,7 +2,7 @@
 
 Workflows are user-created, database-backed programs of sequential blocks. There are zero preinstalled custom workflow definitions. Auto Plan is not a built-in workflow, seed record, reserved mode, hardcoded prompt chain, or special execution path. The owner will create Auto Plan through the generic builder after the editor exists. Tests may create temporary definitions. Production starts empty.
 
-Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Definitions are still not executed. The interpreter is Step 18.
+Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Step 18 adds the durable interpreter and run creation. Step 19 resolves prompt templates and dispatches one native turn at a time.
 
 ## Schema version 1
 
@@ -121,4 +121,4 @@ Save draft and Publish call `PATCH` with `expectedRevision`. A stale save shows 
 
 The dry-run panel validates through `POST /workflows/validate` and shows the nested static sequence. Sample inputs and sample results may be entered. Unknown loop totals are labeled estimates. Preview does not start execution. Export downloads the current draft or a selected published version.
 
-The composer lists genuine native modes and enabled published workflows. Selection values stay distinct: `native:agent` versus `workflow:<definitionId>:<version>`, even if labels collide. Selecting a workflow opens the declared inputs and defaults. Start stays disabled. The page states that execution is unavailable until the interpreter exists. Native send continues to work. No run is created and no progress is simulated.
+The composer lists genuine native modes and enabled published workflows. Selection values stay distinct: `native:agent` versus `workflow:<definitionId>:<version>`, even if labels collide. Selecting a workflow opens the declared inputs and defaults. Start pins the published version, stores the original user message once, and creates one durable run. Known serial prompt blocks are persisted as queued block runs, then resolved one at a time before dispatch. Each generated prompt appears as a distinct ordered message labeled with the block identity, resolved text, effective model, effective native mode, and any resolved attachment refs. Manual follow-ups receive sequence numbers after that reserved workflow segment. Timeout and retry settings are stored on the materialized job. Native waits stay indefinite, and an uncertain or failed turn is not retried automatically. Deferred `discover_files`, `for_each`, and `if` programs keep Start disabled and fail closed. Native send continues to work.

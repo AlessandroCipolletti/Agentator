@@ -2239,3 +2239,121 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite,
 
 Wait for the owner. Do not start Step 19 until the owner accepts this receipt.
 
+## Step 19 — Serial prompt materialization and real agent dispatch
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: PHP template resolution, per-turn native mode/model, attachment-ref validation, durable `workflow.prompt` materialization, serial native dispatch to the same Grok session, FIFO reservation against manual messages, failure/uncertainty/cancel/Git-assertion blocking, and a real 3-prompt Grok run.  
+Out of scope and not started: Step 20 run-control acceptance, `discover_files`, full expression/loop/condition runtime, nested loop UI, crash-safe dispatch reconciliation.
+
+PASS here means the Step 19 exit gate was met with recorded limitations. It does not mean Step 20 run-control UI is complete.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Template resolution | PASS | Built-ins interpolate. User text containing `{{notAVar}}` is preserved literally. Unknown paths and oversized resolved prompts are rejected before a dispatchable command exists. |
+| Durable materialization | PASS | Each reached prompt creates one block run, one visible message, one turn, and one claimable `workflow.prompt` command. Repeated ticks do not create a second command for the same execution key. Schema version is 14. |
+| Serial fake dispatch | PASS | Three serial fake prompts complete in one session. The second prompt is not claimable until the first succeeds. Duplicate worker events do not advance twice. No extra `session.turn` is enqueued. |
+| Failure and assertions | PASS | Failed, uncertain, cancelled, and unmet Git-assertion fixtures leave later prompts unsent. Provider success without a receipt stays blocked. A recognized Git no-op satisfies the assertion. Interaction mid-turn holds the queue. |
+| Model and FIFO | PASS | Unapproved model override is a capability error with no silent fallback. A manual message during an active run stays behind the reserved workflow segment and is released after the run ends. Idempotent start replay returns the original ids; conflicting payload hash is rejected. |
+| Real 3-prompt Grok run | PASS | Session `e767ca79-eb59-4180-aff9-95f6998abbba` ran definition `05a0db5e-c2e6-48ee-9ff0-17c420513c8e` v1 on project `Step 14 RepoC only`. Run `3766ea20-bc94-410f-8fa8-0a818e91e2fd` completed at cursor 3. Original message `Keep this original prompt once.` appeared once. Three generated prompts ran as distinct `workflow.prompt` turns with model `grok-4.7` and mode `agent`. Assistant replies were `STEP19_TOKEN_ALPHA`, `STEP19_TOKEN_ALPHA STEP19_TOKEN_BETA`, and `STEP19_TOKEN_GAMMA STEP19_TOKEN_ALPHA`. All three turns share native session `cf52a7a4-c2ac-4bed-a9b6-7a2287c9e29e`. RepoC Git receipt was `no-op` success. Usage was recorded; `billedAmount` was null. |
+| Browser start and follow-up | PASS | Session `Step 19 browser start` (`d90f51f7-7b92-49e5-be55-4b5db484f949`) started the same published workflow from the composer. Original `Browser start original prompt once.` appeared once. Generated prompts appeared as distinct ordered messages with Model and Mode. A later native follow-up `Queued behind active workflow.` stayed queued while the run was active. After cancel, later workflow prompts stayed unsent and the held follow-up was released. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+| Scope and credentials | PASS | Both live sessions stayed on project RepoC. Native session ids stayed bound for the run. No Auto Plan definition was seeded. |
+| Delegation | PASS | Launch still uses `--no-leader`. No separate disable-subagent flag is exposed. Agentator does not spawn workflow subagents and does not claim control the provider does not expose. |
+
+### Commands
+
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `pnpm --filter @agentator/worker test` — PASS, 50 tests
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 50. PHP Foundation/WorkflowRun/WorkflowDispatch and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Live Grok 3-prompt run against PHP `8200` and the ACP worker on `/Users/cippo/agentator-step14-fixtures/workspace`
+- Browser checks on `http://localhost:5190`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted at epoch 31 against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Run-control UI polish and pause/resume/cancel product acceptance remain Step 20.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Crash-safe dispatch reconciliation is Step 24. Product uploads remain Step 30. `GET /api/v1/worker/attachments/:id` fail-closes 404. More than one required attachment fails `attachment_unsupported` because native transport currently attaches one file ref.
+- No separate disable-subagent flag exists; only `--no-leader` is launched.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+
+### Next
+
+Wait for the owner. Do not start Step 20 until the owner accepts this receipt.
+
+## Step 19 control pass — Serial prompt materialization and real agent dispatch
+
+**Result: PASS**
+
+Date: 2026-12-26  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope: closed remaining in-scope dispatch, FIFO, transcript, and cleanup gaps. Step 20 was not started.
+
+The first pass already had a real 3-prompt Grok run. This pass found that known serial prompts were not persisted up front, and a manual follow-up could take a transcript sequence between generated prompts. Those gaps are closed. Generated messages now also show block identity. Timeout and retry settings are stored on the materialized job. Dispatch tests clean up their temporary definitions.
+
+### What was verified
+
+| Check | Result | Evidence |
+|---|---|---|
+| Known serial prompts | PASS | Start persists one queued `workflow_block_runs` row per known top-level prompt. Only the current prompt is materialized as a claimable command. Repeated ticks do not create a second command. |
+| Reserved FIFO sequences | PASS | Workflow prompts and assistant replies consume the reserved segment. A manual message during an active run receives a later sequence and stays unclaimable until the run ends. |
+| Transcript labels | PASS | Session `d90f51f7-7b92-49e5-be55-4b5db484f949` shows the original `Browser start original prompt once.` once. Generated prompts appear as `workflow prompt · block p1/p2/p3` with Model `grok-4.7` and Mode `agent`. |
+| Assertions and retry | PASS | Empty acceptance and invalid JSON stay blocked. Unset retry policy stays at zero attempts. Uncertain and failed turns are not retried automatically. |
+| Duplicate dispatch | PASS | Duplicate worker events do not advance twice. A finished journal receipt stays bound to the original command. |
+| Composer cleanup | PASS | Dispatch tests delete temporary `WFDISP` definitions. The Mode list no longer shows leftover test workflows. Selects kept `appearance: none`, `padding-right: 40px`, and the inset chevron. |
+| Real 3-prompt Grok run | PASS | First-pass live evidence remains: session `e767ca79-eb59-4180-aff9-95f6998abbba`, run `3766ea20-bc94-410f-8fa8-0a818e91e2fd`, same native session `cf52a7a4-c2ac-4bed-a9b6-7a2287c9e29e`. This control pass did not start another live Grok run. |
+
+### Commands
+
+- `php apps/server/tests/WorkflowDispatchTest.php` — PASS
+- `php apps/server/tests/WorkflowRunTest.php` — PASS
+- `pnpm lint` — PASS
+- `pnpm typecheck` — PASS
+- `pnpm test` — PASS. Contracts 16, web 17, worker 51. PHP Foundation/WorkflowRun/WorkflowDispatch and e2e smoke/auth/worker/turns/secret-scan succeeded.
+- `pnpm build` — PASS
+- Browser checks on `http://localhost:5190/conversation/d90f51f7-7b92-49e5-be55-4b5db484f949`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite, then restarted. PHP health returned 200. The fixture worker restarted against `/Users/cippo/agentator-step14-fixtures/workspace`.
+
+### Limitations
+
+- Run-control UI polish and pause/resume/cancel product acceptance remain Step 20.
+- `discover_files` execution is Step 21. Full expression/loop/condition runtime is Step 22. Nested loop UI is Step 23.
+- Crash-safe dispatch reconciliation is Step 24. Product uploads remain Step 30. `GET /api/v1/worker/attachments/:id` fail-closes 404. More than one required attachment fails `attachment_unsupported` because native transport currently attaches one file ref.
+- Prompt `timeoutMs` is stored on the job. Native waits remain indefinite, so this step does not cancel a waiting turn when a timeout elapses.
+- No separate disable-subagent flag exists; only `--no-leader` is launched.
+- Quota and worker-offline pause classes exist as status values and are not fully handled in this step.
+- Optional `assert`, `stop`, `sequence`, and `repeat` blocks were not added.
+- Speed and effort overrides stay hidden because the installed runtime does not expose them.
+- Physical iPhone was not used.
+- Remaining earlier limitations still apply: Web Push is Step 29; worker restart still loses the live ACP callback; crash recovery is Steps 24–25; dollar billed amount is unknown.
+
+### Tests not run
+
+- Nested loop runtime and nested run UI (Steps 21–23)
+- Physical iPhone UI
+- Production host checks
+- A second live 3-prompt Grok run after the control-pass repairs
+
+### Next
+
+Wait for the owner. Do not start Step 20 until the owner accepts this receipt.
+

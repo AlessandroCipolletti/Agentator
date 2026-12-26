@@ -112,11 +112,8 @@ final class TurnService
             if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
                 throw new \RuntimeException('conflict');
             }
-            $sequenceStatement = $this->pdo->prepare(
-                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
-            );
-            $sequenceStatement->execute(['session_id' => $session['id']]);
-            $sequence = (int) $sequenceStatement->fetchColumn();
+            $held = $this->activeWorkflowRunId((string) $session['id']) !== null;
+            $sequence = $this->allocateMessageSequence((string) $session['id'], $held);
             $insertMessage = $this->pdo->prepare(
                 'INSERT INTO messages
                  (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
@@ -154,7 +151,6 @@ final class TurnService
                 'catalogue_revision' => $catalogueRevision,
                 'status' => 'queued',
             ]);
-            $held = $this->activeWorkflowRunId((string) $session['id']) !== null;
             if (!$held) {
                 $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
                 $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
@@ -245,7 +241,7 @@ final class TurnService
         $after = isset($query['after']) ? (int) $query['after'] : 0;
         $statement = $this->pdo->prepare(
             'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text,
-                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json
+                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json, t.block_execution_key
              FROM messages m
              LEFT JOIN turns t ON t.id = m.turn_id
              WHERE m.session_id = :session_id AND m.sequence > :after
@@ -420,7 +416,7 @@ final class TurnService
         $command = $this->pdo->prepare('SELECT * FROM commands WHERE id = :id');
         $command->execute(['id' => $commandId]);
         $row = $command->fetch();
-        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+        if (!is_array($row) || !in_array((string) $row['type'], ['session.turn', 'workflow.prompt'], true) || !is_string($row['turn_id'])) {
             return;
         }
         $turn = $this->turnRow((string) $row['turn_id']);
@@ -483,11 +479,11 @@ final class TurnService
             }
             $owner = $this->pdo->prepare('UPDATE messages SET final_status = :final_status WHERE id = :id');
             $owner->execute(['final_status' => $turnStatus, 'id' => $turn['message_id']]);
-            $sequenceStatement = $this->pdo->prepare(
-                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
+            $sequence = $this->allocateMessageSequence(
+                (string) $turn['session_id'],
+                false,
+                is_string($turn['run_id'] ?? null) && $turn['run_id'] !== ''
             );
-            $sequenceStatement->execute(['session_id' => $turn['session_id']]);
-            $sequence = (int) $sequenceStatement->fetchColumn();
             $assistant = $this->pdo->prepare(
                 'INSERT INTO messages
                  (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
@@ -539,7 +535,7 @@ final class TurnService
         $command = $this->pdo->prepare('SELECT turn_id, type FROM commands WHERE id = :id');
         $command->execute(['id' => $commandId]);
         $row = $command->fetch();
-        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+        if (!is_array($row) || !in_array((string) $row['type'], ['session.turn', 'workflow.prompt'], true) || !is_string($row['turn_id'])) {
             return;
         }
         $update = $this->pdo->prepare(
@@ -558,7 +554,7 @@ final class TurnService
         $command = $this->pdo->prepare('SELECT turn_id, type FROM commands WHERE id = :id');
         $command->execute(['id' => $commandId]);
         $row = $command->fetch();
-        if (!is_array($row) || (string) $row['type'] !== 'session.turn' || !is_string($row['turn_id'])) {
+        if (!is_array($row) || !in_array((string) $row['type'], ['session.turn', 'workflow.prompt'], true) || !is_string($row['turn_id'])) {
             return;
         }
         $update = $this->pdo->prepare(
@@ -917,7 +913,7 @@ final class TurnService
     {
         $statement = $this->pdo->prepare(
             'SELECT m.*, t.duration_ms, t.error_summary, t.usage_json, t.status AS turn_status, t.result_text,
-                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json
+                    t.mode AS turn_mode, t.model_id, t.model_speed, t.model_effort, t.artifact_json, t.block_execution_key
              FROM messages m
              LEFT JOIN turns t ON t.id = m.turn_id
              WHERE m.id = :id'
@@ -959,7 +955,37 @@ final class TurnService
             'modelSpeed' => $row['model_speed'] ?? null,
             'modelEffort' => $row['model_effort'] ?? null,
             'artifact' => isset($row['artifact_json']) ? (json_decode((string) $row['artifact_json'], true) ?: null) : null,
+            'attachmentRefs' => $this->decodeAttachmentRefs($row['attachment_refs'] ?? null),
+            'blockId' => $this->blockIdFromExecutionKey($row['block_execution_key'] ?? null),
         ];
+    }
+
+    private function blockIdFromExecutionKey(mixed $key): ?string
+    {
+        if (!is_string($key) || $key === '') {
+            return null;
+        }
+        $parts = explode(':', $key);
+        return count($parts) >= 3 && $parts[1] !== '' ? $parts[1] : null;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function decodeAttachmentRefs(mixed $raw): array
+    {
+        if (!is_string($raw) || $raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $refs = [];
+        foreach ($decoded as $item) {
+            if (is_array($item)) {
+                $refs[] = $item;
+            }
+        }
+        return $refs;
     }
 
     /** @param array<string, mixed> $row */
@@ -986,6 +1012,46 @@ final class TurnService
             'commandId' => $row['command_id'] ?? null,
             'commandStatus' => $row['command_status'] ?? null,
         ];
+    }
+
+    public function allocateMessageSequence(string $sessionId, bool $heldManual = false, bool $workflowOwned = false): int
+    {
+        $maxStatement = $this->pdo->prepare(
+            'SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE session_id = :session_id'
+        );
+        $maxStatement->execute(['session_id' => $sessionId]);
+        $max = (int) $maxStatement->fetchColumn();
+        $runStatement = $this->pdo->prepare(
+            "SELECT id, cursor_json FROM workflow_runs
+             WHERE session_id = :session_id AND status NOT IN ('failed', 'completed', 'cancelled')
+             LIMIT 1 FOR UPDATE"
+        );
+        $runStatement->execute(['session_id' => $sessionId]);
+        $run = $runStatement->fetch();
+        if (!is_array($run)) {
+            return $max + 1;
+        }
+        $cursor = json_decode((string) ($run['cursor_json'] ?? '{}'), true);
+        if (!is_array($cursor)) {
+            $cursor = [];
+        }
+        $reservedUntil = (int) ($cursor['reservedUntil'] ?? 0);
+        $nextReserved = (int) ($cursor['nextReserved'] ?? 0);
+        if ($heldManual) {
+            return max($max, $reservedUntil) + 1;
+        }
+        if (!$workflowOwned || $nextReserved < 1) {
+            return $max + 1;
+        }
+        $cursor['nextReserved'] = $nextReserved + 1;
+        $update = $this->pdo->prepare(
+            'UPDATE workflow_runs SET cursor_json = :cursor_json, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+        );
+        $update->execute([
+            'cursor_json' => json_encode($cursor, JSON_UNESCAPED_SLASHES),
+            'id' => $run['id'],
+        ]);
+        return $nextReserved;
     }
 
     private function activeWorkflowRunId(string $sessionId): ?string
@@ -1118,7 +1184,7 @@ final class TurnService
     {
         $statement = $this->pdo->prepare(
             "SELECT result_json FROM commands
-             WHERE session_id = :session_id AND type = 'session.turn' AND result_json IS NOT NULL
+             WHERE session_id = :session_id AND type IN ('session.turn', 'workflow.prompt') AND result_json IS NOT NULL
              ORDER BY sequence DESC LIMIT 20"
         );
         $statement->execute(['session_id' => $sessionId]);

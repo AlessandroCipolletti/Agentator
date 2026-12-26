@@ -72,7 +72,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261226_0013_workflow_runs', 'workflow run migration applied');
+    expect($migrator->currentVersion() === '20261226_0014_workflow_dispatch', 'workflow dispatch migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');

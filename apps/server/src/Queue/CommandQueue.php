@@ -10,7 +10,8 @@ use PDO;
 final class CommandQueue
 {
     public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt'];
-    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const NATIVE_TURN_TYPES = ['session.turn', 'workflow.prompt'];
     public const LEASE_SECONDS = 30;
 
     public function __construct(private PDO $pdo, private ChangeLog $changes)
@@ -97,7 +98,7 @@ final class CommandQueue
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
-                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workspace.create_folder', 'workspace.clone_repo')
+                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workspace.create_folder', 'workspace.clone_repo')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
                  LIMIT 40
@@ -112,7 +113,7 @@ final class CommandQueue
                 if (!is_array($row)) {
                     continue;
                 }
-                if ((string) $row['type'] === 'session.turn') {
+                if ($this->isNativeTurnType((string) $row['type'])) {
                     if ($sessionClaims >= $limit) {
                         continue;
                     }
@@ -146,7 +147,7 @@ final class CommandQueue
                     continue;
                 }
                 $this->changes->append('command', (string) $fresh['id'], (int) $fresh['revision'], 'claimed');
-                if ((string) $fresh['type'] === 'session.turn' && is_string($fresh['turn_id'] ?? null)) {
+                if ($this->isNativeTurnType((string) $fresh['type']) && is_string($fresh['turn_id'] ?? null)) {
                     $turnUpdate = $this->pdo->prepare(
                         "UPDATE turns SET status = 'running', started_at = COALESCE(started_at, UTC_TIMESTAMP()),
                              revision = revision + 1, updated_at = UTC_TIMESTAMP()
@@ -162,7 +163,7 @@ final class CommandQueue
                 $public = $this->publicCommand($fresh);
                 $public['epoch'] = $epoch;
                 $claimed[] = $public;
-                if ((string) $fresh['type'] === 'session.turn') {
+                if ($this->isNativeTurnType((string) $fresh['type'])) {
                     $sessionClaims++;
                 } else {
                     $otherClaims++;
@@ -479,6 +480,11 @@ final class CommandQueue
         }
     }
 
+    public function isNativeTurnType(string $type): bool
+    {
+        return in_array($type, self::NATIVE_TURN_TYPES, true);
+    }
+
     private function sessionTurnClaimable(string $sessionId): bool
     {
         $session = $this->pdo->prepare('SELECT state, archived_at FROM sessions WHERE id = :id');
@@ -489,7 +495,7 @@ final class CommandQueue
         }
         $active = $this->pdo->prepare(
             "SELECT 1 FROM commands
-             WHERE session_id = :session_id AND type = 'session.turn' AND status IN ('claimed', 'running')
+             WHERE session_id = :session_id AND type IN ('session.turn', 'workflow.prompt') AND status IN ('claimed', 'running')
              LIMIT 1"
         );
         $active->execute(['session_id' => $sessionId]);

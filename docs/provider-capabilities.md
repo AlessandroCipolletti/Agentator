@@ -186,6 +186,7 @@ The production worker now launches the signed-off ACP stdio transport. Fixture r
 |---|---|
 | Adapter version | Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`). Auto-update disabled with `--no-auto-update` and `GROK_DISABLE_AUTOUPDATER=1`. |
 | Transport ADR | ACP stdio, `docs/adr/transport-feasibility.md`. Launch: `grok --no-auto-update --no-memory --disable-web-search --model grok-4.7 --permission-mode default\|plan --sandbox <profile> --trust agent --no-leader stdio`. |
+| Delegation / subagents | The signed-off launch uses `--no-leader`. No separate disable-subagent or disable-delegation flag was exposed by the installed runtime. Agentator does not spawn workflow subagents and does not claim control over any internal provider tools the runtime may still run. |
 | Auth | Cached Grok Build login. Journal auth identity ref `cached-grok-login`. `XAI_API_KEY` unset. |
 | Native context | Adapter probe session `f3c07ed0-76ca-42d3-af6e-2be7ed4f8460` kept `STEP09_TOKEN_ALPHA` across idle resume. Product e2e session `c365a949-0445-469c-9a02-ca5371e16fac` kept the same token. Browser session `b453727c-14ae-44da-b8c3-8d239684f09c` restored `STEP09_BROWSER_OK` after a worker restart. The worker sends only the new owner prompt. |
 | Fresh session | Product e2e new session replied `CLEAN_SESSION` and did not contain `STEP09_TOKEN_ALPHA`. |

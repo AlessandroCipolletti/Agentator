@@ -733,12 +733,19 @@ export function SessionPage() {
                 <p>
                   #{message.sequence} {message.role} · {message.finalStatus ?? "accepted"} · {message.createdAt}
                   {message.durationMs != null ? ` · ${message.durationMs} ms` : ""}
+                  {message.origin === "workflow" ? " · workflow prompt" : ""}
+                  {message.blockId ? ` · block ${message.blockId}` : ""}
                 </p>
                 <p>{message.content}</p>
                 {message.modelId || message.mode ? (
                   <p>
                     Model: {message.modelId ?? "unknown"} · Mode: {message.mode ?? "unknown"}
                     {message.modelSpeed ? ` · Speed: ${message.modelSpeed}` : ""}
+                  </p>
+                ) : null}
+                {message.attachmentRefs && message.attachmentRefs.length > 0 ? (
+                  <p>
+                    Attachments: {message.attachmentRefs.map((ref) => `${ref.rootId ? `${ref.rootId}:` : ""}${ref.relativePath}`).join(", ")}
                   </p>
                 ) : null}
                 {message.artifact?.relativePath ? (
@@ -913,7 +920,7 @@ export function SessionPage() {
                 {workflowDeferred ? (
                   <p>This published workflow contains deferred blocks. Start fails closed until those runtimes exist.</p>
                 ) : (
-                  <p>Start pins the published version and creates one durable run. Prompt jobs stay materialized until native dispatch.</p>
+                  <p>Start pins the published version and creates one durable run. Each generated prompt is dispatched as one native turn in this session.</p>
                 )}
               </section>
             ) : null}

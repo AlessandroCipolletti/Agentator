@@ -396,6 +396,7 @@ final class App
                         : $queue->acceptEvent($workerId, $epoch, $event));
                 if (($accepted['accepted'] ?? false) === true && ($accepted['duplicate'] ?? false) === false && !$interactions->isInteractionEvent($event) && !$interactions->isLockEvent($event)) {
                     $turns->applyAcceptedEvent((string) ($event['commandId'] ?? ''), $event);
+                    $runs->applyTurnResult((string) ($event['commandId'] ?? ''));
                     if (in_array((string) ($event['status'] ?? ''), ['cancelled', 'failed', 'rejected'], true)) {
                         $commandId = (string) ($event['commandId'] ?? '');
                         $command = $queue->find($commandId);
@@ -449,13 +450,19 @@ final class App
                 $commandId = isset($receipt['commandId']) && is_string($receipt['commandId']) ? $receipt['commandId'] : '';
                 if ($commandId !== '') {
                     $turns->applyAcceptedEvent($commandId, $receipt['event']);
+                    $runs->applyTurnResult($commandId);
                 }
             }
+            $runs->tickDue();
             return new ApiResult(
                 Envelope::success(['resolved' => $resolved], $requestId),
                 200,
                 $requestId,
             );
+        }
+
+        if ($method === 'GET' && preg_match('#^/api/v1/worker/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+            return Envelope::failure('missing', 'Attachment not found', false, $requestId);
         }
 
         return Envelope::failure('missing', 'Route not found', false, $requestId);
@@ -843,7 +850,7 @@ final class App
                             ? $runs->start($session, $parsed)
                             : $turns->send($session, $parsed);
                     } catch (\InvalidArgumentException $error) {
-                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported'], true)) {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);

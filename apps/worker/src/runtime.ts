@@ -4,6 +4,7 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
+import { attachmentRefsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
@@ -162,7 +163,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
             const done = new Promise<void>((resolve) => {
               settle = resolve;
             });
-            if (command.type === "session.turn") {
+            if (isNativeTurn(command.type)) {
               inFlight.set(command.id, { waiting: false, done });
             }
             const running = runCommand({
@@ -184,7 +185,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
               inFlight.delete(command.id);
               settle();
             });
-            if (command.type === "session.turn") {
+            if (isNativeTurn(command.type)) {
               void running;
             } else {
               await running;
@@ -271,7 +272,7 @@ async function runCommand(options: {
   await options.client.renew(options.command.id, options.command.fencingGeneration);
 
   let executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown>; folders?: unknown };
-  if (options.command.type === "session.turn") {
+  if (isNativeTurn(options.command.type)) {
     const turnId = typeof options.command.payload.turnId === "string" ? options.command.payload.turnId : options.command.id;
     try {
       const liveControl = await options.client.control(0);
@@ -303,6 +304,33 @@ async function runCommand(options: {
             retryable: false,
           },
           receipt: { commandId: options.command.id, executed: false, reason: "unsupported_capability" },
+        };
+        const event = {
+          eventId: dispatchId,
+          commandId: options.command.id,
+          fencingGeneration: options.command.fencingGeneration,
+          attempt: options.command.attempt,
+          status: executed.status,
+          result: executed.result,
+          receipt: executed.receipt,
+        };
+        options.journal.finishDispatch(options.command.id, executed.status, JSON.stringify(event));
+        options.journal.enqueueEvent(dispatchId, event);
+        await flushOutbox(options.client, options.journal, options.epoch);
+        return;
+      }
+      try {
+        validateAttachmentRefs(options.workspaceRoot, attachmentRefsFromPayload(options.command.payload ?? {}));
+      } catch (error) {
+        executed = {
+          status: "failed",
+          result: {
+            text: null,
+            error: error instanceof Error ? error.message : "attachment_unresolved",
+            terminal: "failed",
+            retryable: false,
+          },
+          receipt: { commandId: options.command.id, executed: false, reason: "attachment_unresolved" },
         };
         const event = {
           eventId: dispatchId,
@@ -532,6 +560,10 @@ async function staleJournalInteractions(
     journal.enqueueEvent(String(event.eventId), event);
   }
   await flushOutbox(client, journal, epoch);
+}
+
+function isNativeTurn(type: string): boolean {
+  return type === "session.turn" || type === "workflow.prompt";
 }
 
 function interactionAnswerKey(nativeSessionId: string, nativeRequestId: string): string {

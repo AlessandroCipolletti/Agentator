@@ -49,7 +49,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261226_0013_workflow_runs', 'workflow run migration applied');
+expect($migrator->currentVersion() === '20261226_0014_workflow_dispatch', 'workflow dispatch migration applied');
 $runMigration = (string) file_get_contents($root . '/migrations/20261226_0013_workflow_runs.sql');
 expect(!str_contains(strtolower($runMigration), 'insert into workflow_'), 'run migration inserts zero workflow rows');
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name IN ('Auto Plan', 'Example only')")->fetchColumn() === 0, 'fresh migrate still has no seeded workflow definitions');
@@ -205,11 +205,11 @@ foreach (($started['run']['variables'] ?? []) as $variable) {
     }
 }
 expect(($startedVars['userPrompt'] ?? null) === 'Implement the requested feature', 'GET run snapshots the original userPrompt builtin');
-expect(is_array($started['run']['blockRuns'] ?? null) && count($started['run']['blockRuns']) === 2, 'GET run includes the persisted block runs');
+expect(is_array($started['run']['blockRuns'] ?? null) && count($started['run']['blockRuns']) === 3, 'GET run includes the persisted block runs');
 expect(($started['run']['status'] ?? '') === 'waiting_interaction', 'sequential fixture stops at approval');
 expect((int) ($started['run']['cursor']['index'] ?? -1) === 1, 'cursor stops on the approval block');
 $blockCount = (int) $pdo->query('SELECT COUNT(*) FROM workflow_block_runs WHERE run_id = ' . $pdo->quote($runId))->fetchColumn();
-expect($blockCount === 2, 'set_variable and approval each have one block run');
+expect($blockCount === 3, 'set_variable, approval, and the known later prompt each have one block run');
 $note = $pdo->prepare("SELECT value_json FROM workflow_variables WHERE run_id = :run_id AND name = 'stepNote'");
 $note->execute(['run_id' => $runId]);
 expect(json_decode((string) $note->fetchColumn(), true) === 'ready', 'set_variable persists the evaluated value');
@@ -218,12 +218,12 @@ $session = $sessions->get($session['id']) ?? $session;
 $replay = $runs->start($session, $startInput($session, $sequenceDef, 'Implement the requested feature', 'start-' . $suffix));
 expect(($replay['run']['id'] ?? '') === $runId && ($replay['message']['id'] ?? '') === $messageId, 'replayed start returns the same run and message');
 $replayBlocks = (int) $pdo->query('SELECT COUNT(*) FROM workflow_block_runs WHERE run_id = ' . $pdo->quote($runId))->fetchColumn();
-expect($replayBlocks === 2, 'replayed start does not duplicate block runs');
+expect($replayBlocks === 3, 'replayed start does not duplicate block runs');
 
 $runs->tick($runId);
 $runs->tick($runId);
 $tickBlocks = (int) $pdo->query('SELECT COUNT(*) FROM workflow_block_runs WHERE run_id = ' . $pdo->quote($runId))->fetchColumn();
-expect($tickBlocks === 2, 'repeated ticks do not duplicate block runs');
+expect($tickBlocks === 3, 'repeated ticks do not duplicate block runs');
 
 $freshRun = $runs->get($runId) ?? [];
 $denied = $runs->answer($runId, ['decision' => 'rejected', 'expectedRevision' => $freshRun['revision'] ?? 0]);
@@ -248,15 +248,8 @@ expect(($continued['cursor']['waiting']['kind'] ?? '') === 'prompt', 'cursor wai
 $placeholder = $pdo->prepare("SELECT payload FROM commands WHERE session_id = :session_id AND type = 'workflow.prompt' LIMIT 1");
 $placeholder->execute(['session_id' => $sessionB['id']]);
 $payload = json_decode((string) $placeholder->fetchColumn(), true);
-expect(is_array($payload) && ($payload['resolved'] ?? true) === false, 'prompt job is materialized without template resolution');
-$claimed = $queue->claim($workerId, (int) $worker['epoch'], 4);
-$claimedPrompt = false;
-foreach ($claimed as $command) {
-    if (($command['type'] ?? '') === 'workflow.prompt' || (($command['payload']['runId'] ?? '') === $approvedId)) {
-        $claimedPrompt = true;
-    }
-}
-expect($claimedPrompt === false, 'materialized prompt jobs are not claimable native turns');
+expect(is_array($payload) && ($payload['resolved'] ?? false) === true && is_string($payload['text'] ?? null) && $payload['text'] !== '', 'prompt job is materialized with a resolved template');
+expect(in_array('workflow.prompt', CommandQueue::EXECUTABLE_TYPES, true), 'materialized prompt jobs are claimable native turns');
 
 $sessionB = $sessions->get($sessionB['id']) ?? $sessionB;
 $held = $turns->send($sessionB, [
@@ -356,7 +349,7 @@ $httpReplay = $restart->handle('POST', '/api/v1/sessions/' . $sessionE['id'] . '
 expect($httpStart->status === 200 && ($httpStart->payload['data']['run']['id'] ?? '') !== '', 'HTTP custom-mode send creates a run');
 expect(($httpStart->payload['data']['run']['id'] ?? '') === ($httpReplay->payload['data']['run']['id'] ?? ''), 'duplicated HTTP start returns the same run');
 $httpRunId = (string) ($httpStart->payload['data']['run']['id'] ?? '');
-$beforePoll = $runs->get($longId) ?? [];
+$startedIndex = (int) ($longStart['run']['cursor']['index'] ?? 0);
 $workerHeaders = [
     'X-Worker-Id' => $enrolled['installationId'],
     'Authorization' => 'Bearer ' . $enrolled['secret'],
@@ -367,7 +360,10 @@ $workerHeaders = [
 $heartbeat = $restart->handle('POST', '/api/v1/worker/heartbeat', $workerHeaders, '{"version":"0.0.0"}');
 $afterPoll = $runs->get($longId) ?? [];
 expect($heartbeat->status === 200, 'authorized worker poll succeeds');
-expect((int) ($afterPoll['cursor']['index'] ?? 0) > (int) ($beforePoll['cursor']['index'] ?? 0), 'worker poll ticks the scheduler without a browser timer');
+expect(
+    (int) ($afterPoll['cursor']['index'] ?? 0) > $startedIndex || ($afterPoll['status'] ?? '') === 'completed',
+    'worker poll ticks the scheduler without a browser timer'
+);
 expect(($afterPoll['status'] ?? '') === 'completed', 'continued ticks finish the bounded pure sequence');
 
 $beforeChangeTick = $runs->get($httpRunId) ?? [];

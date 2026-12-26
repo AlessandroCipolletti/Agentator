@@ -10,6 +10,7 @@ import { executeFixtureCommand } from "../dist/execution/fixture.js";
 import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { acquireProcessLock } from "../dist/journal/lock.js";
 import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
+import { attachmentRefsFromPayload, validateAttachmentRefs } from "../dist/execution/attachments.js";
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
@@ -239,6 +240,8 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.match(runtime, /adapter_unavailable/);
   assert.match(runtime, /runProductionTurn/);
   assert.match(runtime, /FIXTURE_ADAPTER|fixtureAdapter/);
+  assert.match(runtime, /workflow\.prompt/);
+  assert.match(runtime, /getDispatch\(options\.command\.id\)/);
 });
 
 test("fixture adapter is deterministic and test-only", async () => {
@@ -480,6 +483,43 @@ test("plan artifacts copy a changed home plan into the workspace", () => {
     if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
     else process.env.AGENTATOR_PLAN_HOME = previous;
   }
+});
+
+test("duplicate dispatch journal keeps one command receipt", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-dispatch-"));
+  const journal = new WorkerJournal(data);
+  journal.startDispatch({
+    commandId: "wf-cmd-1",
+    dispatchId: "disp-1",
+    attempt: 1,
+    fence: 1,
+    scope: "workspace",
+    state: "started",
+    receipt: null,
+  });
+  journal.finishDispatch("wf-cmd-1", "succeeded", JSON.stringify({ eventId: "disp-1", status: "succeeded" }));
+  const stored = journal.getDispatch("wf-cmd-1");
+  assert.equal(stored?.state, "succeeded");
+  assert.equal(stored?.dispatchId, "disp-1");
+  assert.equal(journal.getDispatch("wf-cmd-1")?.commandId, "wf-cmd-1");
+  journal.close();
+});
+
+test("workflow attachment refs stay inside the workspace and match hash and size", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-attach-"));
+  mkdirSync(join(root, "RepoA"));
+  const file = join(root, "RepoA", "note.txt");
+  writeFileSync(file, "STEP19\n");
+  const hash = spawnSync("shasum", ["-a", "256", file], { encoding: "utf8" }).stdout.slice(0, 64);
+  const refs = attachmentRefsFromPayload({
+    attachments: [{ rootId: "repo", relativePath: "RepoA/note.txt", contentHash: hash, size: 7 }],
+  });
+  assert.equal(validateAttachmentRefs(root, refs), "RepoA/note.txt");
+  assert.throws(() => validateAttachmentRefs(root, [{ relativePath: "../secret.txt" }]));
+  assert.throws(() => validateAttachmentRefs(root, [
+    { relativePath: "RepoA/note.txt" },
+    { relativePath: "RepoA/note.txt" },
+  ]));
 });
 
 test("project sessions do not receive the global workspace root", () => {
