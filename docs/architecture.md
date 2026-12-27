@@ -88,6 +88,8 @@ Step 31 is owner-excluded. Git-backed workspace/project memory, pinned master co
 
 Step 33 adds reliability, backup, and deployment preparation. Structured server and worker logs keep a correlation id, redact secrets, and rotate at a bounded size. Backup dumps MySQL plus private attachments, the local SQLite journal, and the native store, and skips auth files, worker secrets, and private keys. Restore never replays commits or prompts. If the native store is missing after restore, remote history stays visible and a fresh-session handoff is required. Settings show the diagnostic summary, including provider version. Production upload remains a static Vite build plus PHP. Actual deployment still needs owner authorization.
 
+Step 34 records full acceptance and owner handoff in `docs/acceptance-report.md` and `docs/handoff.md`. Fresh sessions still start empty. Step 31 remains owner-excluded. Auto Plan is not seeded. Step 34 stays BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks.
+
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 
 Transport: ACP stdio, see `docs/adr/transport-feasibility.md`.  

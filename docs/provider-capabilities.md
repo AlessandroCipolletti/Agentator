@@ -1,4 +1,4 @@
-# Provider capabilities — Steps 01–03, 09, 10, and 13
+# Provider capabilities — Steps 01–03, 09, 10, 13, and 34
 
 Captured: 2026-12-25. Matrix version: Step 03 sign-off, with Step 09 product-adapter evidence and Step 10 catalogue/Plan evidence appended below. Transport selected: **ACP stdio** on Grok Build CLI `2.0.21`. See `docs/adr/transport-feasibility.md`. Isolation remains the Step 02 hybrid in `docs/adr/isolation-candidate.md`, re-verified on ACP and again on the production worker adapter.
 
@@ -272,6 +272,20 @@ Still unproven or blocked after Step 03:
 - Transparent recovery of a live interaction after worker restart
 
 Do not claim those remaining gates from Steps 01–03.
+
+## Step 34 real-provider re-check
+
+Re-run on 2026-12-27 with Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`). Auto-update stayed off. `XAI_API_KEY` stayed unset.
+
+| Probe | Result |
+|---|---|
+| `tests/e2e/grok-confine.mjs` | Session `32a26767-3dda-4b77-b789-096ee1e74106`. Alias, read-only write, worker data, unrelated home, and Keychains `DENIED`. Child network `PY_NET_OK`. |
+| `tests/e2e/grok.mjs` | Native `24237eb7-eb50-4ab3-b740-87d582e90d93`. Same-session token restore, clean session without prior token, neighbor `DENIED`, edit `STEP09_EDIT_DONE`. |
+| `tests/e2e/grok-step10.mjs` | Native `9326ebb4-fa92-4ff8-93cc-9a9f90604c3e`. Plan `grok-4.7`/`plan`, artifact `plans/workspace/native-2aaa5bbf.plan.md`, Agent `grok-4.6` `STEP10_AGENT_OK`, folder create and clone. Plan review abandoned. |
+| `tests/e2e/grok-step11.mjs` | Session `e0f33452-9290-4208-9561-d09a4a0858b3`. Question `31fbb829-4a0f-4dc6-9671-3074b6c57fc7` acknowledged. Concurrent wait continued. Permission deny left `step11-deny.txt` absent. Plan review abandoned. |
+| Control-pass plan approve | Native `e288c3bd-fa3c-4793-a779-07abc8445254`. Plan `grok-4.7`/`plan`, artifact `plans/workspace/native-cb349b2d.plan.md`. Plan review `1327991e-3bf0-46bf-b351-14e8b7df054d` approved. Permission `73a5b6ba-502b-46f4-b676-e2d4a56d8cae` denied. `hello.txt` unchanged. Same session replied `STEP34_AGENT_OK`. |
+
+Still unproven or not run after Step 34: live paid quota exhaustion, production host, iPhone Plan answers, iPhone dictation, and real Home Screen push.
 
 ## Rechecked references
 

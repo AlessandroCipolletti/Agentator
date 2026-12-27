@@ -105,21 +105,26 @@ Export returns versioned JSON for the current draft or a selected published vers
 The following analogue is documentation only. It is not a shipped template, seed, reserved mode, or runtime branch. The owner configures actual prompts through the UI. Tests may recreate a similar program as temporary data.
 
 ```text
-Prompt: create a detailed implementation plan from {{userPrompt}}
-Prompt: expand the master plan
-Prompt: split the master plan into numbered implementation subplans
+Prompt: "Create a detailed implementation plan from {{userPrompt}}"
+  Native mode: Plan; save/resolve master.plan.md as masterPlan
+Prompt: "Expand the master plan with technical and product details"
+  Attachment: masterPlan; native mode: Plan
+Prompt: "Split the master plan into numbered implementation subplans"
+  Attachment: masterPlan; save in a run-specific folder
 Discover Files: run folder / numbered step plans -> subplans
 For Each step in subplans (numeric order):
-  Prompt: implement this subplan (attach step)
-  Prompt: review this step against its plan (attach step)
-  Prompt: commit the changes for this step
+  Prompt: "Implement this subplan completely"
+    native mode Agent, attachment step
+  Prompt: "Review this step against its plan, improve and verify"
+    attachment step
+  Prompt: "Commit the changes for this step in all applicable repositories"
   If completed iteration index is divisible by 4:
-    Prompt: review the most recent four completed subplans
+    Prompt: "Review the most recent four completed subplans"
       attachments: slice(subplans, index-4, index)
-    [optional separate commit prompt for resulting review changes]
-Prompt: review the entire master plan
-Prompt: commit final improvements if there are changes
-Prompt: push the approved branches
+Prompt: "Review the entire master plan; fix omissions and verify"
+  attachment masterPlan
+Prompt: "Commit final improvements if there are changes"
+Prompt: "Push the approved branches"
 ```
 
 For a fixture of 10 numbered test subplans, the loop dispatches 30 prompt turns. Three planning turns, two every-4 reviews at completed iterations 4 and 8, and three final turns make 38 when no extra review commit is configured. Adding a separate commit after each batch review makes 40. Discovery and conditions add zero agent turns. Native answer events are correlated interactions, not new workflow turns. The runtime does not hardcode those totals.

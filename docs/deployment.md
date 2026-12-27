@@ -143,6 +143,8 @@ Backup and restore:
 - `php apps/server/bin/restore.php /absolute/private/backup-dir` restores MySQL and attachments, then copies the journal and native store back when those directories are configured.
 - If the native store is missing, the restore output discloses context loss. Start a fresh session handoff. Do not replay commits or prompts.
 - Terminal notification outbox rows older than 7 days are trimmed, and at most 1000 terminal outbox rows are kept. Pending and retry rows stay.
+- The change log keeps the latest 1000 rows and trims older cursors.
+- Unused staging or retained attachments older than storage `retentionHours` are purged only when they are not referenced. Default retention is 72 hours.
 
 Logs:
 
@@ -184,6 +186,12 @@ Host constraints:
 - An enrolled worker heartbeat drains a bounded outbox batch. If the worker is stopped, `pnpm push:tick` or host cron can run the same bounded batch. A provider accept is recorded as `provider_accepted` and is not phone delivery.
 - iPhone delivery requires iOS 16.4 or later, a Home Screen install, and explicit permission. Regular Safari remains usable without push.
 - A provider accept is not phone delivery. Record real Home Screen evidence only after the owner performs it.
+
+## Step 34 handoff
+
+Owner package: `docs/handoff.md`. Filled acceptance matrix: `docs/acceptance-report.md`.
+
+Local host re-check on 2026-12-27: PHP 8200 health 200, document-root probes 404, schema 24, Auto Plan 0. Control pass re-checked live mutations, profile resources, and an API offline queue. Production PHP, MySQL, HTTPS, document root, cron, and iPhone push remain **not run**. Local checks do not clear those items.
 
 ## Uploads and local dictation
 

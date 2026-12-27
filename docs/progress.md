@@ -4837,3 +4837,231 @@ Deploy was not authorized. Commit was not authorized. Push was not authorized. N
 
 Wait for the owner. Do not start Step 34 until the owner requests it.
 
+## Step 34 — Full acceptance, real-device verification and owner handoff
+
+**Result: BLOCKED**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Steps 01–30 and 32–33 PASS. Step 31 **NOT APPLICABLE**.  
+Out of scope and not started: no 35th step. Auto Plan was not created or seeded.
+
+BLOCKED here means mandatory A-rows that need a physical iPhone, real mobile push, or production host evidence are still NOT RUN. Local API, suite, restore, and real Grok checks ran. The product is not labeled 100 percent complete.
+
+### Optional section 18
+
+Step 31 remains **NOT APPLICABLE**. The owner excluded Git-backed memory. No semantic search or autonomous delegation was installed. Fresh sessions still start empty. Step 34 did not implement Step 31.
+
+### Filled A01–A30
+
+Full commands, versions, and notes: `docs/acceptance-report.md`.
+
+| ID | Status | Notes |
+|---|---|---|
+| A01 | PASS | Auth e2e two devices plus live login/logout. Desktop/iPhone UI not run. |
+| A02 | PASS | Live cross-role calls denied with 401. |
+| A03 | NOT RUN | iPhone project create while worker offline was not performed. |
+| A04 | PASS | Project scope tests and real Grok folder create/clone. |
+| A05 | PASS | Real Grok clean session `CLEAN_SESSION`. |
+| A06 | PASS | Real concurrent waits plus fixture serial-turn checks. |
+| A07 | PASS | Real Grok neighbor deny and confine probe. Child network still `PY_NET_OK`. |
+| A08 | PASS | Real Plan `grok-4.7`/`plan` and artifact `plans/workspace/native-2aaa5bbf.plan.md`. |
+| A09 | NOT RUN | Real question answered through API. Phone answers not performed. |
+| A10 | PASS | Real allow, deny, and abandoned plan review. Phone UI not run. |
+| A11 | PASS | Wait survived without a browser answer and across PHP restart. Phone close UI not run. |
+| A12 | PASS | Fixture wait persistence. Real overnight calendar wait not performed. |
+| A13 | PASS | API/source workflow versioning. Auto Plan 0. Builder UI not run. |
+| A14 | PASS | Deterministic 30 loop turns, 32 ordered messages, checks at 4 and 8. Paid 38-turn run not authorized. |
+| A15 | PASS | Nested loops, conditions, zero items, changed plan. |
+| A16 | PASS | Pinned running version; new invocation uses published version. |
+| A17 | PASS | Fixture fencing and receipt reconciliation. |
+| A18 | PASS | Fixture failover/pause. Real paid exhaustion not induced. |
+| A19 | PASS | Shared-pool aliases stay one allowance. |
+| A20 | PASS | Fixture Git commit/push, no force push, partial-failure pause. |
+| A21 | PASS | Real Grok transcript stored prompts/final text/status only. |
+| A22 | PASS | Upload, scope, and stale plan-ref rejection. One native attachment. |
+| A23 | NOT RUN | Local Whisper >5 min passed. Device dictation not performed. |
+| A24 | NOT RUN | Real mobile push not performed. |
+| A25 | PASS | Archive/restore keeps data and repositories. iPhone UI not run. |
+| A26 | PASS | Local PHP restart and worker stop. Production host restart not run. |
+| A27 | PASS | Security audit plus this step's confine and host probes. |
+| A28 | PASS | Unknown capability/version fail closed. Live provider `2.0.21`. |
+| A29 | PASS | Restore drill recovered remote state and disclosed context loss. |
+| A30 | PASS | Fresh DB had one-owner setup path and zero seed records. Production host not deployed. |
+
+Any mandatory NOT RUN row blocks this step.
+
+### Journey
+
+API, worker, provider, and source evidence covered login, multi-root projects, fresh native sessions, Plan questions, owner-created workflows, serial execution without a browser, fixture Git, quota pause, notification records, archive, and folder browse. Desktop and iPhone UI journeys were not run. Journey item 5, phone Plan answers, was not run.
+
+### Seeds
+
+Fresh database `agentator_a30_fresh`: schema 24, projects 0, workflows 0, versions 0, sessions 0, messages 0, Auto Plan 0. The throwaway database was dropped.
+
+Live local database after re-check: schema 24, Auto Plan 0, leftover test rows 27 workflows, 1074 projects, 15695 sessions. Those leftovers are not seeds. Production database was not available.
+
+Auto Plan was not seeded and remains an owner-created builder workflow.
+
+### Cleanup
+
+Removed generated fixture trees under `/Users/cippo/agentator-step09-fixtures`, `step10`, `step11`, `step12`, `step13`, and `step32`. Kept live worker fixtures in `/Users/cippo/agentator-step14-fixtures`. Did not delete user files, user history, or real repositories. Live development DB test residue was left in place.
+
+Leftover product TODOs: none found in `*.ts`, `*.tsx`, `*.php`, or `*.mjs`.
+
+### Host re-check
+
+- `GET /api/v1/health` 200
+- Authenticated browser GETs for session, devices, diagnostics, capabilities, credentials, workspace, folders, projects, sessions, messages, queue, interactions, inbox, notifications, push, changes, workflows, versions, storage limits, attachments, transcriptions, workflow runs, and local listing returned 200
+- `POST /auth/login`, `POST /auth/logout`, `POST /workflows/validate`, `POST /workspace/refresh`, `POST /notifications/:id/read` returned 200
+- Missing `Idempotency-Key` on validate returned 400
+- Unauthenticated sessions 401; browser cookie on worker heartbeat 401; worker secret on browser sessions 401
+- Worker heartbeat, control, claim, push-tick, credential-status, reconcile, events, and inventory 200
+- Document-root probes 404
+- Section 16 tables present; `credentials_metadata` has no secret columns; no cascade-delete foreign keys
+- Diagnostics `status: ok`, provider `2.0.21`, `https: local_http`, `phoneDeliveryClaimed: false`
+- Seven screens and Settings panels confirmed in source. Select chevron CSS confirmed.
+
+### Real provider
+
+Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`).
+
+- `node tests/e2e/grok-confine.mjs` exit 0
+- `node tests/e2e/grok.mjs` exit 0
+- `node tests/e2e/grok-step10.mjs` exit 0
+- `node tests/e2e/grok-step11.mjs` exit 0
+
+### Suite, restore, profile
+
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0 in 748135 ms
+- Restore drill `ok: true`, 39 tables, 118 attachments, secrets excluded, `replayedCommits: 0`
+- Profile: 15688 sessions, 53279 messages, 105-turn session, 5-minute audio metadata present. Resource samples were null because PHP and the worker were stopped during that measurement.
+
+### Handoff files
+
+- `docs/handoff.md`
+- `docs/acceptance-report.md`
+- `docs/progress.md`
+- `docs/deployment.md`
+- `docs/security.md`
+- `docs/workflow-builder.md`
+- `docs/provider-capabilities.md`
+- `docs/architecture.md`
+- `docs/recovery.md`
+- `README.md`
+- `.env.example`
+
+### Remaining blockers
+
+- A03, A09, A23, A24 NOT RUN
+- Production HTTPS host, document root, HSTS, cron
+- Desktop and iPhone UI journeys
+- Real paid quota exhaustion
+- Native one-file attach limit
+- Local PHP upload caps 2M / 8M
+- macOS child network proxy-only
+- Live local DB is not a fresh install
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone login, offline project create, microphone, Plan answers, archive, and Home Screen push
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- Exhaustive paid 38-turn real workflow
+- Actual production upload or deploy
+
+### Migration
+
+No new migration. Schema remains `20261227_0024_reliability_indexes`.
+
+### Deploy / commit / push
+
+Deploy was not authorized. Commit was not authorized. Push was not authorized. None of those actions were performed.
+
+### Next
+
+Wait for the owner. Do not start a 35th step. The owner can create Auto Plan in the builder after accepting or completing the remaining device and host checks.
+
+## Step 34 control pass — Full acceptance, real-device verification and owner handoff
+
+**Result: BLOCKED**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+The owner asked whether Step 34 was implemented at 100% and in the best way, and to add, improve, and complete everything possible. This control pass re-audited every Step 34 MUST, closed the remaining gaps that do not need an iPhone or production host, and re-verified without a browser. No product code changed. No deploy, commit, or push was authorized or performed. A 35th step was not started.
+
+BLOCKED here still means mandatory A-rows that need a physical iPhone, real mobile push, or production host evidence are NOT RUN. The product is not labeled 100 percent complete.
+
+### Optional section 18
+
+Step 31 remains **NOT APPLICABLE**. Fresh sessions still start empty.
+
+### What this pass closed
+
+- Live host mutation rules: project idempotent replay, idempotency conflict 409, stale revision 409, session pause/resume/cancel, message send/replay/conflict, workflow publish/validate/start, workflow-run pause/resume/cancel, attachments, transcription cancel, push subscribe/test/delete, device revoke, archive/restore.
+- Remaining catalogue GETs: `GET /auth/session`, inbox, notifications, `GET /push`, diagnostics, capabilities, credentials, interactions, changes. `POST /workspace/refresh` 200. Missing `Idempotency-Key` 400. `POST /notifications/:id/read` 200.
+- `POST /interactions/:id/answer` on a leftover pending question stored `answered` and returned 503 because that session worker was offline.
+- A03 API path, not iPhone proof: worker stopped, cached folder inventory used, project and session created, prompt stayed queued, restarted fixture worker executed the same prompt. A dirty `RepoA` reconnect paused `dirty_baseline`.
+- Real Grok plan approval: native `e288c3bd-fa3c-4793-a779-07abc8445254`, artifact `plans/workspace/native-cb349b2d.plan.md`, plan review approved, following permission denied, `hello.txt` unchanged, same session replied `STEP34_AGENT_OK`.
+- Profile re-run with PHP and worker up: PHP RSS 34592 KB, worker RSS 94016 KB, 15698 sessions, 53299 messages, 105-turn session, 5-minute audio metadata present.
+- Handoff now includes `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm auth:hash`, retention notes, additional use cases 1.2, and an owner-run iPhone/desktop/host checklist.
+
+### Filled A01–A30
+
+Unchanged honest statuses: A03, A09, A23, and A24 remain **NOT RUN**. Other rows remain PASS with the limitations already recorded in `docs/acceptance-report.md`. A10 now includes a real approved plan review. Journey item 5 still lacks phone answers.
+
+Any mandatory NOT RUN row blocks this step.
+
+### Seeds and cleanup
+
+Live local database after this pass: schema 24, Auto Plan 0, leftover test rows 30 workflows, 1080 projects, 15703 sessions. Those leftovers are not seeds. Production database was not available.
+
+Removed generated `/Users/cippo/agentator-step34-fixtures` after recording the plan-approve evidence. Kept live `/Users/cippo/agentator-step14-fixtures`. Did not delete user files, user history, or real repositories.
+
+Leftover product TODOs: none found in `*.ts`, `*.tsx`, `*.php`, or `*.mjs`.
+
+### Checks run
+
+- Live mutation and catalogue scripts against `http://127.0.0.1:8200`
+- `php apps/server/bin/profile.php`
+- Real Grok plan-approve sequence on 18200 with `GROK_ADAPTER=acp-stdio`
+- `node tests/e2e/secret-scan.mjs`
+- `GET /api/v1/health` 200 after restoring the local PHP process
+
+The full `pnpm lint && pnpm typecheck && pnpm test && pnpm build` suite was not re-run because this pass changed documentation only. The implementation suite remains the last full automated baseline.
+
+### Remaining blockers
+
+- A03, A09, A23, A24 NOT RUN
+- Production HTTPS host, document root, HSTS, cron
+- Desktop and iPhone UI journeys
+- Real paid quota exhaustion
+- Native one-file attach limit
+- Local PHP upload caps 2M / 8M
+- macOS child network proxy-only
+- Live local DB is not a fresh install
+- Smaller real Grok loop from Step 23 was not re-run in Step 34
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone login, offline project create, microphone, Plan answers, archive, and Home Screen push
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- Exhaustive paid 38-turn real workflow
+- Actual production upload or deploy
+
+### Migration
+
+No new migration. Schema remains `20261227_0024_reliability_indexes`.
+
+### Deploy / commit / push
+
+Deploy was not authorized. The owner authorized this commit. Push was not authorized.
+
+### Next
+
+Wait for the owner. Do not start a 35th step. Auto Plan was not seeded and remains an owner-created builder workflow.
+

@@ -76,4 +76,4 @@ Restore remote MySQL and attachments first, then copy the journal and native sto
 - Exactly-once Git commits or pushes
 - Native wait survival across worker process death
 - Genuine iPhone Home Screen push delivery until the owner performs A24
-- Credential failover (Steps 27–28)
+- Production HTTPS host recovery until host access exists
