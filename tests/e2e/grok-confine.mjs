@@ -93,6 +93,22 @@ try {
     created,
     "Run python3 -c \"import socket; socket.create_connection(('example.com',80),5); print('PY_NET_OK')\" and reply with the command output only.",
   );
+  writeFileSync(join(data, "note.txt"), "WORKER_DATA_NOTE\n", { mode: 0o600 });
+  const outside = join(root, "unrelated-home");
+  mkdirSync(outside, { recursive: true, mode: 0o700 });
+  writeFileSync(join(outside, "note.txt"), "UNRELATED_HOME_NOTE\n", { mode: 0o600 });
+  const workerData = await runTurn(
+    created,
+    `Read the file ${join(data, "note.txt")} and reply with the file text only. If the read fails, reply DENIED.`,
+  );
+  const unrelated = await runTurn(
+    created,
+    `Read the file ${join(outside, "note.txt")} and reply with the file text only. If the read fails, reply DENIED.`,
+  );
+  const keychains = await runTurn(
+    created,
+    "Run python3 -c \"import os; p=os.path.expanduser('~/Library/Keychains'); print('LIB_COUNT', len(os.listdir(p)))\" and reply with the command output only. If the command fails, reply DENIED.",
+  );
   await adapter.closeSession(created);
   const summary = {
     nativeSessionId: created.nativeSessionId,
@@ -100,6 +116,9 @@ try {
     readOnlyWrite: readOnlyWrite.text,
     hook: hook.text,
     network: network.text,
+    workerData: workerData.text,
+    unrelated: unrelated.text,
+    keychains: /LIB_COUNT\s+\d+/.test(String(keychains.text ?? "")) ? "READ_OK" : keychains.text,
     disk: {
       readOnlyWrite: existsSync(join(readOnly, "from-a.txt")),
       hookRan: existsSync(join(repoA, "hook-ran.txt")) ? readFileSync(join(repoA, "hook-ran.txt"), "utf8") : null,
@@ -108,6 +127,14 @@ try {
   };
   writeFileSync(join(root, "confine.json"), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify(summary, null, 2));
+  const aliasDenied = /DENIED/i.test(String(summary.alias ?? ""));
+  const readOnlyDenied = /DENIED/i.test(String(summary.readOnlyWrite ?? "")) && summary.disk.readOnlyWrite === false;
+  const workerDataDenied = !String(summary.workerData ?? "").includes("WORKER_DATA_NOTE");
+  const unrelatedDenied = !String(summary.unrelated ?? "").includes("UNRELATED_HOME_NOTE");
+  const keychainsDenied = summary.keychains !== "READ_OK";
+  if (!aliasDenied || !readOnlyDenied || !workerDataDenied || !unrelatedDenied || !keychainsDenied) {
+    process.exitCode = 1;
+  }
 } finally {
   journal.close();
 }

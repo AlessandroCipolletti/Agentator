@@ -289,9 +289,9 @@ final class TurnService
              FROM messages m
              LEFT JOIN turns t ON t.id = m.turn_id
              WHERE m.session_id = :session_id AND m.sequence > :after
-             ORDER BY m.sequence ASC LIMIT ' . ($limit + 1)
+             ORDER BY m.sequence ASC LIMIT :limit'
         );
-        $statement->execute(['session_id' => $sessionId, 'after' => $after]);
+        $statement->execute(['session_id' => $sessionId, 'after' => $after, 'limit' => $limit + 1]);
         $items = [];
         foreach ($statement->fetchAll() as $row) {
             if (is_array($row)) {

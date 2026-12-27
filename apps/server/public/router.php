@@ -7,9 +7,18 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 use Agentator\Server\Http\SecurityHeaders;
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-if (str_contains($path, '..') || preg_match('#/(?:\.env|vendor|src|migrations|storage|logs|backup|backups)(?:/|$)#', $path) === 1) {
+$base = basename($path);
+if (
+    str_contains($path, '..')
+    || preg_match('#/(?:\.env|vendor|src|migrations|storage|logs|backup|backups)(?:/|$)#', $path) === 1
+    || preg_match('/\.(?:php|phtml|phar)$/i', $path) === 1
+    || str_starts_with($base, '.')
+    || strcasecmp($base, '.htaccess') === 0
+) {
     http_response_code(404);
-    header('Content-Type: application/json; charset=utf-8');
+    foreach (SecurityHeaders::forRequest($_SERVER) as $name => $value) {
+        header($name . ': ' . $value);
+    }
     echo json_encode(['ok' => false, 'error' => ['code' => 'missing', 'message' => 'Not found']]);
     return true;
 }

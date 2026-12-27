@@ -2,6 +2,12 @@ Options -Indexes
 <FilesMatch "^\.">
   Require all denied
 </FilesMatch>
+<Files "router.php">
+  Require all denied
+</Files>
+<FilesMatch "\.(phtml|phar)$">
+  Require all denied
+</FilesMatch>
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"
   Header set X-Frame-Options "DENY"

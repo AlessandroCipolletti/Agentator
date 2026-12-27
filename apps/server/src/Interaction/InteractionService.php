@@ -202,7 +202,8 @@ final class InteractionService
                 $params['cursor_id'] = $cursor['id'];
             }
         }
-        $sql .= ' ORDER BY issued_at DESC, id DESC LIMIT ' . ($limit + 1);
+        $sql .= ' ORDER BY issued_at DESC, id DESC LIMIT :limit';
+        $params['limit'] = $limit + 1;
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
         $rows = [];

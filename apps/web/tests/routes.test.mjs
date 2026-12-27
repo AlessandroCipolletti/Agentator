@@ -208,6 +208,8 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(project, /fetchChanges/);
   assert.match(cache, /CLEAR_PRIVATE/);
   assert.match(session, /search\.get\("interaction"\)/);
+  assert.match(session, /\{message\.content\}/);
+  assert.equal(session.includes("dangerouslySetInnerHTML"), false);
   assert.match(inbox, /Opening a row never submits an answer/);
   assert.match(css, /max-width:\s*799px/);
   assert.match(css, /padding:\s*10px 40px 10px 12px/);
@@ -232,6 +234,8 @@ test("composer attachment, plan preview, and dictation controls exist without au
   assert.match(attach, /insertTranscriptAtCursor/);
   assert.match(attach, /Review and edit it before sending/);
   assert.match(attach, /Preview plan/);
+  assert.match(attach, /<pre aria-label="Plan preview">\{attachment\.preview\}<\/pre>/);
+  assert.equal(attach.includes("dangerouslySetInnerHTML"), false);
   assert.match(attach, /Attach local file/);
   assert.match(attach, /Dictation language/);
   assert.match(attach, /Retry transcription/);

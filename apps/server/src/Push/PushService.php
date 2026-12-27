@@ -265,9 +265,9 @@ final class PushService
             "SELECT * FROM notification_outbox
              WHERE status IN ('pending', 'retry') AND subscription_id <> 'none' AND next_attempt_at <= UTC_TIMESTAMP()
              ORDER BY next_attempt_at ASC, id ASC
-             LIMIT " . max(1, min(20, $limit))
+             LIMIT :limit"
         );
-        $statement->execute();
+        $statement->execute(['limit' => max(1, min(20, $limit))]);
         $processed = 0;
         foreach ($statement->fetchAll() ?: [] as $row) {
             if (!is_array($row)) {
@@ -464,7 +464,7 @@ final class PushService
         $update = $this->pdo->prepare(
             'UPDATE notification_outbox
              SET status = :status, result = :result, attempt = :attempt,
-                 next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ' . max(0, $delaySeconds) . ' SECOND),
+                 next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL :delay_seconds SECOND),
                  updated_at = UTC_TIMESTAMP()
              WHERE id = :id'
         );
@@ -472,6 +472,7 @@ final class PushService
             'status' => $status,
             'result' => substr($result, 0, 191),
             'attempt' => $attempt,
+            'delay_seconds' => max(0, $delaySeconds),
             'id' => $id,
         ]);
     }

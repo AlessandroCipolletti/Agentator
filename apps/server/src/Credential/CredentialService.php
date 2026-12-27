@@ -163,7 +163,8 @@ final class CredentialService
             $sql .= ($params === [] ? ' WHERE' : ' AND') . ' alias > :after';
             $params['after'] = $query['after'];
         }
-        $sql .= ' ORDER BY alias ASC LIMIT ' . ($limit + 1);
+        $sql .= ' ORDER BY alias ASC LIMIT :limit';
+        $params['limit'] = $limit + 1;
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
         $rows = $statement->fetchAll() ?: [];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -145,6 +145,13 @@ test("scope guard fails closed for missing roots and project workspace cwd", () 
   const scope = resolveSessionScope(workspace, journal, snapshot, data);
   assert.equal(scope.cwd.endsWith("RepoA"), true);
   assert.equal(scope.deny.some((item) => item.endsWith("Neighbor")), true);
+  assert.equal(scope.deny.some((item) => item === realpathSync(data)), true);
+  if (existsSync(join(homedir(), ".ssh"))) {
+    assert.equal(scope.deny.some((item) => item === realpathSync(join(homedir(), ".ssh"))), true);
+  }
+  if (existsSync(join(homedir(), "Library", "Keychains"))) {
+    assert.equal(scope.deny.some((item) => item === realpathSync(join(homedir(), "Library", "Keychains"))), true);
+  }
   writeSandboxProfile(scope);
   const profile = readFileSync(join(scope.cwd, ".grok", "sandbox.toml"), "utf8");
   assert.match(profile, /extends = "strict"/);
@@ -152,6 +159,10 @@ test("scope guard fails closed for missing roots and project workspace cwd", () 
   assert.equal(scope.readWrite.includes(scope.cwd), true);
   assert.match(profile, /read_write = \[/);
   assert.equal(profile.includes(scope.cwd), true);
+  assert.equal(profile.includes(realpathSync(data)), true);
+  if (existsSync(join(homedir(), "Library", "Keychains"))) {
+    assert.equal(profile.includes(realpathSync(join(homedir(), "Library", "Keychains"))), true);
+  }
   assert.throws(
     () =>
       resolveSessionScope(
@@ -206,6 +217,10 @@ test("global scope uses the workspace root and does not deny sibling folders", (
   );
   assert.equal(scope.cwd, realpathSync(workspace));
   assert.equal(scope.deny.some((item) => item.endsWith("RepoA") || item.endsWith("RepoB")), false);
+  assert.equal(scope.deny.some((item) => item === realpathSync(data)), true);
+  if (existsSync(join(homedir(), "Library", "Keychains"))) {
+    assert.equal(scope.deny.some((item) => item === realpathSync(join(homedir(), "Library", "Keychains"))), true);
+  }
   const empty = resolveSessionScope(
     workspace,
     journal,

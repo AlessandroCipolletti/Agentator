@@ -343,7 +343,8 @@ final class WorkflowRunService
                 $params['cursor_id'] = $cursor['id'];
             }
         }
-        $sql .= ' ORDER BY created_at DESC, id DESC LIMIT ' . ($limit + 1);
+        $sql .= ' ORDER BY created_at DESC, id DESC LIMIT :limit';
+        $params['limit'] = $limit + 1;
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
         $items = [];

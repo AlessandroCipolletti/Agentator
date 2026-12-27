@@ -70,6 +70,9 @@ export function resolveSessionScope(
   deny.add(canonicalizeExisting(agentDataDir));
   const ssh = join(homedir(), ".ssh");
   if (existsSync(ssh)) deny.add(canonicalizeExisting(ssh));
+  for (const keychainDir of [join(homedir(), "Library", "Keychains"), "/Library/Keychains"]) {
+    if (existsSync(keychainDir)) deny.add(canonicalizeExisting(keychainDir));
+  }
   if (snapshot.kind === "project") {
     for (const name of readdirSync(canonicalWorkspace)) {
       if (!name || name.startsWith(".")) continue;

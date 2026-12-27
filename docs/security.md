@@ -1,5 +1,52 @@
 # Security notes
 
+## Step 32 threat model
+
+This audit treats a remote PHP host as a trusted control plane with sensitive consequences. Compromise of the host or the owner password can request code modifications on the local Mac. The worker still applies local policy, confinement, and approval before acting. A prompt that names directories is not a security boundary. Selected message text and attachments are stored on the host; this document does not claim zero cloud exposure of that content.
+
+The required controls below were executed against source, authenticated API checks, host URL probes, database inspection, worker tests, and the actual Grok confinement probe on this Mac. Browser, viewport, screenshot, and click-through checks were not run.
+
+| Threat | Required control | Result |
+|---|---|---|
+| Stolen or guessed owner password | Hash at rest, throttle, generic failure, HTTPS | PASS on local host. `APP_PASSWORD_HASH` stays outside the document root. Login failures are generic. Per-source and global throttles return 429. Production HTTPS remains unverified. |
+| Stolen, revoked, or expired session token | Hash at rest, 401, logout/revoke, no private cache | PASS. Tokens are at least 256 bits and stored only as hashes. Stolen, expired, revoked, and logged-out tokens return 401. Logout clears private client caches. Password-hash rotation revokes existing sessions. |
+| CSRF on mutations | Token or equivalent, Origin check, SameSite cookies | PASS. Mutations require CSRF and an allowed Origin. Cookies are HttpOnly and SameSite=Lax. Login without Origin returns 403. |
+| XSS in chat, plans, uploads, workflow labels | Escape/sanitize; CSP | PASS. Transcript text is rendered as React text nodes. Plan preview uses `<pre>`. HTML uploads and HTML plan previews are rejected. JSON CSP is `default-src 'none'`. |
+| Browser calling worker endpoints | Separate auth; deny | PASS. Browser cookies on worker routes return 401 `Worker authentication failed`. Access is denied. |
+| Worker calling browser endpoints | Separate auth; deny | PASS. Worker secrets, including mixed cookie-plus-secret requests, return 401 `Browser authentication failed`. Access is denied. |
+| Unenrolled or revoked worker | Claim/inventory/events rejected | PASS. Unenrolled and revoked workers cannot heartbeat, claim, publish inventory, or post events. Worker secrets are stored as hashes. |
+| Remote host requesting out-of-scope file/shell | Worker local policy; confinement; no general shell API | PASS for application command types. There is no general remote shell endpoint. Native shell remains subject to local policy and approval. |
+| Prompt injection via repo, upload, plan, transcript | Untrusted content; no privilege widening | PASS. Injection text is stored as transcript data. Extra scope fields on send are rejected. A stored injection prompt does not change the frozen session scope. Uploaded HTML is rejected. |
+| Attachment traversal / public URL | Opaque ids, private storage, authorized download | PASS. Traversal filenames are rejected. Storage uses opaque keys outside the document root. Public `/attachments` URLs return 404. |
+| Cross-project or secret read | Scope snapshot, realpath, deny sibling/secret paths | PASS. Worker tests deny sibling roots, the worker data directory, `~/.ssh`, and `~/Library/Keychains`. The actual Grok 2.0.21 probe denied the symlink alias, worker-data note, unrelated home note, and Keychain listing. |
+| Child process escape | Sandbox/mediation; no unrestricted fallback | PASS for filesystem confinement on this Mac. The actual Grok 2.0.21 probe denied the symlink alias and the read-only write. The Git hook did not run and did not copy the neighbor file. Child network still returned `PY_NET_OK`. |
+| Stale interaction answer | 409; no auto-approve | PASS. Stale answers cannot be approved. Opening a notification never submits an answer. |
+| Key leakage to PHP, browser, logs, prompts | Keychain only; redaction | PASS. Credential APIs return aliases and masked identifiers. Raw keys are rejected and not stored. Audit metadata redacts secret-like fields. |
+| Paid model routing from stale server definition | Local fail-closed policy | PASS. Local dispatch rejects fast routing and unknown models even if a command payload is stale. |
+| Push payload leakage | Minimal payload; no prompt/code/secret | PASS. Payloads carry a generic type, optional safe title, and an opaque deep link. |
+| Service worker caching private pages | No sensitive cache; logout clear | PASS. The service worker skips `/api/` and clears caches on logout. |
+| Backup/log exposure | Outside document root; redacted logs | PASS on the local host. Document-root probes for logs, backups, storage, `.env`, vendor, and source return 404. |
+
+### Defects found and fixed
+
+- The local PHP document root served `index.php`, `router.php`, and `.htaccess` as static files. `router.php` now returns 404 for PHP source, dotfiles, and `.htaccess`. Production `.htaccess` also denies `router.php` and `.phtml`/`.phar`.
+- Remaining `LIMIT` and `INTERVAL` interpolations were converted to bound parameters. User-controlled values were already parameterized; the remaining fragments were integer-cast.
+- Control pass: `~/Library/Keychains` was readable under the previous deny list. The scope guard now denies `~/Library/Keychains` and `/Library/Keychains`. The actual Grok probe then returned `DENIED` for the Keychain listing.
+- Control pass: document-root 404 responses now send the same JSON security headers as API responses.
+- Control pass: the secret scan now covers lockfiles, tracked files, and untracked non-ignored working-tree files. Gitignored local secret files stay untracked.
+
+### Residual risk
+
+- Compromise of the remote host or owner password can request in-scope code modifications. The worker is not a second owner-authentication factor.
+- Local HTTP development omits the Secure cookie flag. Production HTTPS and HSTS on a real hostname were not verified.
+- macOS Seatbelt confines filesystem access. Child-process network on this Mac is still proxy-only and is not kernel-blocked. The Step 32 probe observed `PY_NET_OK`.
+- Native Grok confinement was re-probed with the harness auto-answering `allow_once`. That harness behavior is not product auto-approval. The Git hook probe failed before commit because the sandbox denied `~/.gitconfig`; the hook file was not written and the neighbor file was not copied.
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Physical iPhone, production document root, and real paid quota exhaustion were not run.
+- Endpoint separation currently denies with 401 rather than 403. The request is still rejected.
+- `~/Library` outside Keychains remains readable under macOS `strict`, matching the Step 02 finding. `~/.grok/auth.json` remains readable so cached Grok login continues to work.
+- Gitignored local files such as `.env` and `tests/fixtures/.auth-local` stay on the machine and are not part of the repository scan.
+
 Step 30 keeps uploads private. Multipart upload and download require the owner browser session, CSRF, and Origin. Worker download requires worker auth and an authorized job. Display names are sanitized and never used as storage paths. Executable, HTML, mismatched MIME, traversal, private paths, oversize, and out-of-scope files are rejected. Downloads are served as `application/octet-stream` with a safe Content-Disposition. Plan preview is bounded text, not HTML. Local attach checks the worker listing hash when a listing exists. Transcription jobs are claimed only by the session worker. Audio is not sent to the coding agent. Local Whisper is used; a missing model is a visible setup error and does not fall back to a paid speech API. Settings lists unused attachments and deletes only files that are not referenced by queued work, messages, workflow runs, or running transcription.
 
 Step 29 keeps push fail-closed. VAPID private keys stay on the server. Subscription endpoints and auth secrets are stored server-side and are not returned by public APIs. Push payloads carry a generic event type, optional safe session title, and an opaque deep link. They do not include prompts, code, secrets, or full commands. Logout and device revocation clear private client caches and deactivate the matching subscriptions. A notification tap never submits an answer.

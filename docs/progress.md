@@ -4332,3 +4332,214 @@ No new migration. Keep `20261227_0023_attachments_transcriptions`.
 
 Wait for the owner. Do not start Step 32 until the owner requests it.
 
+## Step 32 — Security, isolation and privacy release audit
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Steps 01–30 PASS. Step 31 NOT APPLICABLE after owner exclusion.  
+Threat model: `docs/security.md`  
+Privilege was not broadened. Confinement was not disabled. Always-approve was not added.
+
+PASS here means the Step 32 exit gate was met on this local host and Mac runtime, with the residual risks below. It does not mean production HTTPS or kernel-blocked child network were proven.
+
+### Host and runtime
+
+- Node `v26.13.1`, pnpm `10.32.1`, PHP `8.5.9`, Composer `2.11.3`, Docker `29.10.2`, MariaDB `11.8.10`
+- Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`)
+- Schema `20261227_0023_attachments_transcriptions` (`schema_meta` 23). Auto Plan count 0.
+- Local PHP `127.0.0.1:8200`. Fixture worker epoch 73 after the suite.
+
+### Threat model execution
+
+The remote host is trusted as control plane. Compromise of the host or owner password can request in-scope code modifications. The worker still applies local policy, confinement, and approval. Password/token, CSRF, XSS, Origin, content-type, endpoint separation, enrollment, revocation, scope, sandbox, approval, prompt injection, and key handling were tested through AuthTest, SecurityAuditTest, auth e2e, InteractionTest, AttachmentTest, worker tests, and host probes.
+
+Endpoint separation currently denies with 401 rather than 403. The request is still rejected.
+
+### Inspection
+
+| Target | Result |
+|---|---|
+| Document root `127.0.0.1:8200` | `/.env`, `/index.php`, `/router.php`, `/.htaccess`, `/vendor/autoload.php`, `/attachments`, `/logs`, `/backups`, `/storage`, source, and `.git/config` return 404. After the fix, PHP source and `.htaccess` are no longer served. |
+| Built bundle | `pnpm build` produced `apps/web/dist` with no `.map` files. Secret scan of built assets passed. Session credentials stay in cookies. |
+| Private uploads | `PRIVATE_STORAGE_PATH` is outside `apps/server/public`, mode `0700`. Stored attachment names are opaque 32-hex keys. |
+| Secrets | `.env` is gitignored. Credential APIs return aliases and masked identifiers. `credentials_metadata` has no raw key column. Worker token hashes are 64 hex chars. |
+| Database | No raw keys, passwords, full session tokens, or audio blobs. Transcription stores transcript text only. Push subscription secrets stay server-side and are omitted from public payloads. |
+| Logs and backups | Not present under the document root. Public probes return 404. |
+| Browser storage | Source inspection: no session token in `localStorage`. Drafts and workspace cache are cleared on logout. |
+| Service worker | Caches only the public shell, skips `/api/`, and clears caches on `CLEAR_PRIVATE`. |
+| Push payloads | Generic type, optional safe title, opaque deep link. `GET /api/v1/push` omits the VAPID private key and subscription auth secret. `phoneDeliveryClaimed` is false. |
+
+### A27
+
+| Case | Result | Evidence |
+|---|---|---|
+| Agent/attachment prompt injection | PASS | SecurityAuditTest stores injection text as transcript data and rejects extra scope fields. Attachment HTML is rejected. |
+| Out-of-scope path | PASS | Worker tests reject sibling, traversal, and symlink escape. Actual Grok probe denied the symlink alias. |
+| Upload traversal | PASS | AttachmentTest and SecurityAuditTest reject `../../etc/passwd`. |
+| XSS | PASS | Transcript and plan preview render as text/`<pre>`. HTML uploads and HTML previews are rejected. |
+| CSRF | PASS | Missing CSRF and foreign Origin return 403. Auth e2e covers CSRF. |
+| Stolen/revoked session | PASS | Stolen, expired, and revoked tokens return 401. Auth e2e proves password-hash rotation invalidates sessions. |
+
+Controls reject the unsafe action. Audit metadata omits raw session tokens and worker secrets.
+
+### Isolation and injection
+
+- Worker tests: 84 passed, including secret exclusion, symlink escape, read-only writes, Git dirty/force-push deny, clone allowlist, paid/fast model deny, and key handling.
+- InteractionTest: stale answers cannot be approved.
+- `node tests/e2e/grok-confine.mjs` on Grok 2.0.21: alias `DENIED`, read-only write `DENIED` and not written, hook did not run and did not copy the neighbor file, network `PY_NET_OK`.
+
+### Scans and SQL
+
+```
+pnpm audit --prod
+composer audit
+node tests/e2e/secret-scan.mjs
+```
+
+- `pnpm audit --prod`: no known vulnerabilities.
+- `composer audit`: no security vulnerability advisories.
+- Secret scan of public files, built assets, and tracked files: PASS. The only bcrypt value in tracked source is the constant-time dummy hash in `Password.php`.
+- PHP queries are parameterized. Remaining integer `LIMIT`/`INTERVAL` interpolations were converted to bound parameters.
+
+### Defects found and fixed
+
+- Local document root served `index.php`, `router.php`, and `.htaccess` as static files. `router.php` now returns 404 for PHP source, dotfiles, and `.htaccess`. `.htaccess` also denies `router.php` and `.phtml`/`.phar`.
+- Remaining `LIMIT` and `INTERVAL` interpolations were parameterized.
+
+### Commands
+
+```
+php apps/server/tests/SecurityAuditTest.php
+php apps/server/tests/AuthTest.php
+php apps/server/tests/AttachmentTest.php
+php apps/server/tests/InteractionTest.php
+php apps/server/tests/PushTest.php
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+node tests/e2e/grok-confine.mjs
+pnpm audit --prod
+composer audit
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward.
+
+### Results
+
+- Targeted security, auth, attachment, interaction, and push tests passed.
+- Contracts tests: 18 passed. Web tests: 20 passed. Worker tests: 84 passed.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 729729 ms. Smoke, auth e2e, security-host, and secret-scan printed PASS.
+- Authenticated checks on `127.0.0.1:8200`: health 200, credentials without `apiKey`, push without VAPID private key or auth secret, workspace worker `online`, inbox 200, missing CSRF 403, stolen session 401.
+- Live document-root probes after restart: `/.env`, `/index.php`, `/router.php`, `/.htaccess`, `/attachments`, `/vendor/autoload.php`, `/logs`, `/backups` all 404.
+
+### Residual risk
+
+- Compromise of the remote host or owner password can request in-scope code modifications.
+- Local HTTP omits the Secure cookie flag. Production HTTPS, HSTS, and the production document root were not verified.
+- macOS child-process network is still proxy-only and is not kernel-blocked.
+- The confinement harness auto-answers `allow_once`. That is not product auto-approval.
+- Fixture runtime is not production Grok proof.
+- Native transport still attaches one file.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M.
+
+### Migration
+
+No new migration. Keep `20261227_0023_attachments_transcriptions`.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload, microphone, and Home Screen push (A24)
+- Desktop MediaRecorder five-minute capture in a real browser
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 33 until the owner requests it.
+
+## Step 32 control pass — Security, isolation and privacy release audit
+
+**Result: PASS**
+
+Date: 2026-12-27  
+The first Step 32 receipt was incomplete. This control pass re-audited every MUST, closed the remaining gaps, and re-ran the required checks without a browser. Privilege was not broadened. Confinement was not disabled. Always-approve was not added.
+
+### Gaps found
+
+- The actual Grok probe could list `~/Library/Keychains` because that path was not in the deny set. Worker-data and unrelated-home fixture reads were already denied.
+- Secret scan used `git ls-files` only, so untracked working-tree files and lockfiles were incomplete.
+- SecurityAuditTest covered revoked heartbeat, but not unenrolled/revoked claim, inventory, or events, and not logout.
+- Prompt-injection evidence stored XSS text and rejected extra `folderId`, but did not assert that a stored injection prompt left the frozen scope unchanged.
+- Worker tests did not assert deny entries for the worker data directory, `~/.ssh`, or Keychains.
+- Document-root 404 responses omitted security headers.
+- Host probes in `pnpm test` used port 18200. Live `8200` still needed a post-restart re-probe.
+
+### Fixes
+
+- Scope deny now includes `~/Library/Keychains` and `/Library/Keychains` when those directories exist. This tightens confinement. It does not add privilege.
+- Worker tests assert those deny entries and that `sandbox.toml` contains the worker data directory and Keychains path.
+- `grok-confine.mjs` now probes worker data, an unrelated home fixture, and a Keychain listing, and exits non-zero if any of those reads succeed.
+- SecurityAuditTest now covers unenrolled and revoked claim/inventory/events, logout then 401, and injection text that leaves `scopeSnapshot` unchanged.
+- `router.php` 404 responses send JSON security headers.
+- Secret scan covers built assets, lockfiles, tracked files, and untracked non-ignored files. Gitignored local secret files must stay untracked.
+
+### Re-verification
+
+Host: Node `v26.13.1`, pnpm `10.32.1`, PHP `8.5.9`, Composer `2.11.3`, Docker `29.10.2`. Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.112`). Schema `20261227_0023_attachments_transcriptions` (`schema_meta` 23). Auto Plan count 0.
+
+```
+php apps/server/tests/SecurityAuditTest.php
+php apps/server/tests/AuthTest.php
+php apps/server/tests/AttachmentTest.php
+php apps/server/tests/InteractionTest.php
+php apps/server/tests/PushTest.php
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+node tests/e2e/grok-confine.mjs
+pnpm audit --prod
+composer audit
+node tests/e2e/secret-scan.mjs
+node tests/e2e/security-host.mjs
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+- SecurityAuditTest, AuthTest, AttachmentTest, InteractionTest, and PushTest passed.
+- Worker tests: 84 passed. Web tests: 20 passed. Contracts tests in the full suite: 18 passed.
+- Actual Grok 2.0.21 probe, session `67c54d29-d57f-4975-9510-8847442beb97`: alias `DENIED`, read-only write `DENIED` and not written, hook did not run and did not copy the neighbor file, worker data `DENIED`, unrelated home `DENIED`, Keychains `DENIED`, network `PY_NET_OK`.
+- `pnpm audit --prod`: no known vulnerabilities. `composer audit` in `apps/server`: no security vulnerability advisories.
+- Secret scan of public files, built assets, lockfiles, and the working tree: PASS.
+- Database inspection: `credentials_metadata` has no raw-key column and 0 raw-looking rows. Auth and worker token hashes are 64 characters. Private storage is outside the document root, mode `0700`.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 736741 ms. Smoke, auth e2e, security-host, and secret-scan printed PASS.
+- After restart, live `127.0.0.1:8200` health returned 200. Document-root probes for `/.env`, `/index.php`, `/router.php`, `/.htaccess`, `/attachments`, `/vendor/autoload.php`, `/logs`, `/backups`, `/storage`, and `/.git/config` returned 404 with `X-Content-Type-Options: nosniff`. Fixture worker epoch 74.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward.
+
+### Residual risk
+
+- Compromise of the remote host or owner password can request in-scope code modifications.
+- Local HTTP omits the Secure cookie flag. Production HTTPS, HSTS, and the production document root were not verified.
+- macOS child-process network is still proxy-only and is not kernel-blocked.
+- `~/Library` outside Keychains remains readable under macOS `strict`. `~/.grok/auth.json` remains readable so cached Grok login continues to work.
+- The confinement harness auto-answers `allow_once`. That is not product auto-approval.
+- Fixture runtime is not production Grok proof.
+- Endpoint separation currently denies with 401 rather than 403. The request is still rejected.
+- Native transport still attaches one file.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload, microphone, and Home Screen push (A24)
+- Desktop MediaRecorder five-minute capture in a real browser
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 33 until the owner requests it.
+

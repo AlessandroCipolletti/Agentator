@@ -375,9 +375,9 @@ final class AttachmentService
         $statement = $this->pdo->prepare(
             "SELECT id FROM attachments
              WHERE retention_status IN ('staging', 'retained')
-               AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$hours} HOUR)"
+               AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL :hours HOUR)"
         );
-        $statement->execute();
+        $statement->execute(['hours' => $hours]);
         $removed = 0;
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) ?: [] as $id) {
             if (!is_string($id) || $this->isReferenced($id)) {

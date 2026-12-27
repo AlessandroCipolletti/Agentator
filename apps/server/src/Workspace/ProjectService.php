@@ -88,7 +88,8 @@ final class ProjectService
                 $params['id'] = (string) $cursor['id'];
             }
         }
-        $sql .= ' ORDER BY sort_order ASC, name ASC, id ASC LIMIT ' . ($limit + 1);
+        $sql .= ' ORDER BY sort_order ASC, name ASC, id ASC LIMIT :limit';
+        $params['limit'] = $limit + 1;
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
         $rows = [];

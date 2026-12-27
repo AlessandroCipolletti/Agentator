@@ -384,9 +384,9 @@ final class CommandQueue
     public function recent(string $workerRowId, int $limit = 20): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT * FROM commands WHERE worker_id = :worker_id ORDER BY sequence DESC LIMIT ' . max(1, min(50, $limit))
+            'SELECT * FROM commands WHERE worker_id = :worker_id ORDER BY sequence DESC LIMIT :limit'
         );
-        $statement->execute(['worker_id' => $workerRowId]);
+        $statement->execute(['worker_id' => $workerRowId, 'limit' => max(1, min(50, $limit))]);
         $items = [];
         foreach ($statement->fetchAll() as $row) {
             if (is_array($row)) {

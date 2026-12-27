@@ -161,14 +161,14 @@ final class InventoryService
             $statement = $this->pdo->prepare(
                 'SELECT * FROM folder_inventory
                  WHERE workspace_id = :workspace_id AND relative_path > :after
-                 ORDER BY relative_path ASC LIMIT ' . $limit
+                 ORDER BY relative_path ASC LIMIT :limit'
             );
-            $statement->execute(['workspace_id' => $workspaceId, 'after' => $after]);
+            $statement->execute(['workspace_id' => $workspaceId, 'after' => $after, 'limit' => $limit]);
         } else {
             $statement = $this->pdo->prepare(
-                'SELECT * FROM folder_inventory WHERE workspace_id = :workspace_id ORDER BY relative_path ASC LIMIT ' . $limit
+                'SELECT * FROM folder_inventory WHERE workspace_id = :workspace_id ORDER BY relative_path ASC LIMIT :limit'
             );
-            $statement->execute(['workspace_id' => $workspaceId]);
+            $statement->execute(['workspace_id' => $workspaceId, 'limit' => $limit]);
         }
         $items = [];
         foreach ($statement->fetchAll() as $row) {
