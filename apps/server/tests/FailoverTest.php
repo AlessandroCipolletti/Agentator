@@ -856,10 +856,10 @@ expect(($switched['profileAlias'] ?? '') === 'pool-a', 'manual profile selection
 expect(($switched['contextLoss'] ?? false) === true, 'manual quota-boundary switch discloses context loss');
 
 $pdo->prepare('UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 SECOND) WHERE id = :id')->execute(['id' => $workerId]);
-$login = (new AuthSessionService($pdo, $config))->create('Failover HTTP', 'test', '127.0.0.1');
 $app = new App($config, $root . '/migrations');
 $origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
 $app->handle('GET', '/api/v1/health', []);
+$login = (new AuthSessionService($pdo, $config))->create('Failover HTTP', 'test', '127.0.0.1');
 $credentials->publishStatus($workerId, [
     'profiles' => [[
         'alias' => 'pool-a',
@@ -916,3 +916,4 @@ $staleRevision = $app->handle('POST', '/api/v1/sessions/' . $httpSession['id'] .
     'Idempotency-Key' => 'fail-rehydrate-stale-' . $suffix,
 ], json_encode(['expectedRevision' => (int) $httpSession['revision'], 'profileAlias' => 'pool-b'], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($staleRevision->status === 400 || $staleRevision->status === 409, 'stale rehydrate is rejected');
+$pdo->prepare('UPDATE workers SET updated_at = UTC_TIMESTAMP() WHERE id = :id')->execute(['id' => $workerId]);

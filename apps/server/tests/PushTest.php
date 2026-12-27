@@ -117,10 +117,10 @@ $notifications = new NotificationService($pdo, $changes);
 $transport = new FakePushTransport();
 $push = new PushService($pdo, $changes, $config, $transport);
 
-$login = (new AuthSessionService($pdo, $config))->create('Push HTTP', 'test', '127.0.0.1');
 $app = new App($config, $root . '/migrations');
 $origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
 $app->handle('GET', '/api/v1/health', []);
+$login = (new AuthSessionService($pdo, $config))->create('Push HTTP', 'test', '127.0.0.1');
 $cookie = [
     'Cookie' => Cookies::NAME . '=' . $login['token'],
     'Origin' => $origin,
