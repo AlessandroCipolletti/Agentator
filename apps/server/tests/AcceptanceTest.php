@@ -51,7 +51,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261226_0018_waiting_recovery', 'acceptance suite uses the waiting recovery schema');
+expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'acceptance suite uses the credentials usage schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Acceptance test worker', '0.0.0');

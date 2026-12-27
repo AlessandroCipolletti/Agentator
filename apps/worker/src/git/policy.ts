@@ -71,7 +71,7 @@ export function isPrivateCommitPath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, "/").replace(/^\.\//, "");
   const base = normalized.split("/").pop() ?? normalized;
   if (base === ".env" || base.startsWith(".env.")) return true;
-  if (base === "worker.secret" || base === "journal.sqlite" || base === "worker.lock") return true;
+  if (base === "worker.secret" || base === "journal.sqlite" || base === "worker.lock" || base === "profiles.json") return true;
   if (normalized.includes("/.git/") || normalized === ".git") return true;
   if (normalized === ".grok" || normalized.startsWith(".grok/") || normalized.includes("/.grok/")) return true;
   if (normalized.startsWith("uploads/") || normalized.includes("/uploads/")) return true;

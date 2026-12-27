@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Agentator\Server\Session;
 
+use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
@@ -47,6 +48,9 @@ final class TurnService
         if ($text === '' || strlen($text) > self::MAX_PROMPT) {
             throw new \InvalidArgumentException('invalid_prompt');
         }
+        if (CredentialService::textContainsSecret($text)) {
+            throw new \InvalidArgumentException('secret_prompt');
+        }
         $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
             ? trim($input['clientMessageId'])
             : '';
@@ -73,6 +77,12 @@ final class TurnService
         $speed = $choice['speed'];
         $effort = $choice['effort'];
         $catalogueRevision = $choice['catalogueRevision'];
+        $credentials = new CredentialService($this->pdo, $this->changes);
+        $profileAlias = $credentials->sessionAlias((string) $session['id']);
+        if (isset($input['profileAlias']) && is_string($input['profileAlias']) && $input['profileAlias'] !== '' && $input['profileAlias'] !== $profileAlias) {
+            throw new \InvalidArgumentException('profile_scope');
+        }
+        $credentials->assertDispatchAllowed(is_string($workerId) ? $workerId : null, $profileAlias, $modelId, $speed, $effort, (string) $session['id']);
         $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
         if ($attachments !== []) {
             throw new \InvalidArgumentException('attachments_unsupported');
@@ -107,7 +117,7 @@ final class TurnService
         $commandId = Ids::uuid();
         $this->pdo->beginTransaction();
         try {
-            $lock = $this->pdo->prepare('SELECT revision, state, worker_id, title FROM sessions WHERE id = :id FOR UPDATE');
+            $lock = $this->pdo->prepare('SELECT revision, state, worker_id, title, profile_alias FROM sessions WHERE id = :id FOR UPDATE');
             $lock->execute(['id' => $session['id']]);
             $locked = $lock->fetch();
             if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
@@ -138,7 +148,7 @@ final class TurnService
                  (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, model_effort, catalogue_revision, status, profile_alias,
                   dispatch_id, native_id, result_text, error_summary, usage_json, artifact_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
                  VALUES
-                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, NULL,
+                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, :profile_alias,
                   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insertTurn->execute([
@@ -150,6 +160,7 @@ final class TurnService
                 'model_speed' => $speed,
                 'model_effort' => $effort,
                 'catalogue_revision' => $catalogueRevision,
+                'profile_alias' => $profileAlias,
                 'status' => 'queued',
             ]);
             if (!$held) {
@@ -178,6 +189,7 @@ final class TurnService
                         'speed' => $speed,
                         'effort' => $effort,
                         'catalogueRevision' => $catalogueRevision,
+                        'profileAlias' => $profileAlias,
                         'nativeFileRef' => $this->latestArtifactPath((string) $session['id']),
                         'scope' => $session['scopeSnapshot'] ?? null,
                     ], JSON_UNESCAPED_SLASHES),
@@ -514,6 +526,7 @@ final class TurnService
                 'final_status' => $turnStatus,
             ]);
             $this->changes->append('turn', (string) $turn['id'], (int) $turn['revision'] + 1, $turnStatus);
+            (new CredentialService($this->pdo, $this->changes))->recordTurnUsage($turn, is_array($usage) ? $usage : null, is_string($result['adapter'] ?? null) ? (string) $result['adapter'] : 'worker');
             $openInteractions = $this->pdo->prepare(
                 "UPDATE interactions SET state = :state, revision = revision + 1, updated_at = UTC_TIMESTAMP()
                  WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
@@ -1256,6 +1269,7 @@ final class TurnService
             'resultText' => $row['result_text'] ?? null,
             'errorSummary' => $row['error_summary'] ?? null,
             'usage' => is_array($usage) ? $usage : null,
+            'profileAlias' => $row['profile_alias'] ?? null,
             'durationMs' => isset($row['duration_ms']) && $row['duration_ms'] !== null ? (int) $row['duration_ms'] : null,
             'startedAt' => !empty($row['started_at']) ? gmdate('c', strtotime((string) $row['started_at'] . ' UTC') ?: time()) : null,
             'finishedAt' => !empty($row['finished_at']) ? gmdate('c', strtotime((string) $row['finished_at'] . ' UTC') ?: time()) : null,

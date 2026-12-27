@@ -71,7 +71,9 @@ Created through Step 15: workflow_definitions, workflow_versions.
 
 Created through Step 18: workflow_runs, workflow_block_runs, workflow_variables.
 
-Still later: attachments, credentials_metadata, usage_records, push_subscriptions.
+Created through Step 27: credentials_metadata, usage_records, owner_budget_settings.
+
+Still later: attachments, push_subscriptions.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

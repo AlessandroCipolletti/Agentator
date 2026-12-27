@@ -3443,3 +3443,176 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite.
 
 Wait for the owner. Do not start Step 27 until the owner requests it.
 
+## Step 27 — Local credential profiles and entitlement-aware model controls
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: local credential profiles, masked aliases, Keychain or private file secrets, metadata endpoints, model allowlist, usage records, owner budget settings, Settings/CLI setup, and secret-boundary tests.  
+Out of scope and not started: Step 28 failover, admission across profiles, quota pause/reset retry, A18/A19.
+
+PASS here means the Step 27 exit gate was met with recorded limitations. Cached Grok Build login is the live authorized credential. A Grok Build user API key was not present on this Mac.
+
+### What changed
+
+- Local profiles live on the Mac. Default alias `cached-login` uses the cached Grok Build login. Additional aliases use Grok Build user API keys. Generic `xai-` inference keys are rejected.
+- Secrets stay in the macOS Keychain service `agentator-credentials`, or in a private `0600` file when `AGENTATOR_CREDENTIAL_STORE=file`. Tests use the file store. A throwaway Keychain round-trip succeeded and the dummy item was removed.
+- `pnpm credentials:add`, `credentials:replace`, `credentials:list`, and `credentials:remove` are local operations. Add and replace use hidden input and never echo the secret. Setup is CLI-only. A localhost setup view was not built.
+- MySQL stores `credentials_metadata`, `usage_records`, and `owner_budget_settings`. There are no secret columns. Sessions store a profile alias only.
+- `GET /api/v1/credentials` returns aliases, masked identifiers, health, capabilities, allowance identity when known, usage summary, blocked reason, budget, and the official dashboard URL. `PATCH /api/v1/credentials/:id/policy` and `PATCH /api/v1/credentials/budget` require browser auth, CSRF/Origin, `Idempotency-Key`, and `expectedRevision`. Secret fields are rejected.
+- `POST /api/v1/worker/credential-status` accepts worker auth only and rejects key-like payloads without storing the secret.
+- Shared-pool keys with the same verified allowance ref count as one allowance. Unknown identity is not invented as a fresh pool. Allowance refs are hashed; raw account identity is not stored in PHP.
+- Local dispatch resolves the selected profile, loads the secret only for that adapter process, and refuses disabled, `auth_failed`, missing-secret, or allowlist-violating profiles. Default model path stays first-party standard. Fast and paid third-party routing stay off unless the owner enables them with a cost warning. A prompt cannot change the session profile.
+- Usage records keep source, timestamp, nullable billed amount, and unknown remaining quota. Billed zero stays distinct from unknown. Remaining quota is not derived from list price.
+- Owner budget settings cover max turns, time cap with a safe pause, max parallel sessions, and an optional hard dollar cap. A precise cap fails closed when billed usage is unknown. Worker heartbeat and credential-status publish the non-secret budget so local dispatch can fail closed even if a command payload is stale.
+- Settings shows aliases, health, last check, remaining quota, blocked reason, CLI instructions, budgets, concurrency, spending-policy status, and `https://grok.com/dashboard/billing`. Session creation and idle boundaries can select a registered alias. Native selects keep the inset chevron padding.
+- Host `CURSOR_API_KEY`, `XAI_API_KEY`, and `GROK_BUILD_API_KEY` stay out of the inherited agent environment. A selected user-key profile injects `CURSOR_API_KEY` only into that adapter process.
+
+### Commands and results
+
+```bash
+php -l apps/server/src/Credential/CredentialService.php
+php -l apps/server/src/Http/App.php
+php apps/server/bin/migrate.php
+php apps/server/bin/test.php
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+grok whoami --format json
+grok usage --json
+pnpm credentials:list
+```
+
+- Schema is `20261227_0019_credentials_usage` (`schema_meta` 19). Auto Plan count is 0.
+- `credentials_metadata` has no secret columns.
+- PHP suite passed, including CredentialTest masking, shared-pool allowance, unknown identity, secret payload rejection, `GET /credentials` aliases only, cookie/worker auth split, policy PATCH idempotency and 409, session profile alias, prompt profile-scope reject, nullable usage, unique provider report key, precise-cap fail-closed, `auth_failed` refuse, heartbeat budget publish, max-parallel claim cap, and time-cap pause.
+- Worker tests: 75 passed, including hidden CLI input, file-store round-trip, inference-key reject, allowlist, budget fail-closed, env sanitization, and publish without secrets.
+- Web tests: 18 passed, including Settings credential copy and select chevron padding.
+- Contracts tests: 17 passed.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0. Smoke, auth e2e, and secret-scan printed PASS. Worker, turns, waiting, and acceptance e2e scripts exited 0.
+- Live cached login: authenticated. Process env had `XAI_API_KEY`, `CURSOR_API_KEY`, and `GROK_BUILD_API_KEY` unset. `grok usage --json` reported plan Ultra, weekly period, `payAsYouGo.mode` unlimited, `usedCents` 0. Remaining quota stayed unknown. Billed amount stayed unknown.
+- Live `GET /credentials` after restart returned alias `cached-login`, masked identifier `cached Grok login`, health `ready`, remaining quota `unknown`, setup `cli`, blocked reason none, dashboard URL present, max parallel 3, spending policy `unverified`. The payload contained no `apiKey` field.
+- Keychain round-trip with a throwaway dummy key succeeded. The dummy item was removed. The secret was not printed.
+- `pnpm credentials:list` against the fixture agent-data directory printed alias, method, masked identifier, health, and enabled state only.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward. Vite `5190` stayed up.
+
+### Provider-side spending policy
+
+- Status recorded in `owner_budget_settings`: `unverified`.
+- Step 01 and this step observed `payAsYouGo.mode unlimited` and `usedCents 0` from `grok usage --json`.
+- Auto Top-up / no-overage dashboard confirmation was not run.
+- Application limits supplement provider-side controls. Zero overage is not promised. Already-purchased prepaid credits may still be consumed depending on plan.
+- Official dashboard reference: `https://grok.com/dashboard/billing`.
+
+### Limitations
+
+- No Grok Build user API key was available on this Mac. Live auth used the cached Grok Build login only. An arbitrary xAI inference key was not used.
+- Fixture worker publish does not query provider usage and records spending policy `unverified`. Remaining quota stays unknown.
+- File secret store is the documented test mock. Production Mac storage is Keychain.
+- Localhost setup view was not built. Secret add/replace/remove stay CLI-only.
+- Browser, viewport, screenshot, and click-through UI checks were not run. Settings and session profile selection were verified by source inspection, unit tests, and authenticated `GET /credentials`.
+- Physical iPhone was not used.
+- Quota was not exhausted.
+- Automatic failover and cross-profile admission remain Step 28.
+- Dollar billed amount remains unknown.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone UI
+- Live dispatch with a Grok Build user API key
+- Auto Top-up dashboard confirmation
+- Paid quota exhaustion
+
+### Next
+
+Wait for the owner. Do not start Step 28 until the owner requests it.
+
+## Step 27 control pass — Local credential profiles and entitlement-aware model controls
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 27 gaps for durable owner policy, local policy sync, Settings model/budget controls, secret rejection in prompts and workflow variables, fail-closed unavailable/exhausted dispatch, usage display, and local budget counters.  
+Out of scope and not started: Step 28 failover, admission across profiles, quota pause/reset retry, A18/A19.
+
+PASS here means the Step 27 exit gate still holds after the control-pass fixes, with recorded limitations. Cached Grok Build login remains the live authorized credential.
+
+### What changed
+
+- Worker republish no longer overwrites owner `enabled` or other policy fields. A remote disable stays disabled after the next `POST /worker/credential-status`.
+- Heartbeat now returns non-secret `credentialPolicy`. The worker writes that policy into local `profiles.json` so Settings changes are enforced at local dispatch.
+- Settings can edit permitted models, priority, policy group, and fast/paid routing. Fast and paid third-party routing require a cost warning. Settings also shows token aggregates, reset estimate, method, last usage, and remaining quota unknown.
+- Secret-like prompt text and workflow variable values are rejected. Ordinary prompt text is still accepted.
+- PHP and local dispatch refuse `unavailable` and `exhausted` profiles without switching to another profile.
+- Documented turn failure classes update local profile health: quota exhaustion, auth failure, and rate throttle. Cross-profile switching remains Step 28.
+- Local journal records session dispatch count and age so max turns and time cap can fail closed even if a command payload is stale.
+- Latest usage summary is filtered to the primary worker. `profiles.json` is a private commit path.
+- Budget PATCH idempotency is covered by CredentialTest.
+
+### Commands and results
+
+```bash
+php -l apps/server/src/Credential/CredentialService.php
+php -l apps/server/src/Http/App.php
+php -l apps/server/src/Session/TurnService.php
+php -l apps/server/src/Workflow/WorkflowRunService.php
+pnpm typecheck
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+pnpm --filter @agentator/contracts test
+php apps/server/bin/test.php
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+grok whoami --format json
+grok usage --json
+pnpm credentials:list
+```
+
+- Schema remains `20261227_0019_credentials_usage`. Auto Plan count is 0. `credentials_metadata` still has no secret columns.
+- Worker tests: 78 passed, including remote policy sync, exhausted fail-closed dispatch, and `profiles.json` as a private commit path.
+- Web tests: 18 passed, including Settings permitted-model, policy-group, fast-routing, token, and reset-estimate copy.
+- Contracts tests: 17 passed.
+- PHP suite passed, including prompt secret rejection, workflow variable secret detection, remote-disable durability, exhausted refuse, heartbeat credential policy, and budget PATCH idempotency.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0. Smoke, auth e2e, and secret-scan printed PASS.
+- Live cached login: authenticated. Process env had `XAI_API_KEY`, `CURSOR_API_KEY`, and `GROK_BUILD_API_KEY` unset. `grok usage --json` reported plan Ultra, weekly period, `payAsYouGo.mode` unlimited, `usedCents` 0. Remaining quota stayed unknown. Billed amount stayed unknown.
+- Live `GET /credentials` after restart returned alias `cached-login`, masked identifier `cached Grok login`, health `ready`, remaining quota `unknown`, setup `cli`, blocked reason none, dashboard URL present, max parallel 3, spending policy `unverified`, permitted models `grok-4.7` and `grok-4.6`, and token aggregates. The payload contained no `apiKey` field.
+- `pnpm credentials:list` against the fixture agent-data directory printed alias, method, masked identifier, health, and enabled state only.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward. Vite `5190` stayed up.
+
+### Provider-side spending policy
+
+- Status recorded in `owner_budget_settings`: `unverified`.
+- This pass observed `payAsYouGo.mode unlimited` and `usedCents 0` from `grok usage --json`.
+- Auto Top-up / no-overage dashboard confirmation was not run.
+- Application limits supplement provider-side controls. Zero overage is not promised.
+
+### Limitations
+
+- No Grok Build user API key was available on this Mac. Live auth used the cached Grok Build login only.
+- Fixture worker publish does not query provider usage and records spending policy `unverified`. Remaining quota stays unknown.
+- Localhost setup view was not built. Secret add/replace/remove stay CLI-only.
+- Browser, viewport, screenshot, and click-through UI checks were not run. Settings completeness was verified by source inspection, unit tests, and authenticated `GET /credentials`.
+- Physical iPhone was not used.
+- Quota was not exhausted.
+- Automatic failover and cross-profile admission remain Step 28.
+- Dollar billed amount remains unknown.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone UI
+- Live dispatch with a Grok Build user API key
+- Auto Top-up dashboard confirmation
+- Paid quota exhaustion
+
+### Next
+
+Wait for the owner. Do not start Step 28 until the owner requests it.
+

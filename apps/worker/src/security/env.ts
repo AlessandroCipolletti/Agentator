@@ -37,15 +37,29 @@ const BLOCKED_ENV = [
 ];
 
 export type CredentialReference = {
-  kind: "cached-grok-login";
-  identityRef: typeof AUTH_IDENTITY_REF;
+  kind: "cached-grok-login" | "user-api-key";
+  identityRef: string;
 };
 
 export function authorizedCredentialRef(value = AUTH_IDENTITY_REF): CredentialReference {
-  if (value !== AUTH_IDENTITY_REF) {
+  if (value === AUTH_IDENTITY_REF) {
+    return { kind: "cached-grok-login", identityRef: AUTH_IDENTITY_REF };
+  }
+  if (value.startsWith("xai") || !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(value)) {
     throw new Error("unsupported_credential_ref");
   }
-  return { kind: "cached-grok-login", identityRef: AUTH_IDENTITY_REF };
+  return { kind: "user-api-key", identityRef: value };
+}
+
+export function injectProfileCredential(env: NodeJS.ProcessEnv, secret: string | null): NodeJS.ProcessEnv {
+  const clean = { ...env };
+  delete clean.CURSOR_API_KEY;
+  delete clean.XAI_API_KEY;
+  delete clean.GROK_BUILD_API_KEY;
+  if (secret) {
+    clean.CURSOR_API_KEY = secret;
+  }
+  return clean;
 }
 
 export function sanitizeAgentEnv(host: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

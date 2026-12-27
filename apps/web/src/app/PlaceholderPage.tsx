@@ -1,5 +1,5 @@
 import { useHealth } from "./HealthStatus";
-import { DevicesPanel, WorkerStatusPanel } from "../features/settings";
+import { CredentialsPanel, DevicesPanel, WorkerStatusPanel } from "../features/settings";
 
 export function PlaceholderPage({ title, summary }: { title: string; summary: string }) {
   const { loading, health, error, reload } = useHealth();
@@ -31,6 +31,7 @@ export function PlaceholderPage({ title, summary }: { title: string; summary: st
         </p>
       ) : null}
       {title === "Settings" ? <WorkerStatusPanel /> : null}
+      {title === "Settings" ? <CredentialsPanel /> : null}
       {title === "Settings" ? <DevicesPanel /> : null}
     </section>
   );

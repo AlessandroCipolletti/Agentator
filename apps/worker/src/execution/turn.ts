@@ -1,4 +1,5 @@
 import type { WorkerJournal } from "../journal/sqlite.js";
+import { resolveDispatchProfile } from "../credentials/policy.js";
 import { validateLocalSelection } from "../provider/catalogue.js";
 import { GrokAcpAdapter } from "../provider/grok-adapter.js";
 import { nativeInteractionResult, validateWorkerAnswer } from "../provider/interaction.js";
@@ -53,6 +54,8 @@ export async function runProductionTurn(options: {
   }
   let model: string;
   let mode: NativeMode;
+  let identityRef = AUTH_IDENTITY_REF;
+  let profileSecret: string | null = null;
   try {
     const choice = validateLocalSelection({
       model: options.payload.model,
@@ -63,11 +66,27 @@ export async function runProductionTurn(options: {
     });
     model = choice.model;
     mode = choice.mode;
+    const stats = options.journal.sessionDispatchStats(sessionId);
+    const decision = resolveDispatchProfile({
+      agentDataDir: options.agentDataDir,
+      alias: options.payload.profileAlias,
+      model: options.payload.model,
+      mode: options.payload.mode,
+      speed: options.payload.speed,
+      effort: options.payload.effort,
+      catalogueRevision: options.payload.catalogueRevision,
+      budget: options.journal.loadBudget(),
+      billedClass: "unknown",
+      sessionTurnCount: Math.max(0, stats.turnCount - 1),
+      sessionAgeSeconds: stats.ageSeconds,
+    });
+    identityRef = decision.identityRef;
+    profileSecret = decision.secret;
   } catch (error) {
     return fail(options, started, error instanceof Error ? error.message : "unsupported_capability", false);
   }
 
-  const adapter = new GrokAcpAdapter(options.journal, process.env);
+  const adapter = new GrokAcpAdapter(options.journal, process.env, profileSecret, identityRef);
   let native: NativeSessionRef | null = null;
   let gitGuard: GitGuard | null = null;
   const settleGit = (): Record<string, unknown> | null => {
@@ -169,7 +188,7 @@ export async function runProductionTurn(options: {
         scope,
         model,
         mode,
-        credentialRef: AUTH_IDENTITY_REF,
+        credentialRef: identityRef,
       });
     }
     if (options.cancelled()) {
@@ -217,7 +236,7 @@ export async function runProductionTurn(options: {
       model,
       mode,
       scope,
-      credentialRef: AUTH_IDENTITY_REF,
+      credentialRef: identityRef,
       permissionPolicy: "deny-by-default",
       nativeFileRef,
       commandId: options.commandId,

@@ -4,6 +4,7 @@ const SECRET_PATTERNS = [
   /(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi,
   /Bearer\s+[A-Za-z0-9._\-]+/g,
   /xai-[A-Za-z0-9]+/g,
+  /CURSOR_API_KEY\s*[:=]\s*\S+/gi,
 ];
 
 export function boundDiagnostic(text: string, secrets: string[] = []): string {

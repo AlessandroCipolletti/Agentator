@@ -70,6 +70,9 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /Fixture runtime is test-only/);
   assert.match(session, /Plan artifact/);
   assert.match(session, /fetchCapabilities/);
+  assert.match(session, /fetchCredentials/);
+  assert.match(session, /Credential profile/);
+  assert.match(session, /profileAlias/);
   assert.match(session, /grok-4.7/);
   assert.equal(session.includes('?? "default"'), false);
   assert.equal(session.includes("next.defaultModel"), false);
@@ -129,6 +132,22 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(shell, /Menu/);
   assert.match(settings, /pnpm worker:start/);
   assert.match(settings, /online|stale|offline|Reachability/);
+  const credentials = await readFile(resolve(root, "src/features/credentials/CredentialsPanel.tsx"), "utf8");
+  const settingsPage = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
+  assert.match(credentials, /pnpm credentials:add/);
+  assert.match(credentials, /Remaining quota/);
+  assert.match(credentials, /Blocked reason/);
+  assert.match(credentials, /grok.com\/dashboard\/billing/);
+  assert.match(credentials, /Maximum parallel sessions/);
+  assert.match(credentials, /never accepts a raw key/);
+  assert.match(credentials, /Permitted models/);
+  assert.match(credentials, /Policy group/);
+  assert.match(credentials, /Allow fast routing/);
+  assert.match(credentials, /cost warning/);
+  assert.match(credentials, /Token totals|Tokens:/);
+  assert.match(credentials, /reset estimate/);
+  assert.equal(credentials.includes("type=\"password\""), false);
+  assert.match(settingsPage, /CredentialsPanel/);
 });
 
 test("shell encodes reduced motion, skip link, and loading states", async () => {
@@ -136,6 +155,9 @@ test("shell encodes reduced motion, skip link, and loading states", async () => 
   const page = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
   const shell = await readFile(resolve(root, "src/app/Shell.tsx"), "utf8");
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /select \{[\s\S]*appearance:\s*none/);
+  assert.match(css, /padding:\s*10px 40px 10px 12px/);
+  assert.match(css, /background-position:\s*right 12px center/);
   assert.match(css, /nav-toggle/);
   assert.match(shell, /Skip to content/);
   assert.match(page, /aria-busy="true"/);

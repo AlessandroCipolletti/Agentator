@@ -14,6 +14,7 @@ use Agentator\Server\Auth\Password;
 use Agentator\Server\Auth\SessionService;
 use Agentator\Server\Auth\Throttle;
 use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Interaction\InboxService;
 use Agentator\Server\Interaction\InteractionService;
 use Agentator\Server\Interaction\NotificationService;
@@ -116,6 +117,7 @@ final class App
         $turns = new TurnService($pdo, $changes);
         $recovery = new RecoveryService($pdo, $changes, $queue, $turns);
         $capabilities = new CapabilityCatalogue($pdo, $changes);
+        $credentials = new CredentialService($pdo, $changes);
         $interactions = new InteractionService($pdo, $changes);
         $previews = new PlanPreviewService($pdo, $changes);
         $notifications = new NotificationService($pdo, $changes);
@@ -146,7 +148,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $interactions, $previews, $runs, $recovery);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -186,7 +188,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -280,6 +282,7 @@ final class App
         AuditLog $audit,
         TurnService $turns,
         CapabilityCatalogue $capabilities,
+        CredentialService $credentials,
         InteractionService $interactions,
         PlanPreviewService $previews,
         WorkflowRunService $runs,
@@ -301,7 +304,22 @@ final class App
             $fresh = $workers->heartbeat($worker, $parsed, $changes);
             $public = $workers->publicWorker($fresh);
             $public['nextPollIntervalMs'] = 2500;
+            $public['budget'] = $credentials->publicBudget();
+            $public['credentialPolicy'] = $credentials->policySnapshot($workerId);
             return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/credential-status') {
+            try {
+                $published = $credentials->publishStatus($workerId, $parsed);
+            } catch (\InvalidArgumentException $error) {
+                $audit->record('credential_status', 'worker', 'denied', 'worker', $workerId, ['reason' => $error->getMessage()]);
+                $message = $error->getMessage() === 'secret_payload'
+                    ? 'Credential status cannot include a secret'
+                    : 'Credential status is invalid';
+                return Envelope::failure('invalid', $message, false, $requestId, ['reason' => $error->getMessage()]);
+            }
+            return new ApiResult(Envelope::success($published, $requestId), 200, $requestId);
         }
 
         if ($method === 'POST' && $path === '/api/v1/worker/capabilities') {
@@ -340,7 +358,8 @@ final class App
             if ($workers->reachability($worker) !== 'online') {
                 return Envelope::failure('conflict', 'Worker is not online', true, $requestId);
             }
-            $claimed = $queue->claim($workerId, (int) $worker['epoch'], $limit);
+            $limit = $credentials->remainingParallelSlots($workerId, $limit);
+            $claimed = $limit < 1 ? [] : $queue->claim($workerId, (int) $worker['epoch'], $limit);
             return new ApiResult(
                 Envelope::success([
                     'commands' => $claimed,
@@ -512,6 +531,7 @@ final class App
         AuditLog $audit,
         TurnService $turns,
         CapabilityCatalogue $capabilities,
+        CredentialService $credentials,
         InteractionService $interactions,
         NotificationService $notifications,
         InboxService $inbox,
@@ -591,6 +611,48 @@ final class App
             $worker = $workers->primaryWorker();
             $catalogue = $capabilities->current($worker === null ? null : (string) $worker['id']);
             return new ApiResult(Envelope::success($catalogue, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/credentials') {
+            $worker = $workers->primaryWorker();
+            return new ApiResult(
+                Envelope::success($credentials->publicList($worker === null ? null : (string) $worker['id'], $query), $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'PATCH' && $path === '/api/v1/credentials/budget') {
+            try {
+                $updated = $credentials->patchBudget($parsed);
+                $audit->record('budget_patch', 'owner', 'ok', 'budget', 'owner');
+                return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'conflict') {
+                    return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                }
+                throw $error;
+            } catch (\InvalidArgumentException $error) {
+                return Envelope::failure('invalid', 'Budget update is invalid', false, $requestId, ['reason' => $error->getMessage()]);
+            }
+        }
+
+        if ($method === 'PATCH' && preg_match('#^/api/v1/credentials/([0-9a-f-]{36})/policy$#', $path, $matches) === 1) {
+            try {
+                $updated = $credentials->patchPolicy($matches[1], $parsed);
+                $audit->record('credential_policy', 'owner', 'ok', 'credential', $matches[1]);
+                return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'conflict') {
+                    return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                }
+                throw $error;
+            } catch (\InvalidArgumentException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Credential profile not found', false, $requestId);
+                }
+                return Envelope::failure('invalid', 'Credential policy is invalid', false, $requestId, ['reason' => $error->getMessage()]);
+            }
         }
 
         if ($method === 'GET' && $path === '/api/v1/workspace') {
@@ -895,6 +957,11 @@ final class App
                                 'reason' => $error->getMessage() === 'invalid_mode' ? 'unsupported_capability' : $error->getMessage(),
                             ]);
                         }
+                        if (in_array($error->getMessage(), ['invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'secret_prompt', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
+                            return Envelope::failure('invalid', 'Dispatch is blocked by credential or budget policy', false, $requestId, [
+                                'reason' => $error->getMessage(),
+                            ]);
+                        }
                         throw $error;
                     }
                     $fresh = $conversations->get($matches[1]);
@@ -972,7 +1039,7 @@ final class App
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
             }
-            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported'], true)) {
+            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
                 return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                     'reason' => $reason,
                 ]);

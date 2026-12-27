@@ -4,6 +4,7 @@ import {
   decodeComposerSelection,
   encodeComposerSelection,
   type CapabilityCatalogue,
+  type CredentialProfile,
   type InteractionRecord,
   type ProjectRecord,
   type SessionQueue,
@@ -20,6 +21,7 @@ import {
   fetchAllInteractions,
   fetchAllMessages,
   fetchCapabilities,
+  fetchCredentials,
   fetchChanges,
   fetchConversation,
   fetchProject,
@@ -80,6 +82,8 @@ export function SessionPage() {
   const [workflowParams, setWorkflowParams] = useState<Record<string, string>>({});
   const [workflowDeferred, setWorkflowDeferred] = useState(false);
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  const [profileAlias, setProfileAlias] = useState("cached-login");
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -195,6 +199,14 @@ export function SessionPage() {
       void fetchCapabilities()
         .then((next) => {
           setCatalogue(next);
+        })
+        .catch(() => undefined);
+      void fetchCredentials()
+        .then((next) => {
+          setProfiles(next.items.filter((item) => item.enabled));
+          if (next.items.some((item) => item.alias === "cached-login" && item.enabled)) {
+            setProfileAlias((current) => current || "cached-login");
+          }
         })
         .catch(() => undefined);
       void fetchWorkflows("enabled=1&archive=active")
@@ -325,7 +337,9 @@ export function SessionPage() {
   async function create() {
     try {
       const created = await createSession(
-        createProjectId ? { projectId: createProjectId, title: title || undefined } : { title: title || "Global session" },
+        createProjectId
+          ? { projectId: createProjectId, title: title || undefined, profileAlias }
+          : { title: title || "Global session", profileAlias },
       );
       navigate(`/conversation/${created.id}`);
     } catch (caught) {
@@ -609,6 +623,18 @@ export function SessionPage() {
         <input value={title} onChange={(event) => setTitle(event.target.value)} />
       </label>
       {!session ? (
+        <label>
+          Credential profile
+          <select value={profileAlias} onChange={(event) => setProfileAlias(event.target.value)}>
+            {(profiles.length > 0 ? profiles : [{ alias: "cached-login", maskedIdentifier: "cached Grok login" }]).map((profile) => (
+              <option key={profile.alias} value={profile.alias}>
+                {profile.alias} · {profile.maskedIdentifier}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {!session ? (
         <button type="button" disabled={!canCreate} onClick={() => void create()}>
           {createProjectId ? "Create project session" : "Create global session"}
         </button>
@@ -625,6 +651,22 @@ export function SessionPage() {
             <p>Last activity: {session.lastActivityAt}</p>
             <p>Active model: {session.currentModel ?? session.model ?? "grok-4.7"}</p>
             <p>Current mode: {session.mode === "plan" ? "plan" : "agent"}</p>
+            <p>Credential profile: {session.profileAlias ?? "cached-login"}</p>
+            {!running ? (
+              <label>
+                Change profile at this idle boundary
+                <select
+                  value={session.profileAlias ?? "cached-login"}
+                  onChange={(event) => void save({ profileAlias: event.target.value })}
+                >
+                  {(profiles.length > 0 ? profiles : [{ alias: session.profileAlias ?? "cached-login", maskedIdentifier: "registered" }]).map((profile) => (
+                    <option key={profile.alias} value={profile.alias}>
+                      {profile.alias}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <p>
               Completed / queued: {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
             </p>

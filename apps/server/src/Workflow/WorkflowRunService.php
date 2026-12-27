@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Agentator\Server\Workflow;
 
+use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
@@ -96,6 +97,9 @@ final class WorkflowRunService
         if ($text === '' || strlen($text) > TurnService::MAX_PROMPT) {
             throw new \InvalidArgumentException('invalid_prompt');
         }
+        if (CredentialService::textContainsSecret($text)) {
+            throw new \InvalidArgumentException('secret_prompt');
+        }
         $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
             ? trim($input['clientMessageId'])
             : '';
@@ -128,6 +132,12 @@ final class WorkflowRunService
         $modelInput = $input;
         $modelInput['selection'] = ['kind' => 'native', 'mode' => 'agent'];
         $choice = CapabilityCatalogue::validateSelection($modelInput, $catalogue, $this->workerAllowsFixture($workerId));
+        $credentials = new CredentialService($this->pdo, $this->changes);
+        $profileAlias = $credentials->sessionAlias((string) $session['id']);
+        if (isset($input['profileAlias']) && is_string($input['profileAlias']) && $input['profileAlias'] !== '' && $input['profileAlias'] !== $profileAlias) {
+            throw new \InvalidArgumentException('profile_scope');
+        }
+        $credentials->assertDispatchAllowed($workerId, $profileAlias, $choice['modelId'], $choice['speed'], $choice['effort'], (string) $session['id']);
 
         $definition = $this->definitionRow($definitionId);
         if ($definition === null) {
@@ -533,6 +543,9 @@ final class WorkflowRunService
         if ($text === '' || strlen($text) > TurnService::MAX_PROMPT) {
             throw new \InvalidArgumentException('invalid_prompt');
         }
+        if (CredentialService::textContainsSecret($text)) {
+            throw new \InvalidArgumentException('secret_prompt');
+        }
         if ($clientMessageId === '' || strlen($clientMessageId) > 64 || preg_match('/^[A-Za-z0-9._:-]+$/', $clientMessageId) !== 1) {
             throw new \InvalidArgumentException('invalid_client_message_id');
         }
@@ -598,7 +611,7 @@ final class WorkflowRunService
                  (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, model_effort, catalogue_revision, status, profile_alias,
                   dispatch_id, native_id, result_text, error_summary, usage_json, artifact_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
                  VALUES
-                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, NULL,
+                 (:id, :session_id, :message_id, NULL, NULL, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, :profile_alias,
                   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insertTurn->execute([
@@ -610,6 +623,9 @@ final class WorkflowRunService
                 'model_speed' => $speed,
                 'model_effort' => $effort,
                 'catalogue_revision' => $defaults['catalogueRevision'] ?? null,
+                'profile_alias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                    ? $sessionRow['profile_alias']
+                    : CredentialService::DEFAULT_ALIAS,
                 'status' => 'queued',
             ]);
             $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
@@ -639,6 +655,9 @@ final class WorkflowRunService
                         'effort' => $effort,
                         'pauseAndInsert' => true,
                         'runId' => $run['id'],
+                        'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                            ? $sessionRow['profile_alias']
+                            : CredentialService::DEFAULT_ALIAS,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                     ]),
                     'turn_id' => $turnId,
@@ -1288,7 +1307,7 @@ final class WorkflowRunService
             ];
         }
         $sessionId = (string) $run['session_id'];
-        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot, profile_alias FROM sessions WHERE id = :id');
         $session->execute(['id' => $sessionId]);
         $sessionRow = $session->fetch();
         if (!is_array($sessionRow)) {
@@ -1328,7 +1347,7 @@ final class WorkflowRunService
              (id, session_id, message_id, run_id, block_execution_key, mode, model_id, model_speed, model_effort, catalogue_revision, status, profile_alias,
               dispatch_id, native_id, result_text, error_summary, usage_json, artifact_json, started_at, finished_at, duration_ms, revision, created_at, updated_at)
              VALUES
-             (:id, :session_id, :message_id, :run_id, :block_execution_key, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, NULL,
+             (:id, :session_id, :message_id, :run_id, :block_execution_key, :mode, :model_id, :model_speed, :model_effort, :catalogue_revision, :status, :profile_alias,
               NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
         );
         try {
@@ -1343,6 +1362,9 @@ final class WorkflowRunService
                 'model_speed' => $choice['speed'],
                 'model_effort' => $choice['effort'],
                 'catalogue_revision' => $choice['catalogueRevision'],
+                'profile_alias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                    ? $sessionRow['profile_alias']
+                    : CredentialService::DEFAULT_ALIAS,
                 'status' => 'queued',
             ]);
         } catch (\PDOException $error) {
@@ -1394,6 +1416,9 @@ final class WorkflowRunService
                     'speed' => $choice['speed'],
                     'effort' => $choice['effort'],
                     'catalogueRevision' => $choice['catalogueRevision'],
+                    'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                        ? $sessionRow['profile_alias']
+                        : CredentialService::DEFAULT_ALIAS,
                     'nativeMode' => $choice['mode'],
                     'attachments' => $attachments,
                     'nativeFileRef' => $nativeFileRef,
@@ -2472,7 +2497,7 @@ final class WorkflowRunService
         if ($this->activeRunId($sessionId) !== null) {
             return;
         }
-        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot, profile_alias FROM sessions WHERE id = :id');
         $session->execute(['id' => $sessionId]);
         $sessionRow = $session->fetch();
         if (!is_array($sessionRow)) {
@@ -2519,6 +2544,9 @@ final class WorkflowRunService
                         'speed' => $turn['model_speed'],
                         'effort' => $turn['model_effort'],
                         'catalogueRevision' => $turn['catalogue_revision'],
+                        'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                            ? $sessionRow['profile_alias']
+                            : CredentialService::DEFAULT_ALIAS,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                     ]),
                     'turn_id' => $turn['id'],
@@ -2663,6 +2691,9 @@ final class WorkflowRunService
             throw new \InvalidArgumentException('readonly_builtin');
         }
         if (!$builtin && preg_match('/secret|token|password|credential|api[_-]?key/i', $name) === 1) {
+            throw new \InvalidArgumentException('secret_variable');
+        }
+        if (!$builtin && \Agentator\Server\Credential\CredentialService::valueContainsSecret($value)) {
             throw new \InvalidArgumentException('secret_variable');
         }
         $encoded = WorkflowExpression::encode($value);

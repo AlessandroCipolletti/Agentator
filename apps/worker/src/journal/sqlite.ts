@@ -99,6 +99,18 @@ export class WorkerJournal {
         session_id TEXT PRIMARY KEY,
         approved_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS credential_hints (
+        alias TEXT PRIMARY KEY,
+        health TEXT NOT NULL,
+        remaining_quota_status TEXT NOT NULL,
+        usage_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS budget_hints (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        budget_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
     for (const statement of [
       "ALTER TABLE pending_interactions ADD COLUMN app_session_id TEXT NOT NULL DEFAULT ''",
@@ -127,6 +139,7 @@ export class WorkerJournal {
       "ALTER TABLE dispatch_journal ADD COLUMN start_marker TEXT",
       "ALTER TABLE dispatch_journal ADD COLUMN session_id TEXT",
       "ALTER TABLE dispatch_journal ADD COLUMN classification TEXT",
+      "ALTER TABLE dispatch_journal ADD COLUMN created_at TEXT",
       "ALTER TABLE git_receipts ADD COLUMN acked INTEGER NOT NULL DEFAULT 0",
     ]) {
       try {
@@ -180,14 +193,15 @@ export class WorkerJournal {
 
   startDispatch(command: JournalCommand): void {
     this.db.prepare(
-      `INSERT INTO dispatch_journal (command_id, dispatch_id, attempt, fence, scope, state, receipt, native_id, start_marker, session_id, classification)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO dispatch_journal (command_id, dispatch_id, attempt, fence, scope, state, receipt, native_id, start_marker, session_id, classification, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(command_id) DO UPDATE SET dispatch_id = excluded.dispatch_id, attempt = excluded.attempt,
          fence = excluded.fence, scope = excluded.scope, state = excluded.state, receipt = excluded.receipt,
          native_id = COALESCE(excluded.native_id, dispatch_journal.native_id),
          start_marker = COALESCE(excluded.start_marker, dispatch_journal.start_marker),
          session_id = COALESCE(excluded.session_id, dispatch_journal.session_id),
-         classification = COALESCE(excluded.classification, dispatch_journal.classification)`,
+         classification = COALESCE(excluded.classification, dispatch_journal.classification),
+         created_at = COALESCE(dispatch_journal.created_at, excluded.created_at)`,
     ).run(
       command.commandId,
       command.dispatchId,
@@ -200,6 +214,7 @@ export class WorkerJournal {
       command.startMarker ?? null,
       command.sessionId ?? null,
       command.classification ?? null,
+      new Date().toISOString(),
     );
     this.db.prepare(
       `INSERT INTO lease_state (command_id, fence, expires_at) VALUES (?, ?, ?)
@@ -605,6 +620,60 @@ export class WorkerJournal {
       | { session_id: string }
       | undefined;
     return Boolean(row);
+  }
+
+  rememberCredentialHint(alias: string, health: string, remainingQuotaStatus: string, usage: unknown): void {
+    this.db.prepare(
+      `INSERT INTO credential_hints (alias, health, remaining_quota_status, usage_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(alias) DO UPDATE SET health = excluded.health, remaining_quota_status = excluded.remaining_quota_status,
+         usage_json = excluded.usage_json, updated_at = excluded.updated_at`,
+    ).run(alias, health, remainingQuotaStatus, usage === undefined ? null : JSON.stringify(usage), new Date().toISOString());
+  }
+
+  rememberBudget(budget: unknown): void {
+    if (!budget || typeof budget !== "object") return;
+    this.db.prepare(
+      `INSERT INTO budget_hints (id, budget_json, updated_at)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET budget_json = excluded.budget_json, updated_at = excluded.updated_at`,
+    ).run(JSON.stringify(budget), new Date().toISOString());
+  }
+
+  sessionDispatchStats(sessionId: string): { turnCount: number; ageSeconds: number } {
+    if (sessionId === "") return { turnCount: 0, ageSeconds: 0 };
+    const countRow = this.db.prepare("SELECT COUNT(*) AS n FROM dispatch_journal WHERE session_id = ?").get(sessionId) as { n?: number } | undefined;
+    const firstRow = this.db.prepare(
+      "SELECT MIN(created_at) AS first_at FROM dispatch_journal WHERE session_id = ? AND created_at IS NOT NULL",
+    ).get(sessionId) as { first_at?: string | null } | undefined;
+    const firstAt = typeof firstRow?.first_at === "string" ? Date.parse(firstRow.first_at) : Number.NaN;
+    return {
+      turnCount: Number(countRow?.n ?? 0),
+      ageSeconds: Number.isFinite(firstAt) ? Math.max(0, Math.floor((Date.now() - firstAt) / 1000)) : 0,
+    };
+  }
+
+  loadBudget(): {
+    maxTurns: number | null;
+    timeCapSeconds: number | null;
+    maxParallelSessions: number;
+    hardDollarCap: number | null;
+    requirePreciseDollarCap: boolean;
+  } | null {
+    const row = this.db.prepare("SELECT budget_json FROM budget_hints WHERE id = 1").get() as { budget_json?: string } | undefined;
+    if (!row?.budget_json) return null;
+    try {
+      const parsed = JSON.parse(row.budget_json) as Record<string, unknown>;
+      return {
+        maxTurns: typeof parsed.maxTurns === "number" ? parsed.maxTurns : null,
+        timeCapSeconds: typeof parsed.timeCapSeconds === "number" ? parsed.timeCapSeconds : null,
+        maxParallelSessions: typeof parsed.maxParallelSessions === "number" ? parsed.maxParallelSessions : 3,
+        hardDollarCap: typeof parsed.hardDollarCap === "number" ? parsed.hardDollarCap : null,
+        requirePreciseDollarCap: parsed.requirePreciseDollarCap === true,
+      };
+    } catch {
+      return null;
+    }
   }
 
   close(): void {

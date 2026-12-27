@@ -337,6 +337,7 @@ export type SessionRecord = {
   title: string;
   mode: string | null;
   model: string | null;
+  profileAlias?: string | null;
   state: string;
   revision: number;
   scopeRevision: number;
@@ -704,10 +705,93 @@ export function isProjectPage(value: unknown): value is CursorPage<ProjectRecord
   return isCursorPage(value);
 }
 
+export type CredentialProfile = {
+  id: string;
+  alias: string;
+  providerProduct: string;
+  method: string;
+  maskedIdentifier: string;
+  accountAllowanceRef: string | null;
+  allowanceKnown: boolean;
+  health: string;
+  enabled: boolean;
+  permittedModels: string[];
+  allowFast: boolean;
+  allowPaidThirdParty: boolean;
+  priority: number;
+  policyGroup: string | null;
+  lastCheckAt: string | null;
+  usage: Record<string, unknown> | null;
+  resetAt: string | null;
+  remainingQuotaStatus: string;
+  blockedReason: string | null;
+  revision: number;
+};
+
+export type CredentialBudget = {
+  maxTurns: number | null;
+  timeCapSeconds: number | null;
+  maxParallelSessions: number;
+  hardDollarCap: number | null;
+  requirePreciseDollarCap: boolean;
+  providerSpendingPolicy: string;
+  providerSpendingNotes: string | null;
+  officialDashboardUrl: string;
+  revision: number;
+};
+
+export type CredentialsData = {
+  items: CredentialProfile[];
+  nextCursor: string | null;
+  allowances: {
+    knownPools: Array<{ accountAllowanceRef: string; aliases: string[]; shared: boolean }>;
+    unknownIdentityAliases: string[];
+    unknownIdentityIsNotAFreshPool: boolean;
+  };
+  budget: CredentialBudget;
+  usage: {
+    remainingQuotaStatus: string;
+    latestBilledClass: string;
+    latestBilledAmount: number | null;
+    tokens?: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      reasoningTokens: number;
+      totalTokens: number;
+    };
+    billedClasses?: Record<string, number>;
+    source?: string | null;
+    recordedAt?: string | null;
+  };
+  blockedReason: string | null;
+  officialDashboardUrl: string;
+  localManage: string;
+  setupMode: string;
+};
+
 export function isSessionRecord(value: unknown): value is SessionRecord {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   return typeof data.id === "string" && typeof data.title === "string" && !!data.scopeSnapshot;
+}
+
+export function isCredentialsData(value: unknown): value is CredentialsData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return Array.isArray(data.items) && !!data.budget && typeof data.officialDashboardUrl === "string";
+}
+
+export function isCredentialBudget(value: unknown): value is CredentialBudget {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.revision === "number" && typeof data.maxParallelSessions === "number";
+}
+
+export function isCredentialProfile(value: unknown): value is CredentialProfile {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.alias === "string" && typeof data.revision === "number";
 }
 
 export function isSessionPage(value: unknown): value is CursorPage<SessionRecord> {

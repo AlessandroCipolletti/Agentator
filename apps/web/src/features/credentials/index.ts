@@ -1,1 +1,1 @@
-export const CREDENTIALS_FEATURE_PLACEHOLDER = "Credential profiles are Step 27.";
+export { CredentialsPanel } from "./CredentialsPanel";

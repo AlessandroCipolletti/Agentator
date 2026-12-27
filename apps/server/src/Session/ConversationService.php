@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Agentator\Server\Session;
 
 use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Workspace\InventoryService;
@@ -46,6 +47,7 @@ final class ConversationService
                 ? substr(trim($input['firstPrompt']), 0, 80)
                 : ($kind === 'global' ? 'Global session' : 'New session'));
         $id = Ids::uuid();
+        $profileAlias = (new CredentialService($this->pdo, $this->changes))->resolveAlias($workerId, $input['profileAlias'] ?? null);
         $this->pdo->beginTransaction();
         try {
             $insert = $this->pdo->prepare(
@@ -54,7 +56,7 @@ final class ConversationService
                   profile_alias, native_session_ref, state, revision, last_activity_at, archived_at, created_at, updated_at)
                  VALUES
                  (:id, :project_id, :workspace_id, :worker_id, :scope_snapshot, :scope_revision, :title, :mode_default, :model_default,
-                  NULL, NULL, :state, 1, UTC_TIMESTAMP(), NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                  :profile_alias, NULL, :state, 1, UTC_TIMESTAMP(), NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $this->assertSnapshot($snapshot);
             $insert->execute([
@@ -69,6 +71,7 @@ final class ConversationService
                 'model_default' => isset($defaults['model']) && in_array($defaults['model'], ['grok-4.7', 'grok-4.6'], true)
                     ? $defaults['model']
                     : 'grok-4.7',
+                'profile_alias' => $profileAlias,
                 'state' => 'idle',
             ]);
             $this->changes->append('session', $id, 1, 'created');
@@ -170,6 +173,16 @@ final class ConversationService
             }
         }
 
+        $profileAlias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
+            ? (string) $row['profile_alias']
+            : CredentialService::DEFAULT_ALIAS;
+        if (array_key_exists('profileAlias', $input)) {
+            if (!in_array($state, self::IDLE_STATES, true)) {
+                throw new \InvalidArgumentException('profile_requires_idle');
+            }
+            $profileAlias = (new CredentialService($this->pdo, $this->changes))->resolveAlias((string) $row['worker_id'], $input['profileAlias']);
+        }
+
         $snapshot = $this->decodeSnapshot($row['scope_snapshot']);
         $scopeRevision = (int) $row['scope_revision'];
         if (($input['rebind'] ?? false) === true) {
@@ -198,7 +211,7 @@ final class ConversationService
             $update = $this->pdo->prepare(
                 'UPDATE sessions
                  SET title = :title, archived_at = :archived_at, scope_snapshot = :scope_snapshot, scope_revision = :scope_revision,
-                     revision = :revision, updated_at = UTC_TIMESTAMP()
+                     profile_alias = :profile_alias, revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND revision = :expected'
             );
             $update->execute([
@@ -206,6 +219,7 @@ final class ConversationService
                 'archived_at' => $archivedAt,
                 'scope_snapshot' => json_encode($snapshot, JSON_UNESCAPED_SLASHES),
                 'scope_revision' => $scopeRevision,
+                'profile_alias' => $profileAlias,
                 'revision' => $revision,
                 'id' => $id,
                 'expected' => (int) $row['revision'],
@@ -369,6 +383,9 @@ final class ConversationService
             'model' => is_string($row['model_default'] ?? null) && in_array($row['model_default'], ['grok-4.7', 'grok-4.6'], true)
                 ? $row['model_default']
                 : 'grok-4.7',
+            'profileAlias' => is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
+                ? $row['profile_alias']
+                : CredentialService::DEFAULT_ALIAS,
             'state' => $row['state'],
             'revision' => (int) $row['revision'],
             'scopeRevision' => (int) $row['scope_revision'],

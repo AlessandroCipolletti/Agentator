@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { authorizedCredentialRef, resolveGrokExecutable, sanitizeAgentEnv } from "../security/env.js";
+import { authorizedCredentialRef, injectProfileCredential, resolveGrokExecutable, sanitizeAgentEnv } from "../security/env.js";
 import type { WorkerJournal } from "../journal/sqlite.js";
 import { AcpClient, grokAgentArgs, interactionKind } from "./acp-client.js";
 import { boundInteractionSchema, interactionOutcome, nativeInteractionResult } from "./interaction.js";
@@ -54,6 +54,8 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
   constructor(
     private readonly journal: WorkerJournal,
     private readonly hostEnv: NodeJS.ProcessEnv = process.env,
+    private readonly profileSecret: string | null = null,
+    private readonly identityRef: string = AUTH_IDENTITY_REF,
   ) {}
 
   async probe(_profileId: string): Promise<CapabilityReport> {
@@ -63,10 +65,10 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       if (!version.includes(PINNED_GROK_VERSION)) {
         return blocked("adapter_version", version);
       }
-      if (!existsSync(join(homedir(), ".grok", "auth.json"))) {
+      if (!this.profileSecret && !existsSync(join(homedir(), ".grok", "auth.json"))) {
         return blocked("auth_failure", version);
       }
-      authorizedCredentialRef(AUTH_IDENTITY_REF);
+      authorizedCredentialRef(this.identityRef);
       return {
         adapter: SIGNED_OFF_ADAPTER,
         version,
@@ -326,7 +328,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
 
   private spawn(scope: ResolvedScope, model: string, mode: NativeMode): AcpClient {
     const command = resolveGrokExecutable(this.hostEnv);
-    const env = sanitizeAgentEnv(this.hostEnv);
+    const env = injectProfileCredential(sanitizeAgentEnv(this.hostEnv), this.profileSecret);
     const holder: { client?: AcpClient } = {};
     const client = new AcpClient({
       cwd: scope.cwd,
@@ -434,7 +436,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       appSessionId,
       nativeSessionId,
       adapterVersion: PINNED_GROK_VERSION,
-      authIdentityRef: AUTH_IDENTITY_REF,
+      authIdentityRef: this.identityRef,
     };
   }
 }

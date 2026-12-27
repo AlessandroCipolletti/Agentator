@@ -7,6 +7,9 @@ import { executeFixtureCommand } from "./execution/fixture.js";
 import { applyFixtureCommit } from "./execution/fixture-git.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
+import { resolveDispatchProfile } from "./credentials/policy.js";
+import { applyRemotePolicy, markProfileHealth } from "./credentials/store.js";
+import { publishPayload } from "./credentials/status.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
 import { classifyFailure } from "./retry/classify.js";
@@ -77,6 +80,12 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     if (typeof heartbeat.nextPollIntervalMs === "number") {
       suggestedPollMs = heartbeat.nextPollIntervalMs;
     }
+    if (heartbeat.budget) {
+      journal.rememberBudget(heartbeat.budget);
+    }
+    if (heartbeat.credentialPolicy) {
+      applyRemotePolicy(config.agentDataDir, heartbeat.credentialPolicy);
+    }
   };
 
   const controlTimer = setInterval(() => {
@@ -130,6 +139,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     reconcileOrphanLocks(journal);
     await client.inventory(scanWorkspace(workspaceRoot, journal));
     await client.capabilities(pinnedCatalogue() as unknown as Record<string, unknown>);
+    await publishCredentialStatus(client, journal, config.agentDataDir, config.fixtureAdapter);
     lastInventoryAt = Date.now();
 
     while (!stopping) {
@@ -160,7 +170,12 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           lastInventoryAt = Date.now();
         }
         const occupying = [...inFlight.values()].filter((item) => !item.waiting).length;
-        const available = Math.max(0, (config.maxConcurrentSessions || 1) - occupying);
+        const budget = journal.loadBudget();
+        const parallelCap = Math.min(
+          config.maxConcurrentSessions || 1,
+          budget?.maxParallelSessions ?? (config.maxConcurrentSessions || 1),
+        );
+        const available = Math.max(0, parallelCap - occupying);
         const claimed = available > 0
           ? await client.claim(epoch, available)
           : { commands: [], nextPollIntervalMs: suggestedPollMs };
@@ -327,6 +342,7 @@ async function runCommand(options: {
   const dispatchId = existing?.dispatchId && existing.state === "intent" ? existing.dispatchId : randomUUID();
   const scope = typeof options.command.payload.folderId === "string" ? options.command.payload.folderId : "workspace";
   const sessionId = typeof options.command.payload.sessionId === "string" ? options.command.payload.sessionId : "";
+  const sessionStats = options.journal.sessionDispatchStats(sessionId);
   try {
     options.journal.startDispatch({
       commandId: options.command.id,
@@ -368,6 +384,20 @@ async function runCommand(options: {
           effort: options.command.payload.effort,
           catalogueRevision: options.command.payload.catalogueRevision,
           allowFixture: true,
+        });
+        resolveDispatchProfile({
+          agentDataDir: options.agentDataDir,
+          alias: options.command.payload.profileAlias,
+          model: options.command.payload.model ?? "fixture",
+          mode: options.command.payload.mode,
+          speed: options.command.payload.speed,
+          effort: options.command.payload.effort,
+          catalogueRevision: options.command.payload.catalogueRevision,
+          allowFixture: true,
+          budget: options.journal.loadBudget(),
+          billedClass: "unknown",
+          sessionTurnCount: sessionStats.turnCount,
+          sessionAgeSeconds: sessionStats.ageSeconds,
         });
       } catch (error) {
         executed = {
@@ -489,6 +519,8 @@ async function runCommand(options: {
       options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
       maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
       if (fixtureText.includes("FIXTURE_QUOTA")) {
+        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        markProfileHealth(options.agentDataDir, alias, "exhausted", "quota_exhausted");
         executed = {
           status: "failed",
           result: {
@@ -665,6 +697,15 @@ async function runCommand(options: {
         },
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
+      const failureClass = typeof turn.result.failureClass === "string" ? turn.result.failureClass : null;
+      const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+      if (failureClass === "quota_exhausted") {
+        markProfileHealth(options.agentDataDir, alias, "exhausted", "quota_exhausted");
+      } else if (failureClass === "auth_failure") {
+        markProfileHealth(options.agentDataDir, alias, "auth_failed", "auth_failed");
+      } else if (failureClass === "rate_throttle") {
+        markProfileHealth(options.agentDataDir, alias, "throttled", "rate_throttle");
+      }
       options.journal.markDispatchState(options.command.id, "dispatched", {
         nativeId: typeof turn.result.nativeId === "string" ? turn.result.nativeId : undefined,
       });
@@ -1298,6 +1339,64 @@ function applyTurnArtifactChecks(
     result.verifiedArtifacts = verified;
   }
   return { ...executed, result };
+}
+
+async function publishCredentialStatus(
+  client: ControlPlaneClient,
+  journal: WorkerJournal,
+  agentDataDir: string,
+  fixtureAdapter: boolean,
+): Promise<void> {
+  const payload = fixtureAdapter
+    ? {
+        profiles: [
+          {
+            alias: "cached-login",
+            method: "cached_login",
+            maskedIdentifier: "cached Grok login",
+            accountAllowanceRef: null,
+            allowanceKnown: false,
+            capabilities: { models: ["grok-4.7", "grok-4.6"], speed: ["standard"], effort: [] },
+            health: "ready",
+            enabled: true,
+            permittedModels: ["grok-4.7", "grok-4.6"],
+            allowFast: false,
+            allowPaidThirdParty: false,
+            priority: 10,
+            policyGroup: null,
+            lastCheckAt: new Date().toISOString(),
+            usage: null,
+            resetAt: null,
+            remainingQuotaStatus: "unknown",
+            blockedReason: null,
+          },
+        ],
+        providerSpendingPolicy: {
+          status: "unverified",
+          notes: "Fixture runtime does not query provider usage. Remaining quota stays unknown.",
+        },
+      }
+    : publishPayload(agentDataDir, { ...process.env, AGENTATOR_CREDENTIAL_PROBE: process.env.AGENTATOR_CREDENTIAL_PROBE ?? "1" });
+  const profiles = Array.isArray(payload.profiles) ? payload.profiles : [];
+  for (const profile of profiles) {
+    if (!profile || typeof profile !== "object") continue;
+    const row = profile as Record<string, unknown>;
+    if (typeof row.alias === "string") {
+      journal.rememberCredentialHint(
+        row.alias,
+        typeof row.health === "string" ? row.health : "unknown",
+        "unknown",
+        row.usage ?? null,
+      );
+    }
+  }
+  const published = await client.credentialStatus(payload);
+  if (published.budget) {
+    journal.rememberBudget(published.budget);
+  }
+  if (Array.isArray(published.items)) {
+    applyRemotePolicy(agentDataDir, published.items);
+  }
 }
 
 function interactionAnswerKey(nativeSessionId: string, nativeRequestId: string): string {

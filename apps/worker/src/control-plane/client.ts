@@ -23,6 +23,10 @@ export class ControlPlaneClient {
     return this.post("/api/v1/worker/capabilities", snapshot);
   }
 
+  async credentialStatus(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/credential-status", payload);
+  }
+
   async claim(epoch: number, limit: number): Promise<Record<string, unknown>> {
     return this.post("/api/v1/worker/claim", { epoch, limit });
   }

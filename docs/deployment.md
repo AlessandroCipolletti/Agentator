@@ -88,6 +88,8 @@ Local Mac checks do not clear those items.
 - Smoke tests use PHP on `127.0.0.1:18200` so they can run beside the dev API
 - `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
 - Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
+- Local credential setup is CLI-only: `pnpm credentials:add -- <alias>`, `pnpm credentials:list`, `pnpm credentials:replace -- <alias>`, and `pnpm credentials:remove -- <alias>`. Hidden input is used for add and replace. A localhost setup view was not built. Secrets stay in the macOS Keychain, or in a private `0600` file when `AGENTATOR_CREDENTIAL_STORE=file`.
+- Apply migration `20261227_0019_credentials_usage` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`.
 
 Backup guidance: dump MySQL/MariaDB and copy private attachments before schema changes. Keep dumps outside the public document root. Do not store provider keys in backups.
 

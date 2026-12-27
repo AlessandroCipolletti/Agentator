@@ -11,7 +11,7 @@ import { grokAgentArgs } from "../dist/provider/acp-client.js";
 import { boundInteractionSchema, isSensitivePermission, nativeInteractionResult, validateWorkerAnswer } from "../dist/provider/interaction.js";
 import { permissionLaunchArgs } from "../dist/provider/scope-guard.js";
 import { GrokAcpAdapter } from "../dist/provider/grok-adapter.js";
-import { authorizedCredentialRef, envContainsSecrets, resolveGrokExecutable, sanitizeAgentEnv } from "../dist/security/env.js";
+import { authorizedCredentialRef, envContainsSecrets, injectProfileCredential, resolveGrokExecutable, sanitizeAgentEnv } from "../dist/security/env.js";
 import { loadWorkerConfig } from "../dist/config/index.js";
 import { stableFolderId } from "../dist/workspace/inventory.js";
 
@@ -60,6 +60,7 @@ test("sanitized env injects only the cached login reference", () => {
   assert.equal(clean.WORKER_SECRET_REF, undefined);
   assert.equal(envContainsSecrets(clean, ["xai-secret", "gh-secret", "db-secret"]), false);
   assert.equal(authorizedCredentialRef().identityRef, "cached-grok-login");
+  assert.equal(injectProfileCredential(clean, "profile-secret").CURSOR_API_KEY, "profile-secret");
   assert.throws(() => authorizedCredentialRef("xai-inference"), /unsupported_credential_ref/);
   assert.throws(() => resolveGrokExecutable({ GROK_BIN: "/tmp/not-grok", HOME: "/Users/owner" }), /untrusted_executable/);
 });

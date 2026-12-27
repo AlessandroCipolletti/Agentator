@@ -5,6 +5,9 @@ import {
   isAuthDevicesData,
   isAuthSessionData,
   isCapabilityCatalogue,
+  isCredentialBudget,
+  isCredentialProfile,
+  isCredentialsData,
   isChangesData,
   isFolderPage,
   isHealthData,
@@ -32,6 +35,9 @@ import {
   type AuthDevicesData,
   type AuthSessionData,
   type CapabilityCatalogue,
+  type CredentialBudget,
+  type CredentialProfile,
+  type CredentialsData,
   type ChangesData,
   type FolderInventoryItem,
   type HealthData,
@@ -143,6 +149,19 @@ export async function revokeAllDevices(): Promise<void> {
 export async function fetchCapabilities(): Promise<CapabilityCatalogue> {
   const response = await fetch("/api/v1/capabilities", { credentials: "include" });
   return parseEnvelope(response, isCapabilityCatalogue);
+}
+
+export async function fetchCredentials(): Promise<CredentialsData> {
+  const response = await fetch("/api/v1/credentials", { credentials: "include" });
+  return parseEnvelope(response, isCredentialsData);
+}
+
+export async function patchCredentialPolicy(id: string, body: Record<string, unknown>): Promise<CredentialProfile> {
+  return mutateJson(`/api/v1/credentials/${id}/policy`, body, isCredentialProfile, "PATCH");
+}
+
+export async function patchCredentialBudget(body: Record<string, unknown>): Promise<CredentialBudget> {
+  return mutateJson("/api/v1/credentials/budget", body, isCredentialBudget, "PATCH");
 }
 
 export async function fetchWorkspace(): Promise<WorkspaceData> {

@@ -1,0 +1,467 @@
+<?php
+
+declare(strict_types=1);
+
+use Agentator\Server\Auth\Cookies;
+use Agentator\Server\Auth\Csrf;
+use Agentator\Server\Auth\SessionService as AuthSessionService;
+use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Credential\CredentialService;
+use Agentator\Server\Http\App;
+use Agentator\Server\Http\Config;
+use Agentator\Server\Persistence\Database;
+use Agentator\Server\Queue\ChangeLog;
+use Agentator\Server\Queue\CommandQueue;
+use Agentator\Server\Session\ConversationService;
+use Agentator\Server\Session\TurnService;
+use Agentator\Server\Workspace\InventoryService;
+use Agentator\Server\Workspace\ProjectService;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+if (!isset($failures)) {
+    $failures = 0;
+}
+
+if (!function_exists('expect')) {
+    function expect(bool $condition, string $message): void
+    {
+        global $failures;
+        if ($condition) {
+            echo "PASS {$message}\n";
+            return;
+        }
+        $failures++;
+        echo "FAIL {$message}\n";
+    }
+}
+
+expect(CredentialService::billedClass(null) === 'unknown', 'nullable billed amount stays unknown');
+expect(CredentialService::billedClass(0) === 'zero' && CredentialService::billedClass(0.0) === 'zero', 'billed zero is distinct from unknown');
+expect(CredentialService::billedClass(1.25) === 'reported', 'reported billed amount is classified');
+expect(CredentialService::remainingQuotaStatus('unknown') === 'unknown', 'unknown remaining quota stays unknown');
+expect(CredentialService::containsSecret(['alias' => 'cached-login', 'apiKey' => 'abcd']) === true, 'secret field names are detected');
+expect(CredentialService::containsSecret(['alias' => 'cached-login', 'maskedIdentifier' => '****1234']) === false, 'masked aliases are not treated as secrets');
+expect(CredentialService::textContainsSecret('please use xai-secret-value-here') === true, 'prompt text with an inference key is treated as a secret');
+expect(CredentialService::textContainsSecret('record usage without inventing quota') === false, 'ordinary prompt text is not treated as a secret');
+expect(CredentialService::valueContainsSecret(['note' => 'CURSOR_API_KEY=gb_live_example']) === true, 'workflow variable values reject secret injection');
+
+$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+if (!$config->isValid()) {
+    expect(false, 'credential tests require a valid local .env');
+    return;
+}
+
+$pdo = Database::connect($config);
+$migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
+$migrator->migrate();
+expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'credential tests use the credentials usage schema');
+
+$columns = $pdo->query('SHOW COLUMNS FROM credentials_metadata')->fetchAll(PDO::FETCH_COLUMN);
+$secretColumns = array_values(array_filter($columns, static fn ($name) => preg_match('/secret|token|password|api_key|raw_key/', (string) $name) === 1));
+expect($secretColumns === [], 'credentials_metadata has no secret columns');
+
+$workers = new WorkerAuth($pdo);
+$enrolled = $workers->enroll('Credential test worker', '0.0.0');
+$worker = $workers->authenticate([
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+]);
+$workerId = (string) $worker['id'];
+$changes = new ChangeLog($pdo);
+$queue = new CommandQueue($pdo, $changes);
+$inventory = new InventoryService($pdo, $changes);
+$queue->ensureWorkspace($workerId);
+$workspaceId = $inventory->workspaceId($workerId);
+$credentials = new CredentialService($pdo, $changes);
+
+$published = $credentials->publishStatus($workerId, [
+    'profiles' => [
+        [
+            'alias' => 'cached-login',
+            'method' => 'cached_login',
+            'maskedIdentifier' => 'cached Grok login',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ],
+        [
+            'alias' => 'build-user',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****9f2a',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+        ],
+        [
+            'alias' => 'unknown-pool',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****bbbb',
+            'allowanceKnown' => false,
+            'health' => 'unknown',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ],
+    ],
+    'providerSpendingPolicy' => [
+        'status' => 'observed_usage_json',
+        'notes' => 'payAsYouGo.mode unlimited; usedCents 0. Remaining quota stays unknown.',
+    ],
+]);
+expect(count($published['items']) >= 3, 'worker status publishes non-secret profile metadata');
+$shared = null;
+foreach ($published['allowances']['knownPools'] as $pool) {
+    if (($pool['accountAllowanceRef'] ?? '') === 'allowance:aaa111') {
+        $shared = $pool;
+    }
+}
+expect(is_array($shared) && ($shared['shared'] ?? false) === true && count($shared['aliases']) === 2, 'shared-pool keys count as one allowance');
+expect(in_array('unknown-pool', $published['allowances']['unknownIdentityAliases'], true), 'unknown identity is not invented as a fresh pool');
+expect(($published['usage']['remainingQuotaStatus'] ?? '') === 'unknown', 'GET metadata keeps remaining quota unknown');
+expect(($published['budget']['providerSpendingPolicy'] ?? '') === 'observed_usage_json', 'provider-side spending policy status is recorded');
+
+$secretRejected = false;
+try {
+    $credentials->publishStatus($workerId, [
+        'profiles' => [[
+            'alias' => 'leaky',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****leak',
+            'apiKey' => 'super-secret-value-should-not-store',
+            'health' => 'ready',
+        ]],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $secretRejected = $error->getMessage() === 'secret_payload';
+}
+expect($secretRejected, 'worker status containing a key-like payload is rejected');
+$stored = json_encode($pdo->query('SELECT alias, masked_identifier, account_allowance_ref, capabilities_json, usage_json FROM credentials_metadata')->fetchAll()) ?: '';
+expect(!str_contains($stored, 'super-secret-value-should-not-store'), 'credentials_metadata never stores a raw key');
+
+$worker = $workers->heartbeat($worker, [
+    'start' => false,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'acp'],
+]);
+$pdo->prepare('UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 3 SECOND) WHERE id = :id')->execute(['id' => $workerId]);
+$primary = $workers->primaryWorker();
+expect(is_array($primary) && (string) ($primary['id'] ?? '') === $workerId, 'credential tests use the primary worker');
+
+$login = (new AuthSessionService($pdo, $config))->create('Credential HTTP', 'test', '127.0.0.1');
+$app = new App($config, $root . '/migrations');
+$origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
+$headers = [
+    'Cookie' => Cookies::NAME . '=' . $login['token'],
+    'Origin' => $origin,
+    Csrf::HEADER => $login['csrf'],
+    'Content-Type' => 'application/json',
+];
+$list = $app->handle('GET', '/api/v1/credentials', [
+    'Cookie' => Cookies::NAME . '=' . $login['token'],
+    'Origin' => $origin,
+]);
+$listJson = json_encode($list->payload) ?: '';
+expect($list->status === 200 && str_contains($listJson, 'cached-login') && str_contains($listJson, '****9f2a'), 'GET /credentials returns aliases and masked identifiers');
+expect(!str_contains($listJson, 'super-secret') && !preg_match('/"apiKey"/', $listJson), 'GET /credentials payloads contain aliases only');
+expect(($list->payload['data']['usage']['remainingQuotaStatus'] ?? '') === 'unknown', 'GET /credentials does not invent remaining quota');
+expect(($list->payload['data']['setupMode'] ?? '') === 'cli', 'remote setup stays CLI-only');
+
+$workerBrowser = $app->handle('GET', '/api/v1/credentials', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+]);
+expect($workerBrowser->status === 401, 'worker secrets cannot read browser credential routes');
+$cookieWorker = $app->handle('POST', '/api/v1/worker/credential-status', [
+    'Cookie' => Cookies::NAME . '=' . $login['token'],
+    'Origin' => $origin,
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'cred-cookie-' . substr($enrolled['id'], 0, 8),
+], json_encode(['profiles' => []], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($cookieWorker->status === 401, 'browser cookies cannot post worker credential status');
+
+$profile = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($profile), 'published user profile is stored');
+$policyHeaders = $headers;
+$policyHeaders['Idempotency-Key'] = 'cred-policy-' . substr($enrolled['id'], 0, 8);
+$patched = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $policyHeaders, json_encode([
+    'expectedRevision' => (int) $profile['revision'],
+    'enabled' => true,
+    'permittedModels' => ['grok-4.7'],
+    'priority' => 20,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($patched->status === 200 && ($patched->payload['data']['priority'] ?? 0) === 20, 'policy PATCH updates non-secret profile metadata');
+$replay = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $policyHeaders, json_encode([
+    'expectedRevision' => (int) $profile['revision'],
+    'enabled' => true,
+    'permittedModels' => ['grok-4.7'],
+    'priority' => 20,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($replay->status === 200 && ($replay->payload['data']['revision'] ?? null) === ($patched->payload['data']['revision'] ?? null), 'policy PATCH Idempotency-Key replay returns the same revision');
+$conflictHeaders = $policyHeaders;
+$conflictHeaders['Idempotency-Key'] = 'cred-policy-conflict-' . substr($enrolled['id'], 0, 8);
+$conflict = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $conflictHeaders, json_encode([
+    'expectedRevision' => (int) $profile['revision'],
+    'enabled' => false,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($conflict->status === 409, 'policy PATCH revision conflict returns 409');
+$secretPatchHeaders = $policyHeaders;
+$secretPatchHeaders['Idempotency-Key'] = 'cred-policy-secret-' . substr($enrolled['id'], 0, 8);
+$secretPatch = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $secretPatchHeaders, json_encode([
+    'expectedRevision' => (int) ($patched->payload['data']['revision'] ?? 0),
+    'apiKey' => 'should-not-be-accepted',
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($secretPatch->status === 400 && ($secretPatch->payload['error']['details']['reason'] ?? '') === 'secret_field', 'policy PATCH with a secret field is rejected');
+
+$projects = new ProjectService($pdo, $changes, $inventory);
+$sessions = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
+$turns = new TurnService($pdo, $changes);
+$session = $sessions->create($workspaceId, $workerId, ['title' => 'Credential session', 'profileAlias' => 'cached-login']);
+expect(($session['profileAlias'] ?? '') === 'cached-login', 'session creation stores the selected profile alias');
+$accepted = $turns->send($session, [
+    'text' => 'record usage without inventing quota',
+    'clientMessageId' => 'cred-usage',
+    'expectedSessionRevision' => $session['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$payloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$payloadStmt->execute(['id' => $accepted['turn']['id'] ?? '']);
+$payload = json_decode((string) $payloadStmt->fetchColumn(), true);
+expect(($payload['profileAlias'] ?? '') === 'cached-login', 'dispatch payload carries the session profile alias');
+$scopeRejected = false;
+try {
+    $fresh = $sessions->get($session['id']) ?? $session;
+    $turns->send($fresh, [
+        'text' => 'child cannot change profile',
+        'clientMessageId' => 'cred-scope',
+        'expectedSessionRevision' => $fresh['revision'],
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+        'profileAlias' => 'build-user',
+        'attachmentIds' => [],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $scopeRejected = $error->getMessage() === 'profile_scope';
+}
+expect($scopeRejected, 'a prompt cannot implicitly change the credential profile');
+$secretPromptRejected = false;
+try {
+    $freshSecret = $sessions->get($session['id']) ?? $session;
+    $turns->send($freshSecret, [
+        'text' => 'use this key xai-not-a-real-secret-value',
+        'clientMessageId' => 'cred-secret-prompt',
+        'expectedSessionRevision' => $freshSecret['revision'],
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+        'attachmentIds' => [],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $secretPromptRejected = $error->getMessage() === 'secret_prompt';
+}
+expect($secretPromptRejected, 'a prompt cannot carry a secret-like credential');
+
+$turnRow = $pdo->prepare('SELECT * FROM turns WHERE id = :id');
+$turnRow->execute(['id' => $accepted['turn']['id'] ?? '']);
+$turn = $turnRow->fetch();
+$credentials->recordTurnUsage(is_array($turn) ? $turn : [], [
+    'inputTokens' => 11,
+    'outputTokens' => 7,
+    'totalTokens' => 18,
+    'billedAmount' => null,
+], 'acp');
+$usage = $pdo->query("SELECT billed_class, billed_amount, remaining_quota_status, provider_report_key FROM usage_records WHERE turn_id = " . $pdo->quote((string) ($accepted['turn']['id'] ?? '')))->fetch();
+expect(is_array($usage) && $usage['billed_class'] === 'unknown' && $usage['billed_amount'] === null && $usage['remaining_quota_status'] === 'unknown', 'usage records keep nullable cost and unknown remaining quota');
+$credentials->recordTurnUsage(is_array($turn) ? $turn : [], ['billedAmount' => null], 'acp');
+$dup = (int) $pdo->query("SELECT COUNT(*) FROM usage_records WHERE provider_report_key = " . $pdo->quote('turn:' . ($accepted['turn']['id'] ?? '') . ':acp'))->fetchColumn();
+expect($dup === 1, 'usage unique provider report key prevents duplicate rows');
+
+$budget = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $budget['revision'],
+    'requirePreciseDollarCap' => true,
+    'hardDollarCap' => 1,
+]);
+$budgetBlocked = false;
+try {
+    $credentials->assertBudget($session['id']);
+} catch (InvalidArgumentException $error) {
+    $budgetBlocked = $error->getMessage() === 'budget_data_unavailable';
+}
+expect($budgetBlocked, 'precise budget cap fails closed when billed usage is unknown');
+$reset = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $reset['revision'],
+    'requirePreciseDollarCap' => false,
+    'hardDollarCap' => null,
+    'maxTurns' => null,
+    'timeCapSeconds' => null,
+]);
+
+$disabled = $credentials->findByAlias($workerId, 'unknown-pool');
+$ownerDisabled = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($ownerDisabled), 'build-user remains registered before disable');
+$credentials->patchPolicy((string) $ownerDisabled['id'], [
+    'expectedRevision' => (int) $ownerDisabled['revision'],
+    'enabled' => false,
+]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ]],
+]);
+$afterRepublish = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($afterRepublish) && (int) $afterRepublish['enabled'] === 0, 'worker republish cannot undo a remote disable');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'unknown-pool',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'allowanceKnown' => false,
+        'health' => 'auth_failed',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'blockedReason' => 'auth_failed',
+    ]],
+]);
+$authBlocked = false;
+try {
+    $credentials->assertDispatchAllowed($workerId, 'unknown-pool', 'grok-4.7', 'standard', null);
+} catch (InvalidArgumentException $error) {
+    $authBlocked = $error->getMessage() === 'profile_auth_failed';
+}
+expect($authBlocked, 'auth_failed profiles are refused before dispatch');
+expect(is_array($disabled), 'unknown-pool profile remains registered');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'unknown-pool',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'allowanceKnown' => false,
+        'health' => 'exhausted',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'blockedReason' => 'quota_exhausted',
+    ]],
+]);
+$exhaustedBlocked = false;
+try {
+    $credentials->assertDispatchAllowed($workerId, 'unknown-pool', 'grok-4.7', 'standard', null);
+} catch (InvalidArgumentException $error) {
+    $exhaustedBlocked = $error->getMessage() === 'profile_unavailable';
+}
+expect($exhaustedBlocked, 'exhausted profiles are refused without switching');
+
+$beat = $app->handle('POST', '/api/v1/worker/heartbeat', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'cred-beat-' . substr($enrolled['id'], 0, 8),
+], '{"start":true,"version":"0.0.0"}');
+expect($beat->status === 200 && isset($beat->payload['data']['budget']['maxParallelSessions']), 'worker heartbeat publishes non-secret budget settings');
+expect(isset($beat->payload['data']['credentialPolicy']) && is_array($beat->payload['data']['credentialPolicy']), 'worker heartbeat publishes non-secret credential policy');
+$budgetHeaders = $headers;
+$budgetHeaders['Idempotency-Key'] = 'cred-budget-' . substr($enrolled['id'], 0, 8);
+$budgetNow = $credentials->publicBudget();
+$budgetPatch = $app->handle('PATCH', '/api/v1/credentials/budget', $budgetHeaders, json_encode([
+    'expectedRevision' => $budgetNow['revision'],
+    'maxParallelSessions' => 3,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+$budgetReplay = $app->handle('PATCH', '/api/v1/credentials/budget', $budgetHeaders, json_encode([
+    'expectedRevision' => $budgetNow['revision'],
+    'maxParallelSessions' => 3,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($budgetPatch->status === 200 && $budgetReplay->status === 200 && ($budgetReplay->payload['data']['revision'] ?? null) === ($budgetPatch->payload['data']['revision'] ?? null), 'budget PATCH Idempotency-Key replay returns the same revision');
+
+$parallelBudget = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $parallelBudget['revision'],
+    'maxParallelSessions' => 1,
+]);
+$capA = $sessions->create($workspaceId, $workerId, ['title' => 'Cap A', 'profileAlias' => 'cached-login']);
+$capB = $sessions->create($workspaceId, $workerId, ['title' => 'Cap B', 'profileAlias' => 'cached-login']);
+$turns->send($capA, [
+    'text' => 'cap a',
+    'clientMessageId' => 'cred-cap-a',
+    'expectedSessionRevision' => $capA['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$turns->send($capB, [
+    'text' => 'cap b',
+    'clientMessageId' => 'cred-cap-b',
+    'expectedSessionRevision' => $capB['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$claim = $app->handle('POST', '/api/v1/worker/claim', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'cred-claim-' . substr($enrolled['id'], 0, 8),
+], json_encode(['epoch' => (int) ($beat->payload['data']['epoch'] ?? 1), 'limit' => 2], JSON_UNESCAPED_SLASHES) ?: '{}');
+$claimedTurns = 0;
+foreach (($claim->payload['data']['commands'] ?? []) as $command) {
+    if (in_array(($command['type'] ?? ''), ['session.turn', 'workflow.prompt'], true)) {
+        $claimedTurns++;
+    }
+}
+expect($claim->status === 200 && $claimedTurns === 1, 'owner max parallel sessions caps worker claim');
+$restoreParallel = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $restoreParallel['revision'],
+    'maxParallelSessions' => 3,
+]);
+
+$timeSession = $sessions->create($workspaceId, $workerId, ['title' => 'Time cap', 'profileAlias' => 'cached-login']);
+$pdo->prepare('UPDATE sessions SET created_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 SECOND) WHERE id = :id')->execute(['id' => $timeSession['id']]);
+$timeBudget = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $timeBudget['revision'],
+    'timeCapSeconds' => 5,
+]);
+$timeFresh = $sessions->get($timeSession['id']) ?? $timeSession;
+$timeBlocked = false;
+try {
+    $turns->send($timeFresh, [
+        'text' => 'after time cap',
+        'clientMessageId' => 'cred-time',
+        'expectedSessionRevision' => $timeFresh['revision'],
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+        'attachmentIds' => [],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $timeBlocked = $error->getMessage() === 'budget_time_cap';
+}
+$paused = $sessions->get($timeSession['id']);
+expect($timeBlocked && is_array($paused) && ($paused['state'] ?? '') === 'paused', 'time cap pauses the session at a safe boundary');
+$resetTime = $credentials->publicBudget();
+$credentials->patchBudget([
+    'expectedRevision' => $resetTime['revision'],
+    'timeCapSeconds' => null,
+    'maxParallelSessions' => 3,
+    'requirePreciseDollarCap' => false,
+    'hardDollarCap' => null,
+]);
