@@ -18,7 +18,7 @@ import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
-import { placePlanInDirectory, previewWorkspaceFile } from "./workspace/plans.js";
+import { placePlanInDirectory, previewWorkspaceFile, resolvePlanFolder } from "./workspace/plans.js";
 import { listAttachableFiles } from "./workspace/list-files.js";
 import { stageBytes } from "./workspace/staging.js";
 import { describeSpeech, transcribeLocal } from "./speech/index.js";
@@ -616,6 +616,13 @@ async function runCommand(options: {
           markWaiting: options.markWaiting,
         });
       } else {
+      let fixtureCwd = options.workspaceRoot;
+      try {
+        const snapshot = parseScopeSnapshot(options.command.payload.scope);
+        fixtureCwd = resolveSessionScope(options.workspaceRoot, options.journal, snapshot, options.agentDataDir).cwd;
+      } catch {
+        fixtureCwd = options.workspaceRoot;
+      }
       const turn = await runFixtureTurn({
         commandId: options.command.id,
         turnId,
@@ -624,6 +631,8 @@ async function runCommand(options: {
         delayMs,
         cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
         workspaceRoot: options.workspaceRoot,
+        cwd: fixtureCwd,
+        planFolder: resolvePlanFolder(options.command.payload ?? {}),
         mode: typeof options.command.payload.mode === "string" ? options.command.payload.mode : "agent",
         model: typeof options.command.payload.model === "string" ? options.command.payload.model : "fixture",
       });

@@ -15,7 +15,7 @@ import {
 import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./attachments.js";
-import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
+import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
 import { classifyFailure } from "../retry/classify.js";
 
 export type ProductionTurnResult = {
@@ -295,6 +295,7 @@ export async function runProductionTurn(options: {
             rootId: snapshot.kind === "global" ? "workspace" : snapshot.primaryRootId,
             sessionId,
             nativePlanContent: adapter.planContentFor(sessionId),
+            planFolder: resolvePlanFolder(options.payload),
           });
         }
         await options.bridge.postEvent({
@@ -384,9 +385,10 @@ export async function runProductionTurn(options: {
     }
     let artifact: PlanArtifactRef | null = null;
     if (mode === "plan" && planBefore) {
+      const planFolder = resolvePlanFolder(options.payload);
       const nativePlan = adapter.planContentFor(sessionId);
       if (nativePlan && nativePlan.trim() !== "") {
-        writeNativePlanContent(scope.cwd, nativePlan, `native-${sessionId.slice(0, 8)}.plan.md`);
+        writeNativePlanContent(scope.cwd, nativePlan, `native-${sessionId.slice(0, 8)}.plan.md`, planFolder);
       }
       try {
         artifact = capturePlanArtifact({
@@ -394,6 +396,7 @@ export async function runProductionTurn(options: {
           cwd: scope.cwd,
           before: planBefore,
           rootId: snapshot.kind === "global" ? "workspace" : snapshot.primaryRootId,
+          planFolder,
         });
       } catch (error) {
         if (outcome.status === "succeeded") {
@@ -483,6 +486,7 @@ function enrichPlanReviewSchema(options: {
   rootId: string;
   sessionId: string;
   nativePlanContent?: string | null;
+  planFolder?: string;
 }): Record<string, unknown> {
   const nativePlan = typeof options.nativePlanContent === "string" ? options.nativePlanContent : "";
   const schemaPlan = typeof options.schema.planContent === "string" ? options.schema.planContent : "";
@@ -497,6 +501,7 @@ function enrichPlanReviewSchema(options: {
       rootId: options.rootId,
       planContent,
       planName: `native-${options.sessionId.slice(0, 8)}.plan.md`,
+      planFolder: options.planFolder,
     });
     return {
       ...options.schema,

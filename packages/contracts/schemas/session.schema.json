@@ -22,6 +22,7 @@
         "scopeRevision": { "type": "integer" },
         "primaryRootId": { "type": "string" },
         "roots": { "type": "array", "maxItems": 500 },
+        "projectName": { "type": ["string", "null"], "maxLength": 191 },
         "instruction": { "type": ["string", "null"] },
         "capturedAt": { "type": "string" }
       }

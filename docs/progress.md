@@ -4164,3 +4164,78 @@ No new migration. Keep `20261227_0023_attachments_transcriptions`.
 
 Wait for the owner. Do not start Step 31 until the owner requests it.
 
+## Step 31 — Workspace/project knowledge extension (conditional owner scope)
+
+**Result: NOT APPLICABLE**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Depends on: Step 30 PASS. Step 07 session isolation and Step 14 Git policy already exist.  
+Out of scope and not started: Step 32 security audit.
+
+NOT APPLICABLE here means the owner excluded Git-backed workspace/project memory. It is not a silent skip of a required step. No semantic search service, embeddings, QMD, pinned master conversations, memory promotion endpoints, or autonomous delegation were installed. Fresh sessions still start empty. Step 34 does not depend on implementing this extension.
+
+### Owner decision
+
+Asked on 2026-12-27 whether Git-backed workspace/project memory is in delivered scope. The owner answered the same day, paraphrased: long-term project memory is not wanted. What matters is selecting each project's local folders and Git repositories that an agent may read and modify, and having each new agent session do the requested work. Saving what past sessions did is not wanted. Plan files created in Plan mode should still remain saved.
+
+That answer excludes the Step 31 memory extension. Project root selection and ordinary Plan-mode `.plan.md` files stay in the already delivered product.
+
+### What was confirmed
+
+- No `/api/v1/memory` routes, pin/promote UI, `workspace-memory/` store, memory tables, QMD, or embeddings were added.
+- Session create still stores `native_session_ref` as `NULL`, copies no transcript, and freezes the selected project or workspace roots.
+- A later turn with no journal mapping calls native `session/new`. Resume uses `session/load` only for that same app session.
+- Native Plan mode still writes `.plan.md` under the approved working directory `plans/` folder. Those files remain on disk independently of any memory extension.
+- Workflow prompt blocks still reject `subagents`, `fanOut`, `combinePrompts`, and `newSession`.
+- Schema stays `20261227_0023_attachments_transcriptions` (`schema_meta` 23). No Step 31 migration.
+- Auto Plan count is 0.
+
+### Commands and results
+
+- `php apps/server/tests/FoundationTest.php` all PASS, including schema `20261227_0023_attachments_transcriptions`.
+- `php apps/server/tests/ProjectTest.php` all PASS, including `new sessions retain no previous chat or native handle` and project sessions receiving only the selected roots.
+- PDO check: `schema_meta` 23, Auto Plan 0, no memory/knowledge/qmd tables.
+- `WorkflowValidator::validate` on the three-prompt fixture with `blocks[0].subagents` set: rejected with `forbidden_field`.
+- Source inspection: `ConversationService::create` inserts a new session with a null native handle; `writeNativePlanContent` writes the plan file; `App.php` has no memory routes.
+
+### Isolation
+
+| Item | Result | Evidence |
+|---|---|---|
+| A05 fresh session | PASS at application layer | New Project B sessions keep the selected roots and start with no previous chat or native handle. |
+| Whole-memory injection | PASS | No memory search, promotion, or excerpt-injection path exists. |
+| Plan files remain | PASS | Worker still writes native plan content to `plans/*.plan.md` in the session cwd. |
+| Workflow subagents | PASS | Validator rejects a prompt block that includes `subagents`. |
+| Step 34 dependency | PASS | Step 34 accepts owner-excluded NOT APPLICABLE and does not require this extension. |
+
+### Limitations
+
+- Real Grok A05 (`tests/e2e/grok.mjs`) was not re-run in this step. The plan does not require a real provider check for NOT APPLICABLE. Step 09 previously recorded that a new session did not contain `STEP09_TOKEN_ALPHA`.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Memory promotion/search tests were not run because the extension was excluded.
+
+### Migration
+
+No new migration. Keep `20261227_0023_attachments_transcriptions`.
+
+### Tests not run
+
+- `tests/e2e/grok.mjs` live A05 re-check
+- `tests/e2e/grok-step11.mjs`
+- Browser, viewport, screenshot, and click-through UI checks
+- Included-scope memory search, promotion, and Git commit of memory files
+
+### Next
+
+Wait for the owner. Do not start Step 32 until the owner requests it.
+
+## Plan file folders by project name
+
+Date: 2026-12-27  
+Owner request: organize agent-created plan files by project name. The owner will commit those files by hand.
+
+Native Plan-mode files now write to `plans/<project-name>/` in the session working directory. Global sessions use `plans/workspace/`. Existing files already on disk are left in place. Agentator does not auto-commit or auto-push plan files.
+
+Verification: worker tests 84 passed, including writes under `plans/Payvora App/`. `php apps/server/tests/ProjectTest.php` passed, including the project-name snapshot assertion. Browser checks were not run.
+

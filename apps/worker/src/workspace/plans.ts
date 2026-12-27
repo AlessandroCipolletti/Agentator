@@ -102,14 +102,55 @@ export function previewWorkspaceFile(options: {
   };
 }
 
+export function safePlanFolder(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[^A-Za-z0-9._ -]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[. ]+|[. ]+$/g, "");
+  if (cleaned === "" || cleaned === "." || cleaned === "..") {
+    return "project";
+  }
+  return cleaned.slice(0, 80);
+}
+
+export function resolvePlanFolder(payload: Record<string, unknown> | null | undefined): string {
+  if (payload && typeof payload.projectName === "string" && payload.projectName.trim() !== "") {
+    return safePlanFolder(payload.projectName);
+  }
+  const scope = payload && payload.scope && typeof payload.scope === "object"
+    ? payload.scope as Record<string, unknown>
+    : null;
+  if (scope && typeof scope.projectName === "string" && scope.projectName.trim() !== "") {
+    return safePlanFolder(scope.projectName);
+  }
+  if (scope && scope.kind === "global") {
+    return "workspace";
+  }
+  return "project";
+}
+
+function plansDirectory(cwd: string, folder?: string): string {
+  if (typeof folder === "string" && folder.trim() !== "") {
+    return join(cwd, "plans", safePlanFolder(folder));
+  }
+  return join(cwd, "plans");
+}
+
 export function preparePlanPreview(options: {
   workspaceRoot: string;
   cwd: string;
   rootId: string;
   planContent: string;
   planName?: string;
+  planFolder?: string;
 }): PlanPreview {
-  const stored = writeNativePlanContent(options.cwd, options.planContent, options.planName ?? "native-plan.plan.md");
+  const stored = writeNativePlanContent(
+    options.cwd,
+    options.planContent,
+    options.planName ?? "native-plan.plan.md",
+    options.planFolder,
+  );
   const workspace = canonicalizeExisting(options.workspaceRoot);
   const canonical = canonicalizeExisting(stored);
   if (!isInsideRoot(workspace, canonical)) {
@@ -150,7 +191,7 @@ function clipUtf8(text: string, maxBytes: number): string {
   return "";
 }
 
-export function writeNativePlanContent(cwd: string, content: string, name = "native-plan.plan.md"): string {
+export function writeNativePlanContent(cwd: string, content: string, name = "native-plan.plan.md", folder?: string): string {
   const trimmed = content.trim();
   if (trimmed === "") {
     throw new Error("plan_artifact_unreadable");
@@ -159,7 +200,7 @@ export function writeNativePlanContent(cwd: string, content: string, name = "nat
   if (Buffer.byteLength(body) > MAX_PLAN_BYTES) {
     throw new Error("plan_artifact_unreadable");
   }
-  const plansDir = join(cwd, "plans");
+  const plansDir = plansDirectory(cwd, folder);
   mkdirSync(plansDir, { recursive: true, mode: 0o700 });
   const path = join(plansDir, safePlanName(name));
   writeFileSync(path, body, { mode: 0o600 });
@@ -171,6 +212,7 @@ export function capturePlanArtifact(options: {
   cwd: string;
   before: PlanSnapshot;
   rootId: string;
+  planFolder?: string;
 }): PlanArtifactRef {
   const after = snapshotPlans(options.workspaceRoot, options.cwd);
   const changedIn = (roots: string[]) => {
@@ -210,7 +252,7 @@ export function capturePlanArtifact(options: {
   const workspace = canonicalizeExisting(options.workspaceRoot);
   let stored = canonicalSource;
   if (!isInsideRoot(workspace, canonicalSource)) {
-    const plansDir = join(options.cwd, "plans");
+    const plansDir = plansDirectory(options.cwd, options.planFolder);
     mkdirSync(plansDir, { recursive: true, mode: 0o700 });
     const safeName = safePlanName(basename(canonicalSource));
     stored = join(plansDir, safeName);

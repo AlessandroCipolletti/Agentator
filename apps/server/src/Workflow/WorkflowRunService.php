@@ -667,6 +667,7 @@ final class WorkflowRunService
                             ? $sessionRow['profile_alias']
                             : CredentialService::DEFAULT_ALIAS,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
+                        'projectName' => $this->projectNameForSessionRow($sessionRow),
                     ]),
                     'turn_id' => $turnId,
                     'sequence' => $commandSequence,
@@ -1433,6 +1434,7 @@ final class WorkflowRunService
                     'attachments' => $attachments,
                     'nativeFileRef' => $nativeFileRef,
                     'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
+                    'projectName' => $this->projectNameForSessionRow($sessionRow),
                     'expectedArtifacts' => $block['expectedArtifacts'] ?? [],
                     'planDirectory' => isset($block['planDirectory']) && is_string($block['planDirectory']) ? $block['planDirectory'] : null,
                     'attachmentChangePolicy' => $this->attachmentChangePolicy($block),
@@ -2571,6 +2573,7 @@ final class WorkflowRunService
                             ? $sessionRow['profile_alias']
                             : CredentialService::DEFAULT_ALIAS,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
+                        'projectName' => $this->projectNameForSessionRow($sessionRow),
                     ]),
                     'turn_id' => $turn['id'],
                     'sequence' => $commandSequence,
@@ -4292,6 +4295,19 @@ final class WorkflowRunService
             ];
         }
         return null;
+    }
+
+    /** @param array<string, mixed> $sessionRow */
+    private function projectNameForSessionRow(array $sessionRow): ?string
+    {
+        $projectId = $sessionRow['project_id'] ?? null;
+        if (!is_string($projectId) || $projectId === '') {
+            return null;
+        }
+        $statement = $this->pdo->prepare('SELECT name FROM projects WHERE id = :id');
+        $statement->execute(['id' => $projectId]);
+        $name = $statement->fetchColumn();
+        return is_string($name) && $name !== '' ? $name : null;
     }
 
     private function encode(mixed $value): string

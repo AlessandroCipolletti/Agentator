@@ -308,6 +308,7 @@ final class ConversationService
             'scopeRevision' => (int) $project['scopeRevision'],
             'primaryRootId' => $primary,
             'roots' => $roots,
+            'projectName' => (string) $project['name'],
             'instruction' => $defaults['instruction'] ?? null,
             'capturedAt' => gmdate('c'),
         ];
@@ -333,6 +334,7 @@ final class ConversationService
             'scopeRevision' => 1,
             'primaryRootId' => $workspaceId,
             'roots' => $roots,
+            'projectName' => null,
             'instruction' => null,
             'capturedAt' => gmdate('c'),
         ];
@@ -373,6 +375,12 @@ final class ConversationService
         $instruction = $snapshot['instruction'] ?? null;
         if ($instruction !== null && (!is_string($instruction) || strlen($instruction) > 2000)) {
             throw new \InvalidArgumentException('invalid_snapshot');
+        }
+        if (array_key_exists('projectName', $snapshot)) {
+            $projectName = $snapshot['projectName'];
+            if ($projectName !== null && (!is_string($projectName) || strlen($projectName) > 191)) {
+                throw new \InvalidArgumentException('invalid_snapshot');
+            }
         }
         foreach ($roots as $root) {
             if (!is_array($root) || !is_string($root['folderId'] ?? null) || !is_string($root['relativePath'] ?? null)) {

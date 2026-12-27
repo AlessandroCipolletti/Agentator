@@ -31,6 +31,8 @@ export async function runFixtureTurn(options: {
   delayMs?: number;
   cancelled: () => boolean;
   workspaceRoot?: string;
+  cwd?: string;
+  planFolder?: string;
   mode?: string;
   model?: string;
 }): Promise<FixtureTurnResult> {
@@ -62,6 +64,8 @@ function finish(
     turnId: string;
     agentDataDir: string;
     workspaceRoot?: string;
+    cwd?: string;
+    planFolder?: string;
     mode?: string;
     model?: string;
   },
@@ -81,14 +85,16 @@ function finish(
   );
   let artifact: FixtureTurnResult["result"]["artifact"] = null;
   if (status === "succeeded" && options.mode === "plan" && options.workspaceRoot) {
-    const plansDir = join(options.workspaceRoot, "plans");
+    const cwd = options.cwd && options.cwd !== "" ? options.cwd : options.workspaceRoot;
+    const folder = options.planFolder && options.planFolder !== "" ? options.planFolder : "workspace";
+    const plansDir = join(cwd, "plans", folder);
     mkdirSync(plansDir, { recursive: true, mode: 0o700 });
-    const relativePath = `plans/fixture-${options.turnId}.plan.md`;
+    const stored = join(plansDir, `fixture-${options.turnId}.plan.md`);
     const body = `# Fixture plan\n\nThis fixture artifact is application plumbing only.\n`;
-    writeFileSync(join(options.workspaceRoot, relativePath), body, { mode: 0o600 });
+    writeFileSync(stored, body, { mode: 0o600 });
     artifact = {
       rootId: "workspace",
-      relativePath: displayRelative(options.workspaceRoot, join(options.workspaceRoot, relativePath)),
+      relativePath: displayRelative(options.workspaceRoot, stored),
       contentHash: createHash("sha256").update(body).digest("hex"),
       size: Buffer.byteLength(body),
     };

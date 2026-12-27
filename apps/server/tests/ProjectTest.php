@@ -145,6 +145,7 @@ expect($pathsB === ['Filevora', 'Payvora', 'SharedUI'] && $pathsB === $pathsB2, 
 expect($sessionB['scopeSnapshot']['primaryRootId'] === $byPath['Payvora']['id'], 'primary root is the project primary, not the workspace');
 expect($sessionB['nativeSessionRef'] === null && $sessionB['state'] === 'idle', 'new sessions retain no previous chat or native handle');
 expect(($sessionB['scopeSnapshot']['schemaVersion'] ?? null) === 1 && is_array($sessionB['scopeSnapshot']['roots'] ?? null), 'session snapshots are schema-validated');
+expect(($sessionB['scopeSnapshot']['projectName'] ?? null) === $projectB['name'], 'project session snapshot stores the project name for plan folders');
 
 $autoTitle = $sessions->create($workspaceId, $workerId, ['firstPrompt' => str_repeat('prompt ', 20)]);
 expect(strlen((string) $autoTitle['title']) <= 80 && $autoTitle['title'] !== 'New session', 'auto-title truncates the first prompt without an LLM');

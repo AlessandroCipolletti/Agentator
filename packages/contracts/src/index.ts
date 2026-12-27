@@ -326,6 +326,7 @@ export type ScopeSnapshot = {
   scopeRevision: number;
   primaryRootId: string;
   roots: Array<{ folderId: string; relativePath: string; access: RootAccess }>;
+  projectName?: string | null;
   instruction: string | null;
   capturedAt: string;
 };

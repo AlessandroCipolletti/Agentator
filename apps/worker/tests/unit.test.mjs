@@ -14,7 +14,7 @@ import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } f
 import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
-import { capturePlanArtifact, preparePlanPreview, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
+import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
 import { pinnedCatalogue, validateLocalSelection } from "../dist/provider/catalogue.js";
 import { resolveScopedPath } from "../dist/workspace/scope.js";
 import { parseScopeSnapshot, resolveSessionScope } from "../dist/provider/scope-guard.js";
@@ -414,9 +414,11 @@ test("native plan content is written to a bounded workspace file", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-plan-write-"));
   const cwd = join(root, "RepoA");
   mkdirSync(cwd);
-  const path = writeNativePlanContent(cwd, "# Native plan body", "native-abcd1234.plan.md");
-  assert.equal(path.endsWith("plans/native-abcd1234.plan.md"), true);
+  const path = writeNativePlanContent(cwd, "# Native plan body", "native-abcd1234.plan.md", "Payvora App");
+  assert.equal(path.endsWith("plans/Payvora App/native-abcd1234.plan.md"), true);
   assert.equal(readFileSync(path, "utf8"), "# Native plan body\n");
+  assert.equal(resolvePlanFolder({ projectName: "Payvora App" }), "Payvora App");
+  assert.equal(resolvePlanFolder({ scope: { kind: "global" } }), "workspace");
   assert.throws(() => writeNativePlanContent(cwd, "   "), /plan_artifact_unreadable/);
 });
 
@@ -451,8 +453,9 @@ test("plan preview verifies ownership, hash, and workspace scope", () => {
     rootId: "workspace",
     planContent: "# Native plan body",
     planName: "native-preview.plan.md",
+    planFolder: "Payvora App",
   });
-  assert.equal(prepared.artifact.relativePath, "RepoA/plans/native-preview.plan.md");
+  assert.equal(prepared.artifact.relativePath, "RepoA/plans/Payvora App/native-preview.plan.md");
   assert.equal(prepared.artifact.contentHash.length, 64);
   assert.equal(prepared.preview.includes("Native plan body"), true);
   assert.equal(prepared.previewTruncated, false);
@@ -463,11 +466,12 @@ test("plan preview verifies ownership, hash, and workspace scope", () => {
     rootId: "workspace",
     planContent: longPlan,
     planName: "native-long.plan.md",
+    planFolder: "Payvora App",
   });
   assert.equal(truncated.artifact.size > 24000, true);
   assert.equal(truncated.previewTruncated, true);
   assert.equal(Buffer.byteLength(truncated.preview) <= 24000, true);
-  assert.equal(readFileSync(join(cwd, "plans", "native-long.plan.md"), "utf8").includes("Keep hello.txt unchanged."), true);
+  assert.equal(readFileSync(join(cwd, "plans", "Payvora App", "native-long.plan.md"), "utf8").includes("Keep hello.txt unchanged."), true);
   const outside = mkdtempSync(join(tmpdir(), "agentator-plan-out-"));
   mkdirSync(join(cwd, "plans"), { recursive: true });
   symlinkSync(outside, join(cwd, "escape-plans"));
@@ -496,10 +500,11 @@ test("plan artifacts copy a changed home plan into the workspace", () => {
       cwd,
       before,
       rootId: "workspace",
+      planFolder: "Payvora App",
     });
-    assert.equal(artifact.relativePath, "RepoA/plans/fresh.plan.md");
-    assert.equal(existsSync(join(cwd, "plans", "fresh.plan.md")), true);
-    assert.equal(existsSync(join(cwd, "plans", "stale.plan.md")), false);
+    assert.equal(artifact.relativePath, "RepoA/plans/Payvora App/fresh.plan.md");
+    assert.equal(existsSync(join(cwd, "plans", "Payvora App", "fresh.plan.md")), true);
+    assert.equal(existsSync(join(cwd, "plans", "Payvora App", "stale.plan.md")), false);
   } finally {
     if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
     else process.env.AGENTATOR_PLAN_HOME = previous;

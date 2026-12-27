@@ -83,6 +83,8 @@ Created through Step 29: push_subscriptions and notification_preferences.
 
 Step 30 adds private authenticated uploads, worker-verified plan previews, and local Whisper dictation. Files stay under `PRIVATE_STORAGE_PATH` outside `public/`. PHP never globs the Mac filesystem. Audio is transcribed on the Mac and is not sent to the coding agent by default.
 
+Step 31 is owner-excluded. Git-backed workspace/project memory, pinned master conversations, semantic search, and autonomous delegation are not installed. A new session still starts with a frozen project or workspace scope snapshot, no copied transcript, and no native handle. Native Plan mode writes `.plan.md` files under `plans/<project-name>/` in the approved working directory. Global sessions use `plans/workspace/`. Those files stay on disk as ordinary project files. Agentator does not commit them; the owner commits them by hand.
+
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 
 Transport: ACP stdio, see `docs/adr/transport-feasibility.md`.  

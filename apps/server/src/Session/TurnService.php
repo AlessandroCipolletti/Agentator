@@ -222,6 +222,7 @@ final class TurnService
                             ? $resolvedAttachment['id']
                             : null,
                         'scope' => $session['scopeSnapshot'] ?? null,
+                        'projectName' => $this->projectNameForSession($session),
                     ], JSON_UNESCAPED_SLASHES),
                     'turn_id' => $turnId,
                     'sequence' => $commandSequence,
@@ -1569,5 +1570,18 @@ final class TurnService
             }
         }
         return $latest;
+    }
+
+    /** @param array<string, mixed> $session */
+    private function projectNameForSession(array $session): ?string
+    {
+        $projectId = $session['projectId'] ?? null;
+        if (!is_string($projectId) || $projectId === '') {
+            return null;
+        }
+        $statement = $this->pdo->prepare('SELECT name FROM projects WHERE id = :id');
+        $statement->execute(['id' => $projectId]);
+        $name = $statement->fetchColumn();
+        return is_string($name) && $name !== '' ? $name : null;
     }
 }
