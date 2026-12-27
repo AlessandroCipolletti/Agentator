@@ -548,6 +548,17 @@ final class InteractionService
             $sessionRevision = $this->pdo->prepare('SELECT revision FROM sessions WHERE id = :id');
             $sessionRevision->execute(['id' => $sessionId]);
             $this->changes->append('session', $sessionId, (int) $sessionRevision->fetchColumn(), $sessionState);
+            if ($runId !== null) {
+                $runUpdate = $this->pdo->prepare(
+                    "UPDATE workflow_runs
+                     SET status = 'waiting_interaction', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND status IN ('queued', 'running', 'waiting_interaction')"
+                );
+                $runUpdate->execute(['id' => $runId]);
+                $runRevision = $this->pdo->prepare('SELECT revision FROM workflow_runs WHERE id = :id');
+                $runRevision->execute(['id' => $runId]);
+                $this->changes->append('workflow_run', $runId, (int) $runRevision->fetchColumn(), 'waiting_interaction');
+            }
             $this->pdo->commit();
         } catch (\PDOException $error) {
             if ($this->pdo->inTransaction()) {
@@ -609,6 +620,13 @@ final class InteractionService
                      WHERE id = :id AND state <> 'paused'"
                 );
                 $session->execute(['id' => $row['session_id']]);
+                if (is_string($row['run_id'] ?? null) && $row['run_id'] !== '') {
+                    $this->pdo->prepare(
+                        "UPDATE workflow_runs
+                         SET status = 'running', revision = revision + 1, updated_at = UTC_TIMESTAMP()
+                         WHERE id = :id AND status = 'waiting_interaction'"
+                    )->execute(['id' => $row['run_id']]);
+                }
             }
             $this->changes->append('interaction', (string) $row['id'], (int) $row['revision'] + 1, 'acknowledged');
             $this->pdo->commit();

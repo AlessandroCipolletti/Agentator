@@ -141,7 +141,7 @@ function startWorker() {
 
 try {
   await waitForHealth();
-  const owner = await login("Grok step 11");
+  let owner = await login("Grok step 11");
   workerProc = startWorker();
   const folders = await waitFor(async () => {
     const page = await api("/api/v1/workspace/folders", { cookie: owner.cookie });
@@ -186,6 +186,19 @@ try {
   const still = (stillPending.payload.data?.items ?? []).find((item) => item.id === pending.id);
   assert.ok(still, "waiting interaction survived without a browser answer");
   assert.equal(readFileSync(join(repoA, "hello.txt"), "utf8"), "hello\n", "browser-closed wait did not auto-approve a write");
+
+  server.kill("SIGTERM");
+  await delay(400);
+  server = startServer();
+  await waitForHealth();
+  const restartedOwner = await login("Grok step 11 after PHP restart");
+  const afterPhp = await api(`/api/v1/interactions?sessionId=${session.id}&state=pending`, {
+    cookie: restartedOwner.cookie,
+  });
+  const stillAfterPhp = (afterPhp.payload.data?.items ?? []).find((item) => item.id === pending.id);
+  assert.ok(stillAfterPhp, "PHP restart retains the live native wait");
+  owner.cookie = restartedOwner.cookie;
+  owner.csrf = restartedOwner.csrf;
 
   const second = await api("/api/v1/sessions", {
     method: "POST",

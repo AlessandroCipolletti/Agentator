@@ -589,3 +589,23 @@ test("git guard blocks dirty baselines, serializes overlap, and detects read-onl
   assert.equal(finished.summary.error, "read_only_git_mutation");
   journal.close();
 });
+
+test("fixture commit writes one real commit and a stored receipt", async () => {
+  const { applyFixtureCommit } = await import("../dist/execution/fixture-git.js");
+  const root = mkdtempSync(join(tmpdir(), "agentator-fixture-git-"));
+  const repo = initRepo(join(root, "RepoA"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-fixture-git-data-"));
+  const journal = new WorkerJournal(data);
+  const summary = applyFixtureCommit({
+    workspaceRoot: root,
+    commandId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    turnId: "turn-fixture",
+    sessionId: "session-fixture",
+    journal,
+  });
+  assert.equal(summary.repos[0].outcome, "changed");
+  assert.equal(git(repo, ["rev-list", "--count", "HEAD"]), "2");
+  const restored = journal.getGitReceipt("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", summary.repos[0].identity);
+  assert.equal(restored?.outcome, "changed");
+  journal.close();
+});

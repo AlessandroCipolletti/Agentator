@@ -36,11 +36,11 @@ export class ControlPlaneClient {
   }
 
   async events(epoch: number, events: unknown[]): Promise<Record<string, unknown>> {
-    return this.post("/api/v1/worker/events", { epoch, events });
+    return this.post("/api/v1/worker/events", { epoch, events }, true);
   }
 
   async reconcile(receipts: unknown[], epoch?: number): Promise<Record<string, unknown>> {
-    return this.post("/api/v1/worker/reconcile", epoch === undefined ? { receipts } : { receipts, epoch });
+    return this.post("/api/v1/worker/reconcile", epoch === undefined ? { receipts } : { receipts, epoch }, true);
   }
 
   async artifacts(body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -50,6 +50,7 @@ export class ControlPlaneClient {
   private async get(path: string, retrySafe = false): Promise<Record<string, unknown>> {
     return this.request(() => fetch(new URL(path, this.options.baseUrl), {
       headers: this.headers(false),
+      signal: AbortSignal.timeout(8000),
     }), retrySafe);
   }
 
@@ -58,6 +59,7 @@ export class ControlPlaneClient {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
     }), retrySafe);
   }
 

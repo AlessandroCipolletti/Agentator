@@ -1,0 +1,57 @@
+# Recovery protocol
+
+Agentator recovers from durable MySQL state, the worker SQLite journal, and Git receipts. It does not claim exactly-once native or Git side effects.
+
+## Dispatch classes
+
+| Class | Meaning | Automatic action |
+|---|---|---|
+| never started | No native send evidence | Retry the same command if the failure is transient transport |
+| active | Native turn still running | Wait; do not send a second prompt |
+| known complete | Journal or inspect evidence shows a terminal result | Replay the stored receipt once |
+| interrupted | Process died after start without a terminal receipt | Mark recovering; do not auto-resend |
+| uncertain | Ambiguous native or Git outcome | Mark recovering and keep the state visible |
+
+A stale fence or stale epoch cannot post a new authoritative result. Duplicate worker events are accepted as duplicates.
+
+## Waiting and answers
+
+Persist the interaction before publishing it. Exactly one accepted answer is stored per request. Duplicate identical submissions return the existing receipt. Conflicting or stale answers return 409.
+
+A waiting interaction does not expire because the browser closed or the owner logged out. Provider timeout is distinct and becomes stale or needs-recovery. A stale native callback cannot receive a new approval. Never auto-approve.
+
+If the worker process dies while a native request is waiting, the live callback is lost. The request is marked stale. Recovery is explicit. Fixture kill/restart covers the application path. Native continuation after worker death is unsupported.
+
+## Server and worker interruption
+
+PHP restart resumes from MySQL. Queued jobs, pending interactions, and workflow cursors survive.
+
+Worker `SIGKILL` leaves claimed jobs pending or recovering. On startup the worker increments its epoch, reconciles open dispatches from the previous epoch, then claims new work. A second process that shares the same `AGENT_DATA_DIR` is rejected by the dispatch lock. A second start with the same worker identity, even from another data directory, bumps the epoch; the earlier process loses the fence and cannot post a new authoritative result.
+
+Network loss between worker and host does not start a new workflow turn without a successful later claim. The worker process stays alive, retries transient control-plane failures, and replays the outbox. Outbox replay is idempotent.
+
+Repeated scheduler ticks materialize one command per execution key. Loop advancement races commit one advancement.
+
+## Git receipt loss
+
+A commit or push may succeed before the server acknowledgement. The worker stores a baseline before mutation and a receipt after inspecting HEAD. On restart, a stored baseline without a receipt is reconciled from the current HEAD. After that recovered receipt is posted, an orphan lock is released if the work tree is clean. The worker does not retry a commit blindly and does not force-push. Unrelated pre-existing dirty files are not staged.
+
+If the receipt is missing and the outcome is ambiguous, the session stays recovering or otherwise visible. Exactly-once Git is not guaranteed.
+
+## Concurrency
+
+`MAX_CONCURRENT_SESSIONS` caps admission. Extra ready sessions queue. One session never runs two native turns at once. Manual messages stay behind a reserved workflow segment.
+
+Disjoint writable repositories may run in parallel under the cap. Overlapping writable roots serialize, including fixture turns. Direct working-directory mode plus serialization is the safe path.
+
+## Mac sleep and wake
+
+Keep the Mac awake with a supported sleep inhibitor such as `caffeinate` during long runs. Sleep/wake recovery is not guaranteed beyond supported native introspection. Local file and agent work cannot occur while the Mac is off. Queued work survives. Restart the worker manually after sleep or process death.
+
+## What is not claimed
+
+- Exactly-once provider prompts
+- Exactly-once Git commits or pushes
+- Native wait survival across worker process death
+- Phone push delivery (Step 29)
+- Credential failover (Steps 27–28)

@@ -236,6 +236,7 @@ test("worker runtime stays outbound and does not listen", () => {
   const client = readFileSync(join(root, "src/control-plane/client.ts"), "utf8");
   assert.equal(/createServer|\.listen\(/.test(runtime), false);
   assert.equal(/createServer|\.listen\(/.test(client), false);
+  assert.match(client, /AbortSignal\.timeout\(8000\)/);
   assert.match(runtime, /client\.control\(controlCursor\)/);
   assert.match(runtime, /adapter_unavailable/);
   assert.match(runtime, /runProductionTurn/);
@@ -249,6 +250,11 @@ test("worker runtime stays outbound and does not listen", () => {
   assert.match(runtime, /before_ack/);
   assert.match(runtime, /after_commit/);
   assert.match(runtime, /FIXTURE_ASK/);
+  assert.match(runtime, /FIXTURE_COMMIT/);
+  assert.match(runtime, /beginGitGuard/);
+  assert.match(runtime, /reconcileOrphanLocks\(journal\)/);
+  assert.match(runtime, /runCommandUntilSettled/);
+  assert.match(runtime, /control plane unavailable/);
   assert.match(runtime, /checkpoint persisted/);
 });
 

@@ -19,6 +19,9 @@ if (command === "check") {
 }
 
 if (command === "start") {
+  process.on("unhandledRejection", (error: unknown) => {
+    console.error(`worker unhandled rejection: ${error instanceof Error ? error.message : "unknown"}`);
+  });
   startWorker().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : "worker start failed");
     process.exit(1);

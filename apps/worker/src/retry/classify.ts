@@ -47,7 +47,18 @@ export function classifyFailure(input: {
   if (status === 429 || THROTTLE_MARKERS.some((marker) => text.includes(marker))) {
     return { class: "rate_throttle", retryable: true, retryAfterMs: retryAfterMs ?? 1000, quotaResetAt: null };
   }
-  if (status === 503 || status === 502 || status === 504 || text.includes("fetch failed") || text.includes("econnreset") || text.includes("etimedout")) {
+  if (
+    status === 503
+    || status === 502
+    || status === 504
+    || text.includes("fetch failed")
+    || text.includes("econnreset")
+    || text.includes("econnrefused")
+    || text.includes("etimedout")
+    || text.includes("socket hang up")
+    || text.includes("aborted")
+    || text.includes("timeout")
+  ) {
     return { class: "transient_transport", retryable: true, retryAfterMs: retryAfterMs ?? 500, quotaResetAt: null };
   }
   if (text.includes("unsupported")) {

@@ -763,7 +763,7 @@ final class WorkflowRunService
         $this->reconcileInterruptionPauses();
         $statement = $this->pdo->query(
             "SELECT id, status, cursor_json FROM workflow_runs
-             WHERE status IN ('queued', 'running', 'recovering', 'paused_user', 'paused_quota', 'paused_worker', 'cancelled', 'failed')
+             WHERE status IN ('queued', 'running', 'waiting_interaction', 'recovering', 'paused_user', 'paused_quota', 'paused_worker', 'cancelled', 'failed')
              ORDER BY updated_at ASC, id ASC
              LIMIT 40"
         );
@@ -783,6 +783,9 @@ final class WorkflowRunService
                 }
             }
             if ((string) ($row['status'] ?? '') === 'recovering') {
+                continue;
+            }
+            if ((string) ($row['status'] ?? '') === 'waiting_interaction' && ($waiting === null || !in_array(($waiting['kind'] ?? ''), ['prompt', 'discover'], true))) {
                 continue;
             }
             if ($waiting !== null && ($waiting['kind'] ?? '') === 'prompt') {
@@ -1006,12 +1009,19 @@ final class WorkflowRunService
     {
         $run = $this->lockRun($runId);
         $status = (string) $run['status'];
-        if (in_array($status, self::TERMINAL, true) || in_array($status, ['paused_quota', 'paused_worker', 'waiting_interaction', 'recovering'], true)) {
+        if (in_array($status, self::TERMINAL, true) || in_array($status, ['paused_quota', 'paused_worker', 'recovering'], true)) {
             if (in_array($status, self::TERMINAL, true)) {
                 $this->recordTerminalWaitingPrompt($run);
                 $this->settleTerminalRun($runId);
             }
             return;
+        }
+        if ($status === 'waiting_interaction') {
+            $cursor = $this->decode((string) $run['cursor_json']);
+            $waitingKind = is_array($cursor['waiting'] ?? null) ? (string) ($cursor['waiting']['kind'] ?? '') : '';
+            if (!in_array($waitingKind, ['prompt', 'discover'], true)) {
+                return;
+            }
         }
         if ($status === 'paused_user') {
             $cursor = $this->decode((string) $run['cursor_json']);

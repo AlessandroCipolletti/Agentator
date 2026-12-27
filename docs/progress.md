@@ -3281,3 +3281,165 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite.
 
 Wait for the owner. Do not start Step 26 until the owner requests it.
 
+## Step 26 — Long-run fault-injection and concurrency acceptance
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: 51-turn fixture serial run with a third-turn required answer, injected PHP restart, worker kill, network loss, duplicate worker, loop-tick race, and Git receipt loss, concurrency cap, inbox/notification records, A11–A17 evidence, recovery protocol, and regression suite.  
+Out of scope and not started: Step 27 credential profiles, Step 28 failover, Step 29 push, Step 30 uploads.
+
+PASS here means the Step 26 exit gate was met with recorded limitations. Fixture runs prove application plumbing only. Exactly-once native or Git side effects are not claimed.
+
+### What changed
+
+- `apps/server/tests/AcceptanceTest.php` and `tests/e2e/acceptance.mjs` lock the 50+ fixture run, fault injections, concurrency cap, projection, and inbox checks.
+- `docs/recovery.md` records never-started, complete, interrupted, uncertain, stale interaction, duplicate worker, Git receipt loss, Mac sleep/wake, and the no-exactly-once limit.
+- A native wait now projects the workflow run as `waiting_interaction`. After the prompt turn succeeds, the interpreter recovers that wait and materializes the next prompt even if acknowledgement was delayed.
+- The fixture worker can create one real `FIXTURE_COMMIT` and store a Git receipt. `after_commit` crash plus restart must not create a second commit.
+- Worker fetches time out. Transient host loss no longer kills the worker process. In-flight commands retry control-plane failures and replay the outbox.
+- `pnpm test` now runs `tests/e2e/acceptance.mjs`.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| 50+ serial fixture turns, no browser client | PASS | AcceptanceTest: 51 serial claims, exact order, 51 assistant messages, no hidden native turn. `tests/e2e/acceptance.mjs`: 51 workflow messages and 51 assistant replies after the later API answer. |
+| Third-turn required answer | PASS | Both suites blocked on turn 3, accepted one API answer, rejected a conflicting stale case, and finished the remaining order. Duplicate identical answer returned the existing receipt. |
+| A11 browser/login independence | PASS | PHP reconnect and owner logout/login left the pending interaction and queue intact. Later `GET /changes` and session reads caught up. |
+| A12 overnight-equivalent wait | PASS | Pending interaction survived PHP restart and auth expiry. Later answer continued the same request. Live Grok wait in `tests/e2e/grok-step11.mjs` held, answered, and acknowledged. |
+| A13 custom workflow, no Auto Plan | PASS | HTTP create/publish/list succeeded. Auto Plan count remained 0. |
+| A14 N=10 / 3 turns / every-4 | PASS | AcceptanceTest re-ran the current interpreter: 30 loop turns, checks at 4 and 8, 32 ordered prompts, no hidden extras. |
+| A15 nested / empty / invalid | PASS | N=0 skipped the body. Nested loops executed four ordered prompts. Earlier invalid-materialization pauses remain in the loop suite. |
+| A16 definition pin | PASS | In-progress run stayed on version 1. New invocation selected published version 2. |
+| A17 fencing and receipt loss | PASS | Stale fence rejected. Duplicate worker lock rejected. Kill/restart left one assistant message or a visible recovering/failed/idle state. Git receipt replay stored one receipt. Fixture commit count stayed +1 after dropped ack. |
+| Concurrency cap and queued follow-up | PASS | Cap 2 claimed two ready sessions and left the third queued. Manual follow-up stayed behind the workflow and later completed once. Disjoint e2e sessions produced one assistant message each. |
+| Inbox and notifications | PASS | Pending question appeared in inbox. Notification rows existed for the wait and the terminal outcome. Phone delivery was not claimed. |
+| Recovery protocol | PASS | `docs/recovery.md` states Mac, provider, and exactly-once limits. |
+
+### Commands
+
+- `pnpm --filter @agentator/worker test` — 66 passed
+- `php apps/server/bin/test.php` — passed, including AcceptanceTest and WaitingTest
+- `node tests/e2e/acceptance.mjs` — passed
+- `node tests/e2e/grok-step11.mjs` — live native question held, later answer continued the same turn, final state acknowledged
+- `pnpm lint`
+- `pnpm typecheck`
+- `pnpm test` — contracts 17, web 18, worker 66, PHP suite, smoke, auth, worker, turns, waiting, acceptance, secret-scan
+- `pnpm build`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite.
+
+### Defects fixed by the suite
+
+- A native wait left the workflow run `running` instead of `waiting_interaction`.
+- After a native wait, a succeeded prompt could not advance while the run was still `waiting_interaction`.
+- A host network interruption crashed the worker on `fetch failed`, so the queued job never replayed.
+
+### Limitations
+
+- A11 used API logout/login and later catch-up. A physical phone lock was not used.
+- A12 used an accelerated equivalent plus a live Grok wait with the worker alive. A literal overnight wait was not run.
+- Native continuation after worker process death is unsupported. The stale runtime case is explained and requires recovery.
+- Worker restart during a live Grok wait was not run. Fixture kill/restart covers the application path.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used. Phone delivery remains Step 29.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+- Credential failover remains Steps 27–28.
+- Schema remains `20261226_0018_waiting_recovery`. Auto Plan count is 0.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Literal overnight wait
+- Live Grok wait across worker process death
+- Physical iPhone UI
+- Paid 50+ native Grok turn marathon
+
+### Next
+
+Wait for the owner. Do not start Step 27 until the owner requests it.
+
+## Step 26 control pass — Long-run fault-injection and concurrency acceptance
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 26 acceptance holes closed, including PHP restart during a run, wait-network recovery, rival-worker fencing, A13 independent versioning, A14 ordered/skipped evidence, A15 missing/condition/invalid pauses, overlapping Git-lock serialization, and inbox/projection checks after faults.  
+Out of scope and not started: Step 27 credential profiles, Step 28 failover, Step 29 push, Step 30 uploads.
+
+PASS here means the Step 26 exit gate was re-verified with recorded limitations. Fixture runs prove application plumbing only. Exactly-once native or Git side effects are not claimed.
+
+### What changed
+
+- `AcceptanceTest.php` now reconnects PDO during the 51-turn run, asserts `waiting_interaction`, inbox completion, A14 ordered messages and skipped branches, A15 missing items / skipped condition / invalid materialization, A16 pin, stale epoch fencing, and A13 version 2.
+- `tests/e2e/acceptance.mjs` now asserts turn `waiting_interaction`, conflicting 409, PHP restart during the remaining run, `completedPromptCount` 51, inbox completion, queued third session, kill-after-dispatch recovering-or-one-result, inbox after stale wait, wait during PHP loss, rival worker from another data dir, overlapping writable-root serialization, and Git settle without a second commit.
+- Fixture turns now acquire the same canonical Git locks as native turns. After a recovered Git receipt is posted, a clean orphan lock is released so later sessions are not stuck.
+- `tests/e2e/grok-step11.mjs` restarts PHP during a live native wait and continues the same pending request.
+- `docs/recovery.md` records rival-worker fencing, fixture lock serialization, and orphan-lock release after receipt acknowledgement.
+
+### Exit-gate table
+
+| Check | Result | Evidence |
+|---|---|---|
+| 50+ serial fixture turns, no browser client | PASS | PHP AcceptanceTest: 51 serial claims and exact order. `tests/e2e/acceptance.mjs`: 51 workflow messages, 51 assistant replies, `completedPromptCount` 51. |
+| Third-turn required answer | PASS | Both suites blocked on turn 3, accepted one API answer, rejected a conflicting later answer with 409, and finished the remaining order. |
+| A11 browser/login independence | PASS | Logout/login and PHP reconnect left the pending interaction and queue intact. Later `GET /changes` caught up. |
+| A12 overnight-equivalent wait | PASS | Pending interaction survived PHP restart and auth expiry. Live Grok wait survived PHP restart and continued the same request. |
+| A13 custom workflow, no Auto Plan | PASS | HTTP create/publish/list succeeded. Version 2 published independently. Auto Plan count remained 0. |
+| A14 N=10 / 3 turns / every-4 | PASS | Current interpreter re-run: 30 loop turns, 32 ordered messages, checks at 4 and 8, skipped branches visible. |
+| A15 nested / empty / missing / condition / invalid / changed plan | PASS | N=0 skipped the body. Nested loops executed four ordered prompts. Missing items paused with no prompt and inbox blocked. Condition skipped the untaken branch. Invalid materialization paused. Changed-plan `attachment_mismatch` remains covered by `WorkflowDiscoverTest` in the same PHP suite. |
+| A16 definition pin | PASS | In-progress run stayed on version 1. New invocation selected published version 2. |
+| A17 fencing and receipt loss | PASS | Stale epoch rejected. Same-data-dir duplicate worker rejected. Rival worker left one result or recovering. Git receipt loss kept commit count +1 and did not claim exactly-once. |
+| Concurrency cap, overlap, queued follow-up | PASS | Cap 2 left the third session queued. Overlapping RepoA sessions serialized. Manual follow-up stayed behind the workflow and later completed once. |
+| Inbox and notifications | PASS | Pending question, completion, and blocked/failed wait rows existed. Phone delivery was not claimed. |
+| Recovery protocol | PASS | `docs/recovery.md` states Mac, provider, lock, and exactly-once limits. |
+
+### Commands
+
+- `php -l apps/server/tests/AcceptanceTest.php`
+- `php apps/server/bin/test.php` — passed, including AcceptanceTest, WorkflowDiscoverTest, and WaitingTest
+- `pnpm --filter @agentator/worker test` — 66 passed
+- `node tests/e2e/acceptance.mjs` — passed
+- `node tests/e2e/grok-step11.mjs` — live native question held across PHP restart, later answer continued the same turn, final state acknowledged
+- `pnpm lint`
+- `pnpm typecheck`
+- `pnpm test` — contracts 17, web 18, worker 66, PHP suite, smoke, auth, worker, turns, waiting, acceptance, secret-scan
+- `pnpm build`
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite.
+
+### Defects fixed by the control pass
+
+- Fixture turns skipped Git locks, so overlapping writable roots ran in parallel.
+- After a kill, a recovered Git receipt left an orphan lock held, so the next wait never became pending.
+- Acceptance assertions previously allowed a queued/running/idle third session, a still-running Git receipt-loss session, and an idle kill-after-dispatch with no assistant.
+
+### Limitations
+
+- A11 used API logout/login and later catch-up. A physical phone lock was not used.
+- A12 used an accelerated equivalent plus a live Grok wait with the worker alive. A literal overnight wait was not run.
+- Native continuation after worker process death is unsupported. The stale runtime case is explained and requires recovery.
+- Worker restart during a live Grok wait was not run. Fixture kill/restart covers the application path.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone was not used. Phone delivery remains Step 29.
+- Fixture adapter runs are application plumbing, not production Grok proof.
+- Dollar billed amount remains unknown.
+- Credential failover remains Steps 27–28.
+- Schema remains `20261226_0018_waiting_recovery`. Auto Plan count is 0.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Literal overnight wait
+- Live Grok wait across worker process death
+- Physical iPhone UI
+- Paid 50+ native Grok turn marathon
+
+### Next
+
+Wait for the owner. Do not start Step 27 until the owner requests it.
+

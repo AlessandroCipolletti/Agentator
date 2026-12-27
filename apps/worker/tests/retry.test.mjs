@@ -10,6 +10,8 @@ test("retry classification keeps throttle, quota, auth, and unknown distinct", (
   assert.equal(classifyFailure({ message: "mystery" }).class, "unknown");
   assert.equal(classifyFailure({ message: "mystery" }).retryable, false);
   assert.equal(classifyFailure({ status: 503 }).class, "transient_transport");
+  assert.equal(classifyFailure({ message: "fetch failed" }).class, "transient_transport");
+  assert.equal(classifyFailure({ message: "The operation was aborted due to timeout" }).class, "transient_transport");
   assert.equal(nextSafeRetryDelayMs(0, classifyFailure({ status: 401 }), () => 0), null);
   assert.equal(mayRetryNativeDispatch(classifyFailure({ status: 503 }), "uncertain"), false);
   assert.equal(mayRetryNativeDispatch(classifyFailure({ status: 503 }), "never_started"), true);

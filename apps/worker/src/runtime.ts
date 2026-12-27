@@ -4,16 +4,19 @@ import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
 import { executeFixtureCommand } from "./execution/fixture.js";
+import { applyFixtureCommit } from "./execution/fixture-git.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
+import { classifyFailure } from "./retry/classify.js";
 import { SIGNED_OFF_ADAPTER } from "./provider/types.js";
 import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
 import { placePlanInDirectory, previewWorkspaceFile } from "./workspace/plans.js";
-import { commandHasUnackedLocalEdits, reconcileLostReceipts, reconcileOrphanLocks } from "./git/index.js";
+import { abortGitGuard, beginGitGuard, commandHasUnackedLocalEdits, finishGitGuard, reconcileLostReceipts, reconcileOrphanLocks, type GitGuard } from "./git/index.js";
+import { parseScopeSnapshot, resolveSessionScope } from "./provider/scope-guard.js";
 import { remoteSha } from "./git/baseline.js";
 import { acquireProcessLock } from "./journal/lock.js";
 import { classifyDispatch, CrashWindowError, maybeCrash, requestedCrashWindow, shouldResend, type DispatchClass } from "./journal/recovery.js";
@@ -124,6 +127,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     await staleJournalInteractions(client, journal, epoch);
     await reconcile(client, journal, epoch);
     await flushOutbox(client, journal, epoch);
+    reconcileOrphanLocks(journal);
     await client.inventory(scanWorkspace(workspaceRoot, journal));
     await client.capabilities(pinnedCatalogue() as unknown as Record<string, unknown>);
     lastInventoryAt = Date.now();
@@ -174,7 +178,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
             if (isNativeTurn(command.type)) {
               inFlight.set(command.id, { waiting: false, done });
             }
-            const running = runCommand({
+            const running = runCommandUntilSettled({
               command,
               client,
               journal,
@@ -190,6 +194,8 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
                 if (current) current.waiting = waiting;
               },
               stopping: () => stopping,
+            }).catch((error: unknown) => {
+              console.error(`command failed: ${error instanceof Error ? error.message : "unknown"}`);
             }).finally(() => {
               inFlight.delete(command.id);
               settle();
@@ -233,6 +239,50 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
   }
 }
 
+function isTransientControlPlaneError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return classifyFailure({ message }).class === "transient_transport";
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, stopping?: () => boolean): Promise<T> {
+  let failures = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error instanceof CrashWindowError || !isTransientControlPlaneError(error) || stopping?.() === true) {
+        throw error;
+      }
+      failures += 1;
+      console.error(`control plane unavailable: ${error instanceof Error ? error.message : "unknown"}`);
+      await sleep(nextPollDelayMs({
+        baseMs: 500,
+        idle: false,
+        failing: true,
+        failures,
+      }), () => stopping?.() === true);
+    }
+  }
+}
+
+async function runCommandUntilSettled(options: Parameters<typeof runCommand>[0]): Promise<void> {
+  while (options.stopping?.() !== true) {
+    try {
+      await runCommand(options);
+      return;
+    } catch (error) {
+      if (error instanceof CrashWindowError) {
+        return;
+      }
+      if (!isTransientControlPlaneError(error)) {
+        throw error;
+      }
+      console.error(`command interrupted by control plane: ${error instanceof Error ? error.message : "unknown"}`);
+      await sleep(500, () => options.stopping?.() === true);
+    }
+  }
+}
+
 async function runCommand(options: {
   command: ClaimedCommand;
   client: ControlPlaneClient;
@@ -252,9 +302,10 @@ async function runCommand(options: {
     if (existing.receipt) {
       options.journal.enqueueEvent(existing.dispatchId, JSON.parse(existing.receipt) as unknown);
     }
-    await options.client.reconcile(options.journal.completedReceipts(), options.epoch);
-    await flushOutbox(options.client, options.journal, options.epoch);
+    await withTransientRetry(() => options.client.reconcile(options.journal.completedReceipts(), options.epoch), options.stopping);
+    await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), options.stopping);
     options.journal.markGitReceiptAcked(options.command.id);
+    reconcileOrphanLocks(options.journal);
     return;
   }
   if (existing && (existing.state === "started" || existing.state === "dispatched")) {
@@ -290,7 +341,10 @@ async function runCommand(options: {
     });
     maybeCrash("before_dispatch", process.env, options.command.payload ?? {});
     options.journal.markDispatchState(options.command.id, "started", { startMarker: `started:${dispatchId}` });
-    await options.client.renew(options.command.id, options.command.fencingGeneration);
+    await withTransientRetry(
+      () => options.client.renew(options.command.id, options.command.fencingGeneration),
+      options.stopping,
+    );
 
   let executed: { status: string; result: Record<string, unknown>; receipt: Record<string, unknown>; folders?: unknown };
   if (isNativeTurn(options.command.type)) {
@@ -372,10 +426,68 @@ async function runCommand(options: {
         await flushOutbox(options.client, options.journal, options.epoch);
         return;
       }
+      let gitGuard: GitGuard | null = null;
+      let lockWaitPosted = false;
+      try {
+        const snapshot = parseScopeSnapshot(options.command.payload.scope);
+        const resolved = resolveSessionScope(options.workspaceRoot, options.journal, snapshot, options.agentDataDir);
+        gitGuard = await beginGitGuard({
+          journal: options.journal,
+          scope: resolved,
+          workspaceRoot: options.workspaceRoot,
+          sessionId,
+          commandId: options.command.id,
+          turnId,
+          epoch: options.epoch,
+          cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
+          markWaiting: (waiting) => {
+            options.markWaiting(waiting);
+            if (lockWaitPosted === waiting) return;
+            lockWaitPosted = waiting;
+            const event = {
+              eventId: `${options.command.id}:lock:${waiting ? "wait" : "ready"}`,
+              commandId: options.command.id,
+              fencingGeneration: options.command.fencingGeneration,
+              attempt: options.command.attempt,
+              status: waiting ? "repository_lock_wait" : "repository_lock_ready",
+            };
+            options.journal.enqueueEvent(String(event.eventId), event);
+            void flushOutbox(options.client, options.journal, options.epoch).catch((error: unknown) => {
+              console.error(`lock event flush failed: ${error instanceof Error ? error.message : "unknown"}`);
+            });
+          },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "git_guard_failed";
+        executed = {
+          status: message === "cancelled" ? "cancelled" : "failed",
+          result: {
+            text: null,
+            error: message,
+            terminal: message === "cancelled" ? "cancelled" : "failed",
+            retryable: false,
+          },
+          receipt: { commandId: options.command.id, executed: false, reason: message },
+        };
+        const event = {
+          eventId: dispatchId,
+          commandId: options.command.id,
+          fencingGeneration: options.command.fencingGeneration,
+          attempt: options.command.attempt,
+          status: executed.status,
+          result: executed.result,
+          receipt: executed.receipt,
+        };
+        options.journal.finishDispatch(options.command.id, executed.status, JSON.stringify(event));
+        options.journal.enqueueEvent(dispatchId, event);
+        await flushOutbox(options.client, options.journal, options.epoch);
+        return;
+      }
+      const fixtureText = typeof options.command.payload.text === "string" ? options.command.payload.text : "";
+      try {
       options.journal.markDispatchState(options.command.id, "dispatched", { nativeId: `fixture:${options.command.id}` });
       options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
       maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
-      const fixtureText = typeof options.command.payload.text === "string" ? options.command.payload.text : "";
       if (fixtureText.includes("FIXTURE_QUOTA")) {
         executed = {
           status: "failed",
@@ -414,7 +526,37 @@ async function runCommand(options: {
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
       }
-      if (requestedCrashWindow(process.env, options.command.payload ?? {}) === "after_commit") {
+      if (fixtureText.includes("FIXTURE_COMMIT") && executed.status === "succeeded") {
+        try {
+          const gitSummary = applyFixtureCommit({
+            workspaceRoot: options.workspaceRoot,
+            commandId: options.command.id,
+            turnId,
+            sessionId,
+            journal: options.journal,
+          });
+          executed = {
+            ...executed,
+            result: { ...executed.result, gitSummary },
+            receipt: { ...executed.receipt, gitSummary },
+          };
+        } catch (error) {
+          executed = {
+            status: "failed",
+            result: {
+              text: null,
+              error: error instanceof Error ? error.message : "fixture_git_failed",
+              terminal: "failed",
+              retryable: false,
+            },
+            receipt: { commandId: options.command.id, executed: false, reason: "fixture_git_failed" },
+          };
+        }
+      }
+      if (
+        requestedCrashWindow(process.env, options.command.payload ?? {}) === "after_commit"
+        && !executed.result.gitSummary
+      ) {
         options.journal.rememberGitReceipt({
           commandId: options.command.id,
           identity: "fixture",
@@ -430,6 +572,44 @@ async function runCommand(options: {
           ...executed,
           result: { ...executed.result, gitSummary: { repos: [{ identity: "fixture", outcome: "no-op" }] } },
         };
+      }
+      if (gitGuard) {
+        try {
+          const finished = finishGitGuard({
+            journal: options.journal,
+            guard: gitGuard,
+            sessionId,
+            commandId: options.command.id,
+            turnId,
+            expectCommit: fixtureText.includes("FIXTURE_COMMIT"),
+            expectPush: false,
+          });
+          if (finished.summary.pause && executed.status === "succeeded") {
+            executed = {
+              status: "failed",
+              result: {
+                text: null,
+                error: finished.summary.error ?? "git_guard_failed",
+                terminal: "failed",
+                retryable: false,
+                gitSummary: finished.compact,
+              },
+              receipt: { commandId: options.command.id, executed: true, reason: finished.summary.error ?? "git_guard_failed", gitSummary: finished.compact },
+            };
+          } else if (!executed.result.gitSummary) {
+            executed = {
+              ...executed,
+              result: { ...executed.result, gitSummary: finished.compact },
+              receipt: { ...executed.receipt, gitSummary: finished.compact },
+            };
+          }
+        } catch (error) {
+          abortGitGuard(options.journal, options.command.id);
+          throw error;
+        }
+      }
+      } finally {
+        abortGitGuard(options.journal, options.command.id);
       }
     } else if (options.grokAdapter === SIGNED_OFF_ADAPTER) {
       options.journal.markDispatchState(options.command.id, "dispatched");
@@ -548,8 +728,9 @@ async function runCommand(options: {
   options.journal.finishDispatch(options.command.id, executed.status, JSON.stringify(event));
   options.journal.enqueueEvent(dispatchId, event);
   maybeCrash("before_ack", process.env, options.command.payload ?? {});
-  await flushOutbox(options.client, options.journal, options.epoch);
+  await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), options.stopping);
   options.journal.markGitReceiptAcked(options.command.id);
+  reconcileOrphanLocks(options.journal);
   } catch (error) {
     if (error instanceof CrashWindowError) {
       return;
@@ -601,17 +782,26 @@ function receiptBatches(receipts: Array<Record<string, unknown>>, maxBytes = 480
 }
 
 async function reconcile(client: ControlPlaneClient, journal: WorkerJournal, epoch: number): Promise<void> {
-  const receipts = [...journal.completedReceipts(), ...unmatchedGitReceipts(journal)];
+  const gitReceipts = unmatchedGitReceipts(journal);
+  const gitCommandIds = new Set(gitReceipts.map((item) => String(item.commandId ?? "")));
+  const receipts = [...journal.completedReceipts(), ...gitReceipts];
   for (const batch of receiptBatches(receipts)) {
     const response = await client.reconcile(batch, epoch);
     const resolved = Array.isArray(response.resolved) ? response.resolved : [];
     for (const item of resolved) {
-      if (item && typeof item === "object" && (item as { hasReceipt?: unknown }).hasReceipt === true && typeof (item as { commandId?: unknown }).commandId === "string") {
-        journal.markGitReceiptAcked((item as { commandId: string }).commandId);
+      if (!item || typeof item !== "object" || typeof (item as { commandId?: unknown }).commandId !== "string") {
+        continue;
+      }
+      const commandId = (item as { commandId: string }).commandId;
+      const hasReceipt = (item as { hasReceipt?: unknown }).hasReceipt === true;
+      const recovered = (item as { recovered?: unknown }).recovered === true;
+      if (hasReceipt || (recovered && gitCommandIds.has(commandId))) {
+        journal.markGitReceiptAcked(commandId);
       }
     }
   }
   await flushOutbox(client, journal, epoch);
+  reconcileOrphanLocks(journal);
 }
 
 async function recoverOpenDispatches(
@@ -866,14 +1056,21 @@ async function runFixtureWait(options: {
     },
   };
   options.journal.enqueueEvent(String(requested.eventId), requested);
-  await flushOutbox(options.client, options.journal, options.epoch);
+  await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), options.cancelled);
   options.markWaiting(true);
   const renewTimer = setInterval(() => {
     void options.client.renew(options.command.id, options.command.fencingGeneration).catch(() => undefined);
   }, 8000);
   try {
     while (!options.cancelled()) {
-      const liveControl = await options.client.control(0);
+      let liveControl: Record<string, unknown>;
+      try {
+        liveControl = await options.client.control(0);
+      } catch (error) {
+        if (!isTransientControlPlaneError(error)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
       rememberControl(liveControl, new Set<string>(), options.acceptedAnswers, options.journal);
       const answer = options.acceptedAnswers.get(interactionAnswerKey(nativeSessionId, nativeRequestId));
       if (answer) {
@@ -895,7 +1092,7 @@ async function runFixtureWait(options: {
           nativeSessionId,
         };
         options.journal.enqueueEvent(String(ack.eventId), ack);
-        await flushOutbox(options.client, options.journal, options.epoch);
+        await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), options.cancelled);
         options.journal.markInteractionState(nativeSessionId, nativeRequestId, "acknowledged", "", options.command.id);
         return {
           status: "succeeded",
@@ -915,7 +1112,7 @@ async function runFixtureWait(options: {
       nativeSessionId,
     };
     options.journal.enqueueEvent(String(stale.eventId), stale);
-    await flushOutbox(options.client, options.journal, options.epoch);
+    await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), () => false);
     return {
       status: "uncertain",
       result: { text: null, error: "interaction_runtime_lost", terminal: "uncertain", retryable: false },
