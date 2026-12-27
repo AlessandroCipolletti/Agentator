@@ -978,6 +978,119 @@ a.btn-secondary svg,
   font-size: 12px;
 }
 
+.project-page,
+.project-editor {
+  display: grid;
+  gap: 20px;
+}
+
+.project-create-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr);
+  gap: 16px;
+}
+
+.project-fields,
+.project-workspace {
+  display: grid;
+  gap: 14px;
+}
+
+.project-fields label,
+.project-workspace h2,
+.scope-note {
+  margin: 0;
+}
+
+.project-fields input,
+.project-fields textarea,
+.session-search input {
+  width: 100%;
+}
+
+.root-summary,
+.root-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.root-chips {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.root-summary li,
+.root-chip,
+.folder-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.root-summary strong,
+.root-chip strong,
+.folder-check strong,
+.root-summary span span,
+.root-chip span span,
+.folder-check span span {
+  display: block;
+}
+
+.root-summary svg,
+.root-chip svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.scope-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.project-tabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.project-tabs button {
+  min-height: var(--control);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.project-tabs button.active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.session-toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+}
+
+.session-search {
+  flex: 1;
+}
+
+.row-menu summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.main a.btn-secondary svg,
+.main a.btn-primary svg {
+  width: 16px;
+  height: 16px;
+}
+
 .login-page {
   flex: 1;
   display: flex;
@@ -1159,9 +1272,15 @@ a.btn-secondary svg,
 
   .workspace-hero,
   .section-head,
-  .conversation-row {
+  .conversation-row,
+  .project-create-grid,
+  .session-toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .project-create-grid {
+    grid-template-columns: 1fr;
   }
 
   input,

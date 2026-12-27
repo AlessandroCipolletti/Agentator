@@ -13,8 +13,10 @@ const PRIMARY_NAV = [
   { path: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-function breadcrumbFor(pathname: string): string {
-  if (pathname.startsWith("/project")) return "Workspace / Project";
+function breadcrumbFor(pathname: string, search: string): string {
+  if (pathname === "/project") return "Workspace / New project";
+  if (pathname.startsWith("/project") && search.includes("view=scope")) return "Projects / Edit scope";
+  if (pathname.startsWith("/project")) return "Projects / Project";
   if (pathname.startsWith("/conversation")) return "Conversation";
   const route = PLACEHOLDER_ROUTES.find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
   return route?.label ?? "Agentator";
@@ -139,7 +141,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
       <div className="app-frame">
         <header className="app-header">
-          <p className="breadcrumb">{breadcrumbFor(location.pathname)}</p>
+          <p className="breadcrumb">{breadcrumbFor(location.pathname, location.search)}</p>
           <div className="header-actions">
             <span className="mac-chip">
               <span className={`status-dot ${reachability}`} aria-hidden="true" />

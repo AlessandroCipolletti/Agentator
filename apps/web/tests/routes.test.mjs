@@ -70,6 +70,15 @@ test("workspace and settings expose worker inventory status", async () => {
   const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
   assert.match(project, /Archive filter/);
   assert.match(project, /localStorage/);
+  assert.match(project, /Create project/);
+  assert.match(project, /Edit scope/);
+  assert.match(project, /Search sessions/);
+  assert.match(project, /Restore/);
+  assert.match(project, /Repository access/);
+  assert.match(project, /expectedRevision/);
+  assert.match(project, /Back to project/);
+  assert.match(project, /grok-4.7/);
+  assert.equal(project.includes("Composer 2.5"), false);
   assert.match(session, /Rebind idle scope/);
   assert.match(session, /Worker status/);
   assert.match(session, /disabled=\{!canRebind\}/);

@@ -5317,3 +5317,86 @@ The first R02 pass restyled Workspace and filled the sidebar. This control pass 
 
 Wait for the owner. Do not start R03 until asked. Auto Plan was not seeded.
 
+## Redesign R03 — Project create, sessions, archive, and scope
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R03 split project create, sessions, archived sessions, and scope editing into the mockup layouts. Conversation was not restyled. Auto Plan was not seeded. R04 was not started.
+
+### Completed
+
+- Create project uses name, description, repository access table, primary root, and Create project
+- Unselected folders show as not included; primary stays read/write
+- Unavailable folders stay visible with a broken-scope warning and cannot be newly selected as a writable root
+- Project home shows title, description, root chips, Edit scope, New session, Active/Archived tabs, search, and status filter
+- Session table shows real model ids, real session state, last activity, and Restore on archived rows
+- Scope editor saves with `expectedRevision` and keeps existing session snapshots frozen
+- Instruction, catalogue model/mode, concurrency, sort order, archive/restore project, worker status, and cached inventory remain in More sections
+- `/project` and `/project/:projectId` URLs unchanged
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Search and status filter apply to the loaded session page; archive filter and Load more sessions still use the server
+- Conversation still uses the previous layout
+- Browser, viewport, screenshot, and click-through UI checks were not run
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R04 until asked. Auto Plan was not seeded.
+
+## Redesign R03 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The first R03 pass split the project screens. This control pass checked the plan against the source and closed the remaining flow gaps.
+
+### Gaps closed
+
+- A failed project load now shows the error instead of staying on Loading project.
+- Opening Create project clears leftover name, roots, and defaults from the previous project.
+- Switching Active/Archived reloads sessions without blanking the project home.
+- Background refresh keeps sessions already loaded with Load more sessions.
+- Save refuses a missing or unavailable primary root.
+- Default model and mode fall back to catalogue ids `grok-4.7` / `grok-4.6` and `agent` / `plan` when the catalogue cannot be loaded.
+- Create and scope screens have Cancel or Back to project. The breadcrumb shows Edit scope.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Search and status filter apply to the loaded session page; archive filter and Load more sessions still use the server
+- Conversation still uses the previous layout
+- Browser, viewport, screenshot, and click-through UI checks were not run
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R04 until asked. Auto Plan was not seeded.
+
