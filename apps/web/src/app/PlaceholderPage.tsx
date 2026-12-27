@@ -1,4 +1,5 @@
 import { useHealth } from "./HealthStatus";
+import { NotificationsPanel } from "../features/push";
 import { CredentialsPanel, DevicesPanel, WorkerStatusPanel } from "../features/settings";
 
 export function PlaceholderPage({ title, summary }: { title: string; summary: string }) {
@@ -32,6 +33,7 @@ export function PlaceholderPage({ title, summary }: { title: string; summary: st
       ) : null}
       {title === "Settings" ? <WorkerStatusPanel /> : null}
       {title === "Settings" ? <CredentialsPanel /> : null}
+      {title === "Settings" ? <NotificationsPanel /> : null}
       {title === "Settings" ? <DevicesPanel /> : null}
     </section>
   );

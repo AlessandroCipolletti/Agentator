@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "./Shell";
 import { PlaceholderPage } from "./PlaceholderPage";
 import { ErrorPage } from "./ErrorPage";
@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { loading, authenticated } = useAuth();
+  const location = useLocation();
   if (loading) {
     return (
       <section aria-busy="true" aria-live="polite">
@@ -24,7 +25,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
   if (!authenticated) {
-    return <Navigate to="/login" replace />;
+    const next = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
   return children;
 }

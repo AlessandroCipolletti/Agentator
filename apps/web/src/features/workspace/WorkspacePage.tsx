@@ -158,6 +158,7 @@ export function WorkspacePage() {
         {reachability !== "online" ? ". Last heartbeat is shown; work is not claimed as started while the Mac is offline." : "."}
       </p>
       <p>Last heartbeat: {formatWhen(lastHeartbeat)}</p>
+      <p>Queue length: {commands.length}</p>
       <p>Workspace: {workspace?.workspace?.displayLabel ?? "Local workspace"}</p>
       <p>Root reference: {workspace?.workspace?.rootRef ?? "local-workspace"}</p>
       <p>Inventory last seen: {formatWhen(workspace?.workspace?.lastInventoryAt)}</p>

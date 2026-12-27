@@ -682,6 +682,45 @@ export type NotificationRecord = {
   updatedAt: string;
 };
 
+export type PushPreferences = {
+  nativeRequest: boolean;
+  seriousFailure: boolean;
+  quotaBlocked: boolean;
+  workflowComplete: boolean;
+  sessionComplete: boolean;
+  workerOffline: boolean;
+  includeSessionTitle: boolean;
+  revision: number;
+};
+
+export type PushSubscriptionRecord = {
+  id: string;
+  authSessionId: string | null;
+  endpointHost: string | null;
+  active: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+export type PushStatus = {
+  vapidConfigured: boolean;
+  vapidPublicKey: string | null;
+  preferences: PushPreferences;
+  subscriptions: PushSubscriptionRecord[];
+  inboxAuthoritative: boolean;
+  phoneDeliveryClaimed: boolean;
+  schemaVersion: number;
+};
+
+export type PushTestResult = {
+  notificationId: string;
+  subscriptionId: string;
+  status: string;
+  result: string | null;
+  phoneDeliveryClaimed: boolean;
+  schemaVersion: number;
+};
+
 export const PROJECT_FIXTURES = {
   projectA: {
     name: "New application",
@@ -863,6 +902,38 @@ export function isNotificationRecord(value: unknown): value is NotificationRecor
 
 export function isNotificationPage(value: unknown): value is CursorPage<NotificationRecord> {
   return isCursorPage(value);
+}
+
+export function isPushStatus(value: unknown): value is PushStatus {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return (
+    typeof data.vapidConfigured === "boolean" &&
+    (data.vapidPublicKey === null || typeof data.vapidPublicKey === "string") &&
+    !!data.preferences &&
+    Array.isArray(data.subscriptions) &&
+    data.inboxAuthoritative === true &&
+    data.phoneDeliveryClaimed === false &&
+    data.schemaVersion === SCHEMA_VERSION
+  );
+}
+
+export function isPushSubscriptionRecord(value: unknown): value is PushSubscriptionRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.active === "boolean";
+}
+
+export function isPushPreferences(value: unknown): value is PushPreferences {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.revision === "number" && typeof data.nativeRequest === "boolean";
+}
+
+export function isPushTestResult(value: unknown): value is PushTestResult {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.notificationId === "string" && data.phoneDeliveryClaimed === false && typeof data.status === "string";
 }
 
 export type WorkflowInput = {

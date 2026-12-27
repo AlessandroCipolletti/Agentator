@@ -3915,3 +3915,118 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite 
 
 Wait for the owner. Do not start Step 29 until the owner requests it.
 
+## Step 29 — Responsive mobile PWA and Web Push
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: responsive mobile layouts for Login, Workspace, Project, Conversation, Inbox, Workflows, and Settings; PWA manifest, icons, and install instructions; service worker that caches only the public shell; authorized Web Push registration, VAPID, durable outbox, dedup, retry, invalid-subscription removal, device revocation, test/unsubscribe/reenable, and notification preferences.  
+Out of scope and not started: Step 30 uploads, plans, and dictation.
+
+PASS here means the Step 29 application exit gate was met by API, unit, and source checks. Genuine iPhone Home Screen delivery (A24) was not run. A provider accept is not phone delivery.
+
+### What landed
+
+- Migration `20261227_0022_pwa_web_push` adds `push_subscriptions` and `notification_preferences`. Subscription endpoints and auth secrets stay server-side.
+- `minishlink/web-push` sends VAPID notifications. The private key stays in the gitignored server `.env` and is not returned by the API or bundled in the frontend.
+- Notification writes enqueue outbox rows in the same request path. Inbox-only `none` rows are drained so they cannot starve real subscriptions. Transient errors retry. HTTP 404/410 deactivate the subscription.
+- Device logout, revoke, and revoke-all deactivate the matching push subscriptions.
+- Policy defaults notify on native requests, serious failure, quota blocked, final workflow completion, and manual session completion when the queue is drained. Intermediate workflow-turn completions are suppressed. Worker-offline during active work is optional and off by default.
+- Payloads carry a generic type, optional safe session title, and an opaque deep link. Opening a notification restores login when needed and never approves a request.
+- Settings can register, test, unsubscribe, reenable, and inspect preferences. The inbox works without push.
+- The service worker skips `/api/` and clears caches on logout. Native selects keep the inset chevron.
+
+### Commands and results
+
+- `php apps/server/bin/migrate.php` applied `20261227_0022_pwa_web_push`.
+- `php apps/server/tests/PushTest.php` passed registration, hidden subscription secrets, outbox, dedup, retry, expiry removal, revoke, payload safety, workflow flood suppression, and quota notification.
+- `pnpm lint && pnpm typecheck` exit 0.
+- `pnpm test` exit 0, including web source checks, PHP suites, smoke, auth e2e, and secret scan.
+- `pnpm build` exit 0. Built `sw.js`, `manifest.webmanifest`, and icons are present. Secret scan after build passed.
+- Authenticated `App::handle` checks: `GET /api/v1/push` 200, inbox 200, notifications 200, changes 200, subscription register 200, delete 200. Public payloads hid the endpoint and VAPID private key. `phoneDeliveryClaimed` stayed false.
+- Schema is `20261227_0022_pwa_web_push` (`schema_meta` 22). Auto Plan count is 0.
+
+### Limitations
+
+- A24 real iPhone Home Screen push was not run. Regular Safari remains usable without push.
+- Production HTTPS host checks were not run. Local API checks used the development control plane.
+- Local VAPID keys were generated into the gitignored `.env`. They are not recorded here.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Notifications remain best effort. The inbox is authoritative.
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+
+### Migration
+
+Apply `20261227_0022_pwa_web_push`. Generate VAPID keys on the host and keep the private key out of the frontend. Serve the manifest, service worker, and icons from the same origin. iPhone push needs iOS 16.4 or later, a Home Screen install, and explicit permission.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone Home Screen install and push delivery (A24)
+- Production HTTPS host
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 30 until the owner requests it.
+
+## Step 29 control pass — Responsive mobile PWA and Web Push
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 29 gaps after the first implementation receipt. Completed workflow runs no longer suppress a later manual session completion. Workflow quota pauses write a quota-blocked notification. Notification inserts, preference patches, device revocation, push tests, and optional worker-offline notices commit with their change cursor and outbox. Settings refresh preferences after save, unsubscribe the current browser endpoint when possible, and show permission plus subscription hosts. Project lists catch up from the change cursor. A host `pnpm push:tick` CLI drains a bounded outbox batch when the worker is stopped.  
+Out of scope and not started: Step 30 uploads, plans, and dictation.
+
+PASS here means the Step 29 application exit gate remains met by API, unit, and source checks after the control-pass fixes. Genuine iPhone Home Screen delivery (A24) was not run. A provider accept is not phone delivery.
+
+### What landed
+
+- `NotificationService` treats only active workflow statuses as flood-suppression. A `completed` run no longer blocks a later idle-session completion.
+- Workflow quota pause writes the same safe quota-blocked notification used by session turns.
+- Native-request notification writes append a change cursor in the same transaction as the outbox row.
+- Device logout, revoke, and revoke-all deactivate subscriptions and append change-cursor rows.
+- `POST /api/v1/push/test` is covered: unauthenticated 401, no active subscription 400, and a FakeTransport send that never claims phone delivery.
+- Disabled native-request preference suppresses push while the inbox row remains.
+- The service worker falls back to `openWindow` when `navigate` is missing, and caches `/workspace` with the public shell.
+- Worker e2e keeps the enrolled fixture worker primary even when earlier tests leave a future `updated_at`.
+
+### Commands and results
+
+- `php -l` on the edited PHP files: no syntax errors.
+- `pnpm lint && pnpm typecheck` exit 0.
+- `php apps/server/tests/PushTest.php` all PASS, including completed-workflow completion, preference suppression, and push-test fail-closed checks.
+- `pnpm test` exit 0, including web source checks, PHP suites, smoke, auth e2e, worker e2e, turns, waiting, acceptance, and secret scan.
+- `pnpm build` exit 0. Built `sw.js`, `manifest.webmanifest`, and icons are present. Secret scan after build passed.
+- Authenticated HTTP checks on `127.0.0.1:8200`: health 200, login 200, `GET /api/v1/push` 200 with VAPID configured, inbox authoritative, `phoneDeliveryClaimed` false, private key not returned. Inbox, notifications, and changes 200. Register 200 hid the endpoint. Delete 200. Push test without a subscription 400. Unauthenticated push test 401.
+- `pnpm push:tick` printed `processed 0` and `phoneDeliveryClaimed false`.
+- Schema is `20261227_0022_pwa_web_push` (`schema_meta` 22). Auto Plan count is 0.
+- PHP 8200 health 200. Fixture worker restarted at epoch 67.
+
+### Limitations
+
+- A24 real iPhone Home Screen push was not run. Regular Safari remains usable without push.
+- Production HTTPS host checks were not run. Local API checks used the development control plane.
+- Local VAPID keys stay in the gitignored `.env`. They are not recorded here.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Notifications remain best effort. The inbox is authoritative.
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Push test still needs an existing session because `notifications.session_id` is required.
+
+### Migration
+
+No new migration. Keep `20261227_0022_pwa_web_push`. If the worker is stopped, `pnpm push:tick` or host cron can drain a bounded outbox batch.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone Home Screen install and push delivery (A24)
+- Production HTTPS host
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 30 until the owner requests it.
+

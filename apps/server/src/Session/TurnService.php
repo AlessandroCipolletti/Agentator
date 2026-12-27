@@ -564,6 +564,8 @@ final class TurnService
                 $this->changes->append('session', (string) $turn['session_id'], 1, 'quota_blocked');
                 $turn['status'] = $turnStatus;
                 $credentials->handleQuotaBoundary((string) $turn['session_id'], $turn, $result);
+                (new \Agentator\Server\Interaction\NotificationService($this->pdo, $this->changes))
+                    ->writeQuotaBlocked((string) $turn['session_id'], (string) $turn['id']);
             } elseif ($classified['class'] === 'rate_throttle' && is_array($sessionRow)) {
                 $credentials->handleThrottle((string) $sessionRow['worker_id'], $alias, $result['retryAfter'] ?? null, (string) $turn['session_id']);
             } elseif ($classified['class'] === 'auth_failure' && is_array($sessionRow)) {

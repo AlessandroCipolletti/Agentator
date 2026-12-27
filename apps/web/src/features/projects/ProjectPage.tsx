@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { FolderInventoryItem, ProjectRecord, SessionRecord, WorkspaceData } from "@agentator/contracts";
-import { createProject, fetchFolders, fetchProject, fetchSessionPage, fetchWorkspace, patchProject } from "../../api/client";
+import { createProject, fetchChanges, fetchFolders, fetchProject, fetchSessionPage, fetchWorkspace, patchProject } from "../../api/client";
 
 const ARCHIVE_KEY = "agentator.sessions.archive";
 
@@ -29,6 +29,7 @@ export function ProjectPage() {
   const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [sessionCursor, setSessionCursor] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const cursorRef = useRef(0);
 
   useEffect(() => {
     void (async () => {
@@ -106,8 +107,7 @@ export function ProjectPage() {
 
   useEffect(() => {
     if (!projectId) return;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
+    const refresh = () => {
       void fetchProject(projectId)
         .then((loaded) => {
           setProject((current) => {
@@ -122,8 +122,28 @@ export function ProjectPage() {
           setSessionCursor(listed.nextCursor);
         })
         .catch(() => undefined);
-    }, 4000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void fetchChanges(cursorRef.current)
+        .then((changes) => {
+          cursorRef.current = changes.nextCursor;
+          if (changes.items.length > 0 || changes.resyncRequired) {
+            refresh();
+          }
+        })
+        .catch(() => refresh());
+    }, 2500);
+    const catchUp = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("focus", catchUp);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("focus", catchUp);
+    };
   }, [projectId, archiveFilter]);
 
   function toggle(folder: FolderInventoryItem) {

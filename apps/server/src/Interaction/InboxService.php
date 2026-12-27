@@ -210,7 +210,7 @@ final class InboxService
              FROM notifications n
              JOIN sessions s ON s.id = n.session_id
              LEFT JOIN projects p ON p.id = s.project_id
-             WHERE n.read_status = 'unread' AND n.kind IN ('completion', 'failed')
+             WHERE n.read_status = 'unread' AND n.kind IN ('completion', 'workflow_complete', 'failed', 'quota_blocked')
              ORDER BY n.created_at DESC, n.id DESC
              LIMIT 200"
         );
@@ -220,7 +220,8 @@ final class InboxService
             if (!is_array($row)) {
                 continue;
             }
-            $sessionKey = (string) $row['kind'] . ':' . (string) $row['session_id'];
+            $inboxKind = in_array((string) $row['kind'], ['failed', 'quota_blocked'], true) ? (string) $row['kind'] : 'completion';
+            $sessionKey = $inboxKind . ':' . (string) $row['session_id'];
             if (isset($seenSessions[$sessionKey])) {
                 continue;
             }
@@ -230,16 +231,16 @@ final class InboxService
             $seenSessions[$sessionKey] = true;
             $items[] = [
                 'id' => 'notification:' . $row['id'],
-                'kind' => $row['kind'] === 'failed' ? 'failed' : 'completion',
+                'kind' => $inboxKind === 'quota_blocked' ? 'blocked' : $inboxKind,
                 'title' => $row['safe_text'],
                 'sessionId' => $row['session_id'],
                 'sessionTitle' => $row['session_title'],
                 'projectId' => $row['project_id'],
                 'projectName' => $row['project_name'],
                 'scope' => $row['project_id'] ? 'project' : 'global',
-                'blockedReason' => $row['kind'] === 'failed'
+                'blockedReason' => $inboxKind === 'failed'
                     ? (str_contains((string) $row['safe_text'], 'cancelled') ? 'cancelled' : 'failed')
-                    : null,
+                    : ($inboxKind === 'quota_blocked' ? 'quota_blocked' : null),
                 'issuedAt' => gmdate('c', strtotime((string) $row['created_at'] . ' UTC') ?: time()),
                 'unread' => true,
                 'interactionId' => null,

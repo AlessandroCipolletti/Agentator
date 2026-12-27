@@ -29,6 +29,7 @@ if ($path !== '/' && is_file($file)) {
         'html' => 'text/html; charset=utf-8',
         'svg' => 'image/svg+xml',
         'json' => 'application/json; charset=utf-8',
+        'webmanifest' => 'application/manifest+json; charset=utf-8',
         'ico' => 'image/x-icon',
         'png' => 'image/png',
         'woff2' => 'font/woff2',

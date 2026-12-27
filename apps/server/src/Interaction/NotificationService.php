@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Agentator\Server\Interaction;
 
 use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Push\PushOutbox;
 use Agentator\Server\Queue\ChangeLog;
 use PDO;
 
@@ -97,6 +98,9 @@ final class NotificationService
 
     public function writeCompletion(string $sessionId, string $turnId): void
     {
+        if ($this->activeWorkflow($sessionId)) {
+            return;
+        }
         $unread = $this->pdo->prepare(
             "SELECT id FROM notifications
              WHERE session_id = :session_id AND kind = 'completion' AND read_status = 'unread'
@@ -157,8 +161,18 @@ final class NotificationService
         $this->insertSessionNotification(
             $sessionId,
             'workflow-complete:' . $runId,
-            'completion',
+            'workflow_complete',
             'A workflow run completed',
+        );
+    }
+
+    public function writeQuotaBlocked(string $sessionId, string $turnId): void
+    {
+        $this->insertSessionNotification(
+            $sessionId,
+            'quota-blocked:' . $sessionId . ':' . $turnId,
+            'quota_blocked',
+            'A session is blocked by quota',
         );
     }
 
@@ -170,6 +184,10 @@ final class NotificationService
             return;
         }
         $id = Ids::uuid();
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $insert = $this->pdo->prepare(
                 'INSERT INTO notifications
@@ -186,11 +204,35 @@ final class NotificationService
                 'safe_text' => $safeText,
             ]);
             $this->changes->append('notification', $id, 1, 'unread');
+            PushOutbox::enqueue($this->pdo, $id);
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
         } catch (\PDOException $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             if ((string) $error->getCode() !== '23000') {
                 throw $error;
             }
+        } catch (\Throwable $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
         }
+    }
+
+    private function activeWorkflow(string $sessionId): bool
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT 1 FROM workflow_runs
+             WHERE session_id = :session_id
+               AND status IN ('queued', 'running', 'waiting_interaction', 'paused_user', 'paused_quota', 'paused_worker', 'recovering')
+             LIMIT 1"
+        );
+        $statement->execute(['session_id' => $sessionId]);
+        return $statement->fetchColumn() !== false;
     }
 
     /** @return array<string, mixed>|null */

@@ -246,7 +246,7 @@ Product UI round-trips used the same pinned ACP adapter, CLI `2.0.21`, model `gr
 Limitations that remain after Step 13:
 
 - Physical iPhone UI was not used. Mobile layout was verified in a 390×844 desktop-browser viewport.
-- Phone push delivery remains Step 29.
+- Genuine iPhone Home Screen push delivery remains owner-run.
 - Worker restart still loses the live ACP callback. Crash recovery is Steps 24–25.
 - Dollar billed amount remains unknown.
 - Full private upload/plan-preview productization remains Step 30.

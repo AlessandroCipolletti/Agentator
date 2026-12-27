@@ -75,12 +75,15 @@ final class WorkflowRunService
         'cancelled',
     ];
 
+    private NotificationService $notifications;
+
     public function __construct(
         private PDO $pdo,
         private ChangeLog $changes,
         private TurnService $turns,
-        private ?NotificationService $notifications = null,
+        ?NotificationService $notifications = null,
     ) {
+        $this->notifications = $notifications ?? new NotificationService($pdo, $changes);
     }
 
     /**
@@ -1879,6 +1882,7 @@ final class WorkflowRunService
             $cursor['quotaResetAt'] = $classified['quotaResetAt'];
             $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
             $this->setSessionState((string) $run['session_id'], 'quota_blocked');
+            $this->notifications->writeQuotaBlocked((string) $run['session_id'], (string) ($turn['id'] ?? $run['id']));
             $turn['status'] = $status;
             $failover = (new CredentialService($this->pdo, $this->changes))->handleQuotaBoundary(
                 (string) $run['session_id'],

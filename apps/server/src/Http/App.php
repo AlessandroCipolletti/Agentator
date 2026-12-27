@@ -27,6 +27,7 @@ use Agentator\Server\Queue\RecoveryService;
 use Agentator\Server\Session\CapabilityCatalogue;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
+use Agentator\Server\Push\PushService;
 use Agentator\Server\Storage\PrivateStorage;
 use Agentator\Server\Workflow\WorkflowInvalidException;
 use Agentator\Server\Workflow\WorkflowRunService;
@@ -121,6 +122,7 @@ final class App
         $interactions = new InteractionService($pdo, $changes);
         $previews = new PlanPreviewService($pdo, $changes);
         $notifications = new NotificationService($pdo, $changes);
+        $push = new PushService($pdo, $changes, $this->config);
         $inbox = new InboxService($pdo, $workers);
         $workflows = new WorkflowService($pdo, $changes);
         $runs = new WorkflowRunService($pdo, $changes, $turns, $notifications);
@@ -148,7 +150,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery, $push);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -188,7 +190,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -287,10 +289,12 @@ final class App
         PlanPreviewService $previews,
         WorkflowRunService $runs,
         RecoveryService $recovery,
+        PushService $push,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
         $runs->tickDue();
+        $pushProcessed = $push->tick(8);
 
         if ($method === 'GET' && $path === '/api/v1/worker/session') {
             return new ApiResult(
@@ -308,7 +312,21 @@ final class App
             $public['credentialPolicy'] = $credentials->policySnapshot($workerId);
             $public['pendingCredentialRequests'] = $credentials->pendingManageRequests($workerId);
             $public['credentialHealth'] = $credentials->healthSummary($workerId);
+            $public['pushProcessed'] = $pushProcessed;
             return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/push-tick') {
+            $processed = $pushProcessed;
+            return new ApiResult(
+                Envelope::success([
+                    'processed' => $processed,
+                    'phoneDeliveryClaimed' => false,
+                    'schemaVersion' => 1,
+                ], $requestId),
+                200,
+                $requestId,
+            );
         }
 
         if ($method === 'POST' && $path === '/api/v1/worker/credential-status') {
@@ -546,6 +564,7 @@ final class App
         WorkflowService $workflows,
         WorkflowRunService $runs,
         RecoveryService $recovery,
+        PushService $push,
         array $server,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
@@ -574,6 +593,7 @@ final class App
 
         if ($method === 'POST' && $path === '/api/v1/auth/logout') {
             $sessions->revokeCurrent($session);
+            $push->revokeForAuthSession((string) $session['id']);
             $audit->record('logout', 'owner', 'ok', 'auth_session', (string) $session['id']);
             $secure = Cookies::useSecureFlag($this->config, $server);
             return new ApiResult(
@@ -588,6 +608,7 @@ final class App
             $all = ($parsed['all'] ?? false) === true;
             if ($all) {
                 $count = $sessions->revokeAll();
+                $push->revokeAll();
                 $audit->record('revoke_all', 'owner', 'ok', 'auth_session', (string) $session['id'], ['count' => $count]);
                 $secure = Cookies::useSecureFlag($this->config, $server);
                 return new ApiResult(
@@ -602,6 +623,9 @@ final class App
                 return Envelope::failure('invalid', 'sessionId or all is required', false, $requestId);
             }
             $ok = $sessions->revokeId($sessionId);
+            if ($ok) {
+                $push->revokeForAuthSession($sessionId);
+            }
             $audit->record('revoke_device', 'owner', $ok ? 'ok' : 'missing', 'auth_session', $sessionId);
             $cookies = [];
             if ($sessionId === $session['id']) {
@@ -775,6 +799,52 @@ final class App
 
         if ($method === 'GET' && $path === '/api/v1/notifications') {
             return new ApiResult(Envelope::success($notifications->list($query), $requestId), 200, $requestId);
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/push') {
+            return new ApiResult(Envelope::success($push->publicStatus(), $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/push/subscriptions') {
+            try {
+                return new ApiResult(Envelope::success($push->register((string) $session['id'], $parsed), $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                return Envelope::failure('invalid', 'Push subscription is invalid', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            }
+        }
+
+        if ($method === 'DELETE' && preg_match('#^/api/v1/push/subscriptions/([0-9a-fA-F-]{36})$#', $path, $matches) === 1) {
+            try {
+                return new ApiResult(Envelope::success($push->deactivate($matches[1]), $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Push subscription not found', false, $requestId);
+                }
+                return Envelope::failure('invalid', 'Push subscription is invalid', false, $requestId);
+            }
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/push/test') {
+            try {
+                return new ApiResult(Envelope::success($push->test((string) $session['id']), $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                return Envelope::failure('invalid', 'Push test could not run', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            }
+        }
+
+        if ($method === 'PATCH' && $path === '/api/v1/push/preferences') {
+            try {
+                return new ApiResult(Envelope::success($push->patchPreferences($parsed), $requestId), 200, $requestId);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'conflict') {
+                    return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                }
+                throw $error;
+            }
         }
 
         if ($method === 'POST' && preg_match('#^/api/v1/notifications/([0-9a-fA-F-]{36})/read$#', $path, $matches) === 1) {

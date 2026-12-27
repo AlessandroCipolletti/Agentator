@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Agentator\Server\Interaction;
 
 use Agentator\Server\Persistence\Ids;
+use Agentator\Server\Push\PushOutbox;
 use Agentator\Server\Queue\ChangeLog;
 use PDO;
 
@@ -679,18 +680,8 @@ final class InteractionService
             'read_status' => 'unread',
             'safe_text' => InteractionValidator::safeNotificationText($kind),
         ]);
-        $outbox = $this->pdo->prepare(
-            'INSERT INTO notification_outbox
-             (id, notification_id, subscription_id, attempt, next_attempt_at, status, result, created_at, updated_at)
-             VALUES
-             (:id, :notification_id, :subscription_id, 0, UTC_TIMESTAMP(), :status, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
-        );
-        $outbox->execute([
-            'id' => Ids::uuid(),
-            'notification_id' => $notificationId,
-            'subscription_id' => 'none',
-            'status' => 'pending',
-        ]);
+        $this->changes->append('notification', $notificationId, 1, 'unread');
+        PushOutbox::enqueue($this->pdo, $notificationId);
     }
 
     /** @param array<string, mixed> $payload */

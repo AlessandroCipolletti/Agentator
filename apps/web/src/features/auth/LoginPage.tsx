@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { safeReturnPath } from "../push";
 import { useAuth } from "./AuthProvider";
 
 export function LoginPage() {
   const { authenticated, loading, error, login } = useAuth();
+  const [search] = useSearchParams();
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const next = safeReturnPath(search.get("next"));
 
   if (loading) {
     return (
@@ -17,7 +20,7 @@ export function LoginPage() {
   }
 
   if (authenticated) {
-    return <Navigate to="/workspace" replace />;
+    return <Navigate to={next} replace />;
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -29,7 +32,7 @@ export function LoginPage() {
   }
 
   return (
-    <section>
+    <section className="stack login-stack">
       <h1>Login</h1>
       <p>Enter the owner password for this private control plane.</p>
       <form className="stack" onSubmit={onSubmit}>

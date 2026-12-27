@@ -56,7 +56,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0021_failover_admission', 'credential tests use the failover admission schema');
+expect($migrator->currentVersion() === '20261227_0022_pwa_web_push', 'credential tests use the failover admission schema');
 
 $columns = $pdo->query('SHOW COLUMNS FROM credentials_metadata')->fetchAll(PDO::FETCH_COLUMN);
 $secretColumns = array_values(array_filter($columns, static fn ($name) => preg_match('/secret|token|password|api_key|raw_key/', (string) $name) === 1));

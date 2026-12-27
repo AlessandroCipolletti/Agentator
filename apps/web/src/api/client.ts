@@ -16,6 +16,10 @@ import {
   isInteractionRecord,
   isNotificationPage,
   isNotificationRecord,
+  isPushPreferences,
+  isPushStatus,
+  isPushSubscriptionRecord,
+  isPushTestResult,
   isProjectPage,
   isProjectRecord,
   isMessageAcceptance,
@@ -46,6 +50,10 @@ import {
   type InteractionRecord,
   type MessageAcceptance,
   type NotificationRecord,
+  type PushPreferences,
+  type PushStatus,
+  type PushSubscriptionRecord,
+  type PushTestResult,
   type ProjectRecord,
   type SessionQueue,
   type SessionRecord,
@@ -391,6 +399,31 @@ export async function fetchNotifications(unread = false): Promise<NotificationRe
 
 export async function markNotificationRead(id: string): Promise<NotificationRecord> {
   return mutateJson(`/api/v1/notifications/${id}/read`, {}, isNotificationRecord);
+}
+
+export async function fetchPushStatus(): Promise<PushStatus> {
+  const response = await fetch("/api/v1/push", { credentials: "include" });
+  return parseEnvelope(response, isPushStatus);
+}
+
+export async function registerPushSubscription(body: {
+  endpoint?: string;
+  keys?: { p256dh?: string; auth?: string };
+  userAgent?: string;
+}): Promise<PushSubscriptionRecord> {
+  return mutateJson("/api/v1/push/subscriptions", body, isPushSubscriptionRecord);
+}
+
+export async function deletePushSubscription(id: string): Promise<PushSubscriptionRecord> {
+  return mutateJson(`/api/v1/push/subscriptions/${id}`, {}, isPushSubscriptionRecord, "DELETE");
+}
+
+export async function testPush(): Promise<PushTestResult> {
+  return mutateJson("/api/v1/push/test", {}, isPushTestResult);
+}
+
+export async function patchPushPreferences(body: Record<string, unknown>): Promise<PushPreferences> {
+  return mutateJson("/api/v1/push/preferences", body, isPushPreferences, "PATCH");
 }
 
 export async function fetchWorkflowPage(query: string): Promise<CursorPage<WorkflowDefinition>> {

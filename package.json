@@ -13,6 +13,7 @@
     "build:web": "pnpm --filter @agentator/web build",
     "dev:server": "php -S 127.0.0.1:8200 -t apps/server/public apps/server/public/router.php",
     "db:migrate": "php apps/server/bin/migrate.php",
+    "push:tick": "php apps/server/bin/push-tick.php",
     "db:rollback": "php apps/server/bin/migrate.php --rollback",
     "auth:hash": "php apps/server/bin/hash-password.php",
     "auth:rotate-sessions": "php apps/server/bin/rotate-sessions.php",

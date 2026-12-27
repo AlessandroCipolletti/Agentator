@@ -343,6 +343,12 @@ select {
   background-size: 16px;
 }
 
+.login-stack,
+.settings-stack,
+.page-stack {
+  max-width: 100%;
+}
+
 @media (max-width: 799px) {
   .plan-actions button {
     flex-basis: 100%;
@@ -354,10 +360,50 @@ select {
 
   .nav {
     display: none;
+    flex-direction: column;
   }
 
   .nav.open {
     display: flex;
+  }
+
+  .topbar,
+  .layout,
+  .main,
+  .nav {
+    padding: 12px;
+  }
+
+  .stack,
+  .inbox-stack,
+  .interaction-stack,
+  .login-stack,
+  .settings-stack,
+  .workflow-stack,
+  .workflow-editor {
+    max-width: 100%;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    max-width: 100%;
+  }
+
+  .composer {
+    position: sticky;
+    bottom: 0;
+    width: 100%;
+    background: var(--bg);
+    padding-bottom: 8px;
+  }
+
+  .device-list,
+  .workflow-list,
+  .transcript-item,
+  .queue-item {
+    overflow-wrap: anywhere;
   }
 }
 

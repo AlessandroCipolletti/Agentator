@@ -22,4 +22,5 @@ require dirname(__DIR__) . '/tests/WaitingTest.php';
 require dirname(__DIR__) . '/tests/AcceptanceTest.php';
 require dirname(__DIR__) . '/tests/CredentialTest.php';
 require dirname(__DIR__) . '/tests/FailoverTest.php';
+require dirname(__DIR__) . '/tests/PushTest.php';
 exit($failures === 0 ? 0 : 1);

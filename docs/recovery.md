@@ -53,5 +53,5 @@ Keep the Mac awake with a supported sleep inhibitor such as `caffeinate` during 
 - Exactly-once provider prompts
 - Exactly-once Git commits or pushes
 - Native wait survival across worker process death
-- Phone push delivery (Step 29)
+- Genuine iPhone Home Screen push delivery until the owner performs A24
 - Credential failover (Steps 27–28)

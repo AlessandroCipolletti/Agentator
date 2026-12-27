@@ -73,6 +73,14 @@ echo json_encode($enrolled);
 assert.equal(enrolled.status, 0, enrolled.stderr);
 const worker = JSON.parse(enrolled.stdout);
 writeFileSync(secretFile, worker.secret + "\n", { mode: 0o600 });
+const bumped = spawnSync("php", ["-r", `
+require "apps/server/vendor/autoload.php";
+$config = Agentator\\Server\\Http\\Config::fromEnvFile(".env");
+$pdo = Agentator\\Server\\Persistence\\Database::connect($config);
+$statement = $pdo->prepare("UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 SECOND) WHERE installation_id = :installation_id AND status = 'enrolled'");
+$statement->execute(["installation_id" => $argv[1] ?? ""]);
+`, worker.installationId], { cwd: repo, encoding: "utf8" });
+assert.equal(bumped.status, 0, bumped.stderr);
 
 let server = startServer();
 let workerProc = null;
@@ -103,6 +111,7 @@ try {
   assert.equal(command.status, "queued");
 
   const before = await api("/api/v1/workspace", { cookie });
+  assert.equal(before.payload.data.worker.installationId, worker.installationId);
   assert.equal(before.payload.data.worker.reachability, "offline");
   assert.equal(before.payload.data.commands.some((item) => item.id === command.id && item.status === "queued"), true);
 

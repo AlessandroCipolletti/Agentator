@@ -3,7 +3,8 @@
   "description": "Agentator PHP control plane",
   "type": "project",
   "require": {
-    "php": ">=8.2"
+    "php": ">=8.2",
+    "minishlink/web-push": "^11.0"
   },
   "autoload": {
     "psr-4": {
