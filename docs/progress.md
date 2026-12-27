@@ -4239,3 +4239,96 @@ Native Plan-mode files now write to `plans/<project-name>/` in the session worki
 
 Verification: worker tests 84 passed, including writes under `plans/Payvora App/`. `php apps/server/tests/ProjectTest.php` passed, including the project-name snapshot assertion. Browser checks were not run.
 
+## Steps 28–30 control pass — Failover, PWA/push, and uploads/dictation
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: combined control pass over Steps 28, 29, and 30 before Step 32. Remaining Step 30 Settings deletion gap closed. Failover, PWA/push, uploads, plan preview, and local Whisper dictation were rechecked.  
+Out of scope and not started: Step 32 security audit.
+
+PASS here means the Step 28, 29, and 30 exit gates remain met after this completeness pass, with the recorded limitations. Fixture quota signals prove application logic only. They are not production Grok proof. A provider push accept is not phone delivery. Actual local Whisper ran on this Mac. Desktop and iPhone UI journeys were not run.
+
+### Audit
+
+- Step 28 health states, shared-pool admission, throttle without rotation, safe-boundary rehydration, quota pause, confirmed-reset retry, fail-closed budgets, and blocked cross-account aggregation remain in source and FailoverTest.
+- Step 29 service worker still caches only the public shell, skips `/api/`, and clears caches on logout. Login restores a safe `?next=` path. Inbox works without push. Workspace shows last heartbeat, queue length, and stale inventory. Selects keep the required chevron padding.
+- Step 30 uploads, local attach, bounded plan preview, MediaRecorder dictation, draft insertion, offline queue, and actual local Whisper remain in place. Native Plan files still write under `plans/<project-name>/` or `plans/workspace/`.
+- Gap closed: Settings had storage limits and a diagnostic summary, but no explicit unused-attachment deletion list. Composer remove existed; Settings did not.
+
+### What landed
+
+- `GET /api/v1/storage-limits` now returns unused attachments that are not referenced by queued work, messages, workflow runs, or running transcription.
+- Settings lists those unused files and can delete one through the existing authorized DELETE route. Active references still return 409.
+- Unused listing omits preview text. Deletion still writes a change-cursor row.
+- Failover, push, and attachment HTTP tests now rotate a changed password hash before creating the browser session, so a standalone run after auth e2e does not revoke the new cookie.
+- FailoverTest resets its worker `updated_at` after the HTTP checks.
+
+### Commands
+
+```
+php -l apps/server/src/Attachment/AttachmentService.php
+php -l apps/server/src/Http/App.php
+php apps/server/tests/AttachmentTest.php
+php apps/server/tests/FailoverTest.php
+php apps/server/tests/PushTest.php
+pnpm typecheck
+pnpm --filter @agentator/web test
+pnpm --filter @agentator/contracts test
+pnpm --filter @agentator/worker test
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward.
+
+### Results
+
+- Targeted AttachmentTest, FailoverTest, and PushTest passed, including unused-list, unused delete, active-reference 409, A18/A19 fixture cases, and push outbox/deep-link checks.
+- Contracts tests: 18 passed. Web tests: 20 passed. Worker tests: 84 passed, including actual local Whisper on Italian, English, and a generated clip longer than five minutes, and plan writes under `plans/Payvora App/`.
+- The first full `pnpm test` failed in `tests/e2e/acceptance.mjs` at a fixture Git receipt-loss wait. Two immediate acceptance retries failed on later waits. A later isolated `node tests/e2e/acceptance.mjs` passed. The subsequent `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 630752 ms. Smoke, auth e2e, and secret-scan printed PASS.
+- Authenticated HTTP on `127.0.0.1:8200`: health 200, login 200, credentials remaining quota `unknown` with no `apiKey` field, storage-limits unused list present, push status without a phone-delivery claim or VAPID private key, workspace worker `online`, unused upload listed and deleted, upload without CSRF 403, inbox 200.
+- Schema stays `20261227_0023_attachments_transcriptions` (`schema_meta` 23). Auto Plan count is 0.
+- PHP 8200 health 200. Fixture worker restarted at epoch 72.
+
+### A18 / A19 / A22 / A23 / A24
+
+| Item | Result | Evidence |
+|---|---|---|
+| A18 quota exhausted, eligible alternative or none | PASS | FailoverTest: eligible permitted failover requires explicit rehydration; no alternative leaves `quota_blocked` with the queue intact. |
+| A19 same allowance and throttle | PASS | FailoverTest: sibling alias is not fresh quota; throttle does not rotate profiles. |
+| A22 upload plus generated `.plan.md` | PASS | AttachmentTest: send carries the uploaded plan id; wrong scope, private path, stale preview hash, and changed listing hash are rejected. |
+| A23 dictation longer than five minutes | PASS for local Mac transcription; device recording not run | Worker tests ran actual local Whisper on a generated clip longer than five minutes. Browser and iPhone five-minute capture were not run. |
+| A24 real iPhone Home Screen push | NOT RUN | Owner-run. Push APIs and source checks passed. Phone delivery is not claimed. |
+
+### Limitations
+
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Real paid quota exhaustion was not induced.
+- Native Grok Build sessions are not assumed to cross identities. Eligible failover still requires explicit rehydration.
+- Unsupported cross-account aggregation remains blocked.
+- Native transport still attaches one file.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone upload, microphone, and Home Screen push were not run.
+- Desktop MediaRecorder five-minute capture in a real browser was not run.
+- Production HTTPS host was not checked.
+- `tests/e2e/grok-step11.mjs` was not run.
+
+### Migration
+
+No new migration. Keep `20261227_0023_attachments_transcriptions`.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload, microphone, and Home Screen push (A24)
+- Desktop MediaRecorder five-minute capture in a real browser
+- Production HTTPS host
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 32 until the owner requests it.
+
