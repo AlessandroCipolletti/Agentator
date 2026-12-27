@@ -89,7 +89,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'dispatch migration applied');
+expect($migrator->currentVersion() === '20261227_0021_failover_admission', 'dispatch migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow dispatch test worker', '0.0.0');

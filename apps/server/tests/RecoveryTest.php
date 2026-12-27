@@ -47,7 +47,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'dispatch recovery migration applied');
+expect($migrator->currentVersion() === '20261227_0021_failover_admission', 'dispatch recovery migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Recovery test worker', '0.0.0');

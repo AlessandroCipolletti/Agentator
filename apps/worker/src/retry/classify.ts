@@ -19,10 +19,10 @@ export type FailureClassification = {
   quotaResetAt: string | null;
 };
 
-const QUOTA_MARKERS = ["quota_exhausted", "quota exhausted", "allowance exhausted", "usage limit"];
-const AUTH_MARKERS = ["unauthorized", "auth_failed", "invalid_auth", "forbidden", "login required"];
-const THROTTLE_MARKERS = ["rate_limit", "rate limited", "too many requests", "throttl"];
-const ACCOUNT_MARKERS = ["account_restriction", "account restricted", "account suspended"];
+const QUOTA_MARKERS = ["quota_exhausted", "quota exhausted", "allowance exhausted", "usage limit", "usage_limit_exceeded"];
+const AUTH_MARKERS = ["unauthorized", "auth_failed", "invalid_auth", "login required", "api_key_not_found"];
+const THROTTLE_MARKERS = ["rate_limit", "rate limited", "too many requests", "throttl", "rate_limit_exceeded"];
+const ACCOUNT_MARKERS = ["account_restriction", "account restricted", "account suspended", "plan_required", "role_forbidden"];
 const BILLING_MARKERS = ["billing_disabled", "billing disabled", "payment required"];
 const BUDGET_MARKERS = ["user_budget_stop", "budget_dollar_cap", "budget_data_unavailable", "budget_max_turns", "budget_time_cap"];
 
@@ -39,6 +39,9 @@ export function classifyFailure(input: {
   const retryAfterMs = parseRetryAfter(input.retryAfter);
   const quotaResetAt = confirmedReset(input.quotaResetAt);
 
+  if (text.includes("feature_unavailable")) {
+    return { class: "unknown", retryable: false, retryAfterMs: null, quotaResetAt: null };
+  }
   if (input.confirmedQuota === true || QUOTA_MARKERS.some((marker) => text.includes(marker))) {
     return {
       class: "quota_exhausted",

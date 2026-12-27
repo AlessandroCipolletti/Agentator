@@ -176,11 +176,25 @@ final class ConversationService
         $profileAlias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
             ? (string) $row['profile_alias']
             : CredentialService::DEFAULT_ALIAS;
+        $manualQuotaSwitch = false;
+        $previousAlias = $profileAlias;
         if (array_key_exists('profileAlias', $input)) {
-            if (!in_array($state, self::IDLE_STATES, true)) {
+            $safeProfileStates = array_merge(self::IDLE_STATES, ['quota_blocked']);
+            if (!in_array($state, $safeProfileStates, true)) {
                 throw new \InvalidArgumentException('profile_requires_idle');
             }
-            $profileAlias = (new CredentialService($this->pdo, $this->changes))->resolveAlias((string) $row['worker_id'], $input['profileAlias']);
+            if ((int) ($row['rehydration_required'] ?? 0) === 1) {
+                throw new \InvalidArgumentException('rehydration_required');
+            }
+            $credentials = new CredentialService($this->pdo, $this->changes);
+            $previousAlias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
+                ? (string) $row['profile_alias']
+                : CredentialService::DEFAULT_ALIAS;
+            $profileAlias = $credentials->resolveAlias((string) $row['worker_id'], $input['profileAlias']);
+            $manualQuotaSwitch = $state === 'quota_blocked' && $profileAlias !== $previousAlias;
+            if ($manualQuotaSwitch) {
+                $credentials->assertManualQuotaSwitch((string) $row['worker_id'], $previousAlias, $profileAlias, (string) $row['id']);
+            }
         }
 
         $snapshot = $this->decodeSnapshot($row['scope_snapshot']);
@@ -235,6 +249,9 @@ final class ConversationService
                 $kind = 'restored';
             }
             $this->changes->append('session', $id, $revision, $kind);
+            if ($manualQuotaSwitch) {
+                (new CredentialService($this->pdo, $this->changes))->completeManualQuotaSwitch($id, $profileAlias, $previousAlias ?? $profileAlias);
+            }
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -386,6 +403,10 @@ final class ConversationService
             'profileAlias' => is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
                 ? $row['profile_alias']
                 : CredentialService::DEFAULT_ALIAS,
+            'rehydrationRequired' => (int) ($row['rehydration_required'] ?? 0) === 1,
+            'rehydrationReason' => $row['rehydration_reason'] ?? null,
+            'contextLoss' => (int) ($row['context_loss'] ?? 0) === 1,
+            'failoverAlias' => $row['failover_alias'] ?? null,
             'state' => $row['state'],
             'revision' => (int) $row['revision'],
             'scopeRevision' => (int) $row['scope_revision'],

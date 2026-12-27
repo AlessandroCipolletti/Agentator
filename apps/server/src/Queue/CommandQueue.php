@@ -533,7 +533,7 @@ final class CommandQueue
         $session = $this->pdo->prepare('SELECT state, archived_at FROM sessions WHERE id = :id');
         $session->execute(['id' => $sessionId]);
         $row = $session->fetch();
-        if (!is_array($row) || (string) $row['state'] === 'paused' || $row['archived_at'] !== null) {
+        if (!is_array($row) || in_array((string) $row['state'], ['paused', 'quota_blocked'], true) || $row['archived_at'] !== null) {
             return false;
         }
         $active = $this->pdo->prepare(
@@ -628,7 +628,7 @@ final class CommandQueue
     private function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy', 'preview', 'previewTruncated', 'contentHash', 'size', 'relativePath', 'rootId', 'failureClass', 'quotaResetAt'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'files', 'count', 'frozen', 'verifiedArtifacts', 'planCopy', 'preview', 'previewTruncated', 'contentHash', 'size', 'relativePath', 'rootId', 'failureClass', 'quotaResetAt', 'retryAfter', 'code', 'status'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }

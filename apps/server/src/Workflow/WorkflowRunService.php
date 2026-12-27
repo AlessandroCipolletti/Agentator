@@ -784,6 +784,7 @@ final class WorkflowRunService
     public function tickDue(): int
     {
         $this->reconcileCancelledMessages();
+        (new CredentialService($this->pdo, $this->changes))->releaseConfirmedQuotaPauses();
         $this->reconcileInterruptionPauses();
         $statement = $this->pdo->query(
             "SELECT id, status, cursor_json FROM workflow_runs
@@ -966,6 +967,7 @@ final class WorkflowRunService
                 $run = $this->lockRun($id);
                 $cursor = $this->decode((string) $run['cursor_json']);
                 if ($status === 'paused_quota') {
+                    (new CredentialService($this->pdo, $this->changes))->assertQuotaResumeAllowed((string) $run['session_id']);
                     $cursor = $this->advancePastQuotaFailure($run, $cursor);
                 }
                 $severe = ($cursor['reason'] ?? '') === 'severe_error';
@@ -1877,6 +1879,18 @@ final class WorkflowRunService
             $cursor['quotaResetAt'] = $classified['quotaResetAt'];
             $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
             $this->setSessionState((string) $run['session_id'], 'quota_blocked');
+            $turn['status'] = $status;
+            $failover = (new CredentialService($this->pdo, $this->changes))->handleQuotaBoundary(
+                (string) $run['session_id'],
+                $turn,
+                $commandResult + ['failureClass' => 'quota_exhausted', 'quotaResetAt' => $classified['quotaResetAt']]
+            );
+            if (($failover['action'] ?? '') === 'rehydration_required') {
+                $cursor['rehydrationRequired'] = true;
+                $cursor['failoverAlias'] = $failover['failoverAlias'] ?? null;
+                $cursor['contextLoss'] = true;
+                $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
+            }
             return;
         }
         if ($status === 'cancelled') {
@@ -2001,7 +2015,7 @@ final class WorkflowRunService
             return is_string($reason) && $reason !== '' ? $reason : 'paused_user';
         }
         if ((string) $row['status'] === 'paused_quota') {
-            return 'quota_blocked';
+            return (($cursor['rehydrationRequired'] ?? false) === true) ? 'rehydration_required' : 'quota_blocked';
         }
         if ((string) $row['status'] === 'paused_worker') {
             return 'worker_offline';
@@ -2961,7 +2975,21 @@ final class WorkflowRunService
             if ($status === 'paused_quota') {
                 $resetAt = isset($cursor['quotaResetAt']) && is_string($cursor['quotaResetAt']) ? $cursor['quotaResetAt'] : null;
                 $when = is_string($resetAt) ? strtotime($resetAt) : false;
-                if ($when !== false && $when <= time()) {
+                $sessionAlias = $this->pdo->prepare('SELECT worker_id, profile_alias FROM sessions WHERE id = :id');
+                $sessionAlias->execute(['id' => $row['session_id']]);
+                $aliasRow = $sessionAlias->fetch();
+                $alias = is_array($aliasRow) && is_string($aliasRow['profile_alias'] ?? null) && $aliasRow['profile_alias'] !== ''
+                    ? (string) $aliasRow['profile_alias']
+                    : 'cached-login';
+                $retryAllowed = is_array($aliasRow)
+                    && (new CredentialService($this->pdo, $this->changes))->retryOnConfirmedResetAllowed((string) $aliasRow['worker_id'], $alias);
+                if ($retryAllowed && $when !== false && $when <= time()) {
+                    $sessionFlags = $this->pdo->prepare('SELECT rehydration_required FROM sessions WHERE id = :id');
+                    $sessionFlags->execute(['id' => $row['session_id']]);
+                    if ((int) $sessionFlags->fetchColumn() === 1) {
+                        continue;
+                    }
+                    (new CredentialService($this->pdo, $this->changes))->restoreAllowanceIfResetDue((string) $aliasRow['worker_id'], $alias, (string) $row['session_id']);
                     $this->pdo->beginTransaction();
                     try {
                         $run = $this->lockRun((string) $row['id']);

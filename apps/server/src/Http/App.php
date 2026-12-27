@@ -307,6 +307,7 @@ final class App
             $public['budget'] = $credentials->publicBudget();
             $public['credentialPolicy'] = $credentials->policySnapshot($workerId);
             $public['pendingCredentialRequests'] = $credentials->pendingManageRequests($workerId);
+            $public['credentialHealth'] = $credentials->healthSummary($workerId);
             return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
         }
 
@@ -850,6 +851,7 @@ final class App
                 $turns,
                 $runs,
                 $recovery,
+                $credentials,
             );
             if ($handled !== null) {
                 return $handled;
@@ -895,6 +897,7 @@ final class App
         TurnService $turns,
         WorkflowRunService $runs,
         RecoveryService $recovery,
+        CredentialService $credentials,
     ): ?ApiResult {
         try {
             if ($method === 'GET' && $path === '/api/v1/projects') {
@@ -950,7 +953,7 @@ final class App
                     return new ApiResult(Envelope::success($turns->projection($updated), $requestId), 200, $requestId);
                 }
             }
-            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline|recover)$#', $path, $matches) === 1) {
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline|recover|rehydrate)$#', $path, $matches) === 1) {
                 $session = $conversations->get($matches[1]);
                 if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
@@ -981,7 +984,7 @@ final class App
                                 'reason' => $error->getMessage() === 'invalid_mode' ? 'unsupported_capability' : $error->getMessage(),
                             ]);
                         }
-                        if (in_array($error->getMessage(), ['invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'secret_prompt', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'secret_prompt', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap', 'rehydration_required'], true)) {
                             return Envelope::failure('invalid', 'Dispatch is blocked by credential or budget policy', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);
@@ -997,6 +1000,25 @@ final class App
                 }
                 if ($method === 'GET' && $action === 'queue') {
                     return new ApiResult(Envelope::success($turns->queue($matches[1]), $requestId), 200, $requestId);
+                }
+                if ($method === 'POST' && $action === 'rehydrate') {
+                    try {
+                        $credentials->acceptRehydration($matches[1], $parsed);
+                    } catch (\InvalidArgumentException $error) {
+                        $reason = $error->getMessage();
+                        if ($reason === 'missing') {
+                            return Envelope::failure('missing', 'Session not found', false, $requestId);
+                        }
+                        return Envelope::failure('invalid', 'Rehydration is not available', false, $requestId, [
+                            'reason' => $reason,
+                        ]);
+                    } catch (\RuntimeException $error) {
+                        return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+                    }
+                    $fresh = $conversations->get($matches[1]) ?? $session;
+                    $updated = $turns->projection($fresh);
+                    $audit->record('session_rehydrate', 'owner', 'ok', 'session', $matches[1]);
+                    return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
                 }
                 if ($method === 'POST' && $action === 'recover') {
                     try {
@@ -1027,12 +1049,18 @@ final class App
                     if ($expected !== (int) $session['revision']) {
                         return Envelope::failure('conflict', 'Revision changed', false, $requestId);
                     }
-                    match ($action) {
-                        'pause' => $turns->pause($session),
-                        'resume' => $turns->resume($session),
-                        'approve-dirty-baseline' => $turns->approveDirtyBaseline($session),
-                        default => $turns->cancel($session, $parsed),
-                    };
+                    try {
+                        match ($action) {
+                            'pause' => $turns->pause($session),
+                            'resume' => $turns->resume($session),
+                            'approve-dirty-baseline' => $turns->approveDirtyBaseline($session),
+                            default => $turns->cancel($session, $parsed),
+                        };
+                    } catch (\InvalidArgumentException $error) {
+                        return Envelope::failure('invalid', 'Session action is not available', false, $requestId, [
+                            'reason' => $error->getMessage(),
+                        ]);
+                    }
                     $fresh = $conversations->get($matches[1]) ?? $session;
                     $updated = $turns->projection($fresh);
                     $audit->record('session_' . $action, 'owner', 'ok', 'session', $matches[1]);
@@ -1063,7 +1091,7 @@ final class App
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
             }
-            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
+            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap', 'rehydration_required'], true)) {
                 return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                     'reason' => $reason,
                 ]);

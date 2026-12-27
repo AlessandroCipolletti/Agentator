@@ -3713,3 +3713,205 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite 
 
 Wait for the owner. Do not start Step 28 until the owner requests it.
 
+## Step 28 — Authorized failover, quota and budget acceptance
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: account-aware health and admission, documented error classification, permitted failover at a safe boundary, explicit rehydration when native continuity is unsupported, quota pause with confirmed-reset retry, fail-closed budgets, A18 and A19 fixture evidence.  
+Out of scope and not started: Step 29 PWA and Web Push.
+
+PASS here means the Step 28 exit gate was met with recorded limitations. Fixture quota signals prove application logic only. They are not production Grok proof.
+
+### What landed
+
+- Migration `20261227_0021_failover_admission` adds non-secret policy and session rehydration fields. No secret columns.
+- Health states remain `unknown`, `ready`, `exhausted`, `throttled`, `auth_failed`, `disabled`, and `unavailable`.
+- Shared-pool exhaustion marks every alias on that known allowance. Unknown identity is not a fresh pool.
+- Admission refuses exhausted, throttled, auth_failed, disabled, and unavailable profiles. Concurrent sessions cannot claim the last configured slot of one known allowance twice.
+- Documented codes classify throttle, quota, auth, account restriction, and unknown. `FEATURE_UNAVAILABLE` stays unknown. HTTP 429 stays throttle.
+- Throttle honors Retry-After and does not rotate profiles.
+- Auth failure becomes `auth_failed` without an infinite retry or a silent paid switch.
+- Confirmed quota exhaustion pauses with `quota_blocked` / `paused_quota` and keeps the queue. Reset is recorded only when confirmed.
+- Automatic retry after a confirmed reset runs only when the owner enables `retryOnConfirmedReset`. Unconfirmed reset waits for owner action.
+- Permitted failover requires owner `permitFailover`, the same policy group, a known distinct allowance, and a safe turn boundary. Native sessions are not assumed to cross identities. The session stays on the original alias until the owner explicitly rehydrates. Rehydration discloses context and cache loss, clears the native session ref, and does not replay stale approvals.
+- Mid-turn uncertainty stays recovering and does not start another profile.
+- Strict budgets fail closed when exact usage is unknown. Fast or paid fallback stays rejected unless already enabled with a cost warning.
+- Unsupported cross-account aggregation stays blocked. Policy PATCH cannot enable it.
+- Settings show failover and confirmed-reset controls. Conversation shows rehydration required. Inbox can project `rehydration_required`. Remaining quota stays unknown. Selects keep the required chevron padding.
+
+### A18 evidence
+
+Fixture quota exhaustion with an eligible permitted alternative required explicit rehydration onto `pool-b` at a safe boundary. The profile did not switch until rehydration. The queued follow-up stayed queued. The turn count stayed 2. Rehydration recorded replacement and context loss and cleared the native session ref.
+
+Fixture quota exhaustion with no eligible alternative left the session `quota_blocked`, kept the original alias, and did not invent a reset time from `not-a-date`.
+
+No silent cost path and no unsupported cross-account restore were used.
+
+### A19 evidence
+
+Exhausting `pool-a` exhausted sibling `pool-a-sibling` on the same allowance. The sibling was refused as spare capacity. Throttle marked the profile throttled, refused dispatch, and did not select another profile.
+
+### Commands
+
+```
+php -l apps/server/src/Credential/CredentialService.php
+php -l apps/server/src/Session/TurnService.php
+php -l apps/server/src/Http/App.php
+php -l apps/server/src/Workflow/WorkflowRunService.php
+php -l apps/server/src/Queue/FailureClassifier.php
+php -l apps/server/src/Queue/CommandQueue.php
+php -l apps/server/src/Session/ConversationService.php
+php -l apps/server/src/Interaction/InboxService.php
+php -l apps/server/tests/FailoverTest.php
+pnpm typecheck
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+php apps/server/bin/migrate.php
+php apps/server/bin/test.php
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+grok whoami --format json
+grok usage --json
+pnpm credentials:list
+```
+
+### Results
+
+- Schema is `20261227_0021_failover_admission` (`schema_meta` 21). Auto Plan count is 0. `credentials_metadata` has no secret columns. `cross_account_aggregation` is 0.
+- Worker tests: 80 passed, including shared-pool exhaustion and documented classification codes.
+- Web tests: 18 passed, including failover, rehydration, and aggregation-blocked copy, and select chevron padding.
+- Contracts tests: 17 passed.
+- PHP suite passed, including FailoverTest shared-pool, auth_failed, throttle, eligible rehydration, no alternative, mid-turn uncertainty, strict budget fail-closed, and paid/fast rejection.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0 in 538449 ms. Smoke, auth e2e, and secret-scan printed PASS. Worker, turns, waiting, and acceptance e2e scripts exited 0.
+- Live cached login: `isAuthenticated` true, status authenticated. Process env had `XAI_API_KEY`, `CURSOR_API_KEY`, and `GROK_BUILD_API_KEY` unset. `grok usage --json` reported plan Ultra, weekly period, `payAsYouGo.mode` unlimited, `usedCents` 0. Remaining quota stayed unknown. Billed amount stayed unknown.
+- Authenticated `GET /credentials` after restart returned alias `cached-login`, masked identifier `cached Grok login`, health `ready`, remaining quota `unknown`, setup `cli`, blocked reason none, dashboard URL present, max parallel 3, spending policy `unverified`, aggregation blocked, permitted models `grok-4.7` and `grok-4.6`, allowance summary present, permit failover off, confirmed-reset retry off, billed class `unknown`. The payload contained no `apiKey` field.
+- `pnpm credentials:list` against the fixture agent-data directory printed alias, method, masked identifier, health, and enabled state only.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward. The fixture worker restarted at epoch 64. Vite `5190` was started again afterward.
+
+### Provider-side spending policy
+
+- Status recorded in `owner_budget_settings`: `unverified`.
+- This pass observed `payAsYouGo.mode unlimited` and `usedCents 0` from `grok usage --json`.
+- Auto Top-up / no-overage dashboard confirmation was not run.
+- Application limits supplement provider-side controls. Zero overage is not promised.
+
+### Limitations
+
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Real quota exhaustion was not induced. Fixture exhaustion was used instead.
+- No real Grok Build user API key is present on this Mac. Live dispatch used cached login only.
+- Native Grok Build sessions are not assumed to be accessible across identities. Eligible failover therefore requires explicit rehydration.
+- Unsupported cross-account aggregation remains a release/deployment blocker and was not simulated.
+- Remaining weekly quota was not derived from list price or `usedPercent`.
+- Browser, viewport, screenshot, and click-through UI checks were not run. Settings and conversation completeness was verified by source inspection, unit tests, and authenticated `GET /credentials`.
+- Dollar billed amount remains unknown.
+- Exactly-once native or Git side effects are not claimed.
+- Phone notification of quota-blocked events remains Step 29.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone UI
+- Live dispatch with a Grok Build user API key
+- Auto Top-up dashboard confirmation
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 29 until the owner requests it.
+
+## Step 28 control pass — Authorized failover, quota and budget acceptance
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: control pass over Step 28. Remaining fail-closed gaps were closed without starting Step 29.  
+Out of scope and not started: Step 29 PWA and Web Push.
+
+PASS here means the Step 28 exit gate is still met after the completeness pass. Fixture quota signals prove application logic only. They are not production Grok proof.
+
+### Gaps closed
+
+- Quota-blocked sessions no longer claim the retained follow-up.
+- Throttle honors Retry-After, delays queued native commands, and returns the same profile to ready after expiry. It does not rotate profiles.
+- Confirmed-reset retry now covers native `quota_blocked` sessions as well as `paused_quota` workflow runs. Retry still requires the owner flag and a confirmed due reset. The exhausted allowance is restored to ready only then. The failed turn is not duplicated.
+- Owner resume of `quota_blocked` stays fail-closed while the allowance is still exhausted, and still refuses resume when rehydration is required.
+- Rehydration is transactional, marks open approvals stale, and writes a bounded replacement marker with last completed turn, plan refs, and retained queue count.
+- Manual profile selection is available at a quota-blocked safe boundary when rehydration is not required. A sibling on the same allowance is refused.
+- Local profile state is written atomically. Local throttle and confirmed-reset expiry match the server policy.
+- Worker publication no longer wipes a stored confirmed reset when the worker omits `resetAt`.
+
+### A18 evidence
+
+Fixture quota exhaustion with an eligible permitted alternative still required explicit rehydration onto `pool-b` at a safe boundary. The retained follow-up stayed unclaimed while the session was `quota_blocked`. Rehydration recorded replacement and context loss, cleared the native session ref, marked a pending approval stale, and wrote a bounded replacement marker. The turn count stayed 2.
+
+Fixture quota exhaustion with no eligible alternative left the session `quota_blocked`. A model-mismatched candidate was not selected. A second alias on the same allowance was not used as failover.
+
+### A19 evidence
+
+Shared-pool exhaustion still marks the sibling. Throttle still refuses dispatch without selecting another profile. After the throttle window, the same profile returned to ready and dispatch was allowed again.
+
+### Commands
+
+```
+php -l apps/server/src/Credential/CredentialService.php
+php -l apps/server/src/Session/TurnService.php
+php -l apps/server/src/Session/ConversationService.php
+php -l apps/server/src/Http/App.php
+php -l apps/server/src/Workflow/WorkflowRunService.php
+php -l apps/server/src/Queue/CommandQueue.php
+php -l apps/server/tests/FailoverTest.php
+pnpm typecheck
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+php apps/server/bin/test.php
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+grok whoami --format json
+grok usage --json
+pnpm credentials:list
+```
+
+### Results
+
+- Schema is `20261227_0021_failover_admission` (`schema_meta` 21). Auto Plan count is 0. `credentials_metadata` has no secret columns. `cross_account_aggregation` is 0.
+- Worker tests: 80 passed, including shared-pool exhaustion and throttle expiry on the same profile.
+- Web tests: 18 passed, including safe-boundary profile selection, bounded rehydration copy, and workflow quota pause copy.
+- PHP suite passed, including the new FailoverTest cases for unclaimed follow-up, stale approval, replacement marker, throttle expiry, model mismatch, same-allowance rejection, confirmed-reset flag on/off, fail-closed resume, per-account admission, debounce, manual quota-boundary switch, and HTTP rehydrate.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0 in 564138 ms. Smoke, auth e2e, and secret-scan printed PASS.
+- Live cached login: `isAuthenticated` true, status authenticated, `hasAccessToken` true. Process env had `XAI_API_KEY`, `CURSOR_API_KEY`, and `GROK_BUILD_API_KEY` unset. `grok usage --json` reported plan Ultra, weekly period, `payAsYouGo.mode` unlimited, `usedCents` 0. Remaining quota stayed unknown. Billed amount stayed unknown.
+- Authenticated `GET /credentials` after restart returned alias `cached-login`, masked identifier `cached Grok login`, health `ready`, remaining quota `unknown`, setup `cli`, blocked reason none, dashboard URL present, max parallel 3, spending policy `unverified`, aggregation blocked, permitted models `grok-4.7` and `grok-4.6`, allowance summary present, permit failover off, confirmed-reset retry off, billed class `unknown`. The payload contained no `apiKey` field.
+- `pnpm credentials:list` against the fixture agent-data directory printed alias, method, masked identifier, health, and enabled state only.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward. The fixture worker restarted at epoch 65. Vite `5190` stayed up.
+
+### Limitations
+
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Real quota exhaustion was not induced. Fixture exhaustion was used instead.
+- No real Grok Build user API key is present on this Mac. A live second alias on the same real allowance was not run.
+- Native Grok Build sessions are not assumed to be accessible across identities. Eligible failover therefore requires explicit rehydration.
+- Unsupported cross-account aggregation remains a release/deployment blocker and was not simulated.
+- Remaining weekly quota was not derived from list price or `usedPercent`.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Dollar billed amount remains unknown.
+- Auto Top-up dashboard confirmation was not run.
+- Phone notification of quota-blocked events remains Step 29.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone UI
+- Live dispatch with a Grok Build user API key
+- Live second alias on the same real allowance
+- Auto Top-up dashboard confirmation
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 29 until the owner requests it.
+

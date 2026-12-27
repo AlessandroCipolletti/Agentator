@@ -9,6 +9,8 @@ Agentator is a private single-owner control plane plus a local Mac worker.
 
 The PHP server is the durable source of truth for visible session, queue, and workflow state. The native Grok store remains the source of truth for conversation context. The later SQLite journal is the source of truth for local execution receipts.
 
+Step 28 adds account-aware admission, documented error classification, permitted failover at a safe boundary, explicit rehydration when native continuity is unsupported, quota pause with confirmed-reset retry, and fail-closed budgets. Shared-pool aliases remain one allowance. Unsupported cross-account aggregation stays blocked. Throttle expires without rotating profiles. Confirmed-reset retry restores an exhausted allowance only when the owner enabled that policy. Rehydration writes a bounded replacement marker and marks open approvals stale.
+
 Step 26 locks long-run fault injection and concurrency acceptance. A 50+ fixture serial workflow can wait on a required user response, accept one later API answer, and finish the remaining order with no browser client attached. Injected PHP restart, worker kill, network loss, duplicate workers, loop-tick races, and Git receipt loss must not silently drop the queue, duplicate a commit, or apply a stale permission. Concurrent disjoint sessions honor `MAX_CONCURRENT_SESSIONS`. Fixture turns acquire the same canonical Git locks as native turns, so overlapping writable roots serialize. Inbox and notification records exist before phone delivery. The recovery protocol is in `docs/recovery.md`. Exactly-once native or Git side effects are not claimed.
 
 Step 25 keeps a waiting native request durable across browser close, login expiry, PHP restart, and temporary worker unavailability. The owner can answer later. An accepted answer stays durable while the worker is unavailable and is replayed on the next control poll until the matching native request acknowledges it. The same valid request continues only while the worker runtime still holds it. If the worker dies or the provider times out, the request is marked stale and needs recovery. A stale approval is not applied to a later callback. User pause, quota pause, worker offline, severe error, and uncertainty stay distinct. Retry is limited to safe transport and pure operations. Quota retry/reset is recorded only when the provider metadata confirms it. Ctrl+C stops claiming, marks unresolved waits stale, flushes the outbox, and checkpoints. After network loss the worker does not start a new workflow turn without a successful claim. Keep the Mac awake with a supported sleep inhibitor such as `caffeinate` during long runs. Sleep/wake recovery is not guaranteed beyond supported native introspection. Restart the worker manually; the server-side queue and history survive. An in-flight native request does not survive process death.
@@ -72,6 +74,8 @@ Created through Step 15: workflow_definitions, workflow_versions.
 Created through Step 18: workflow_runs, workflow_block_runs, workflow_variables.
 
 Created through Step 27: credentials_metadata, usage_records, owner_budget_settings, credential_manage_requests.
+
+Step 28 extends credential metadata with failover policy, confirmed-reset retry, and throttle-until. Sessions record rehydration required, context loss, and the proposed failover alias. Cross-account aggregation stays off.
 
 Still later: attachments, push_subscriptions.
 

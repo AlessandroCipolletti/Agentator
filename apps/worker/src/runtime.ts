@@ -547,9 +547,44 @@ async function runCommand(options: {
       options.journal.markDispatchState(options.command.id, "dispatched", { nativeId: `fixture:${options.command.id}` });
       options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
       maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
-      if (fixtureText.includes("FIXTURE_QUOTA")) {
+      if (fixtureText.includes("FIXTURE_THROTTLE")) {
         const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
-        markProfileHealth(options.agentDataDir, alias, "exhausted", "quota_exhausted");
+        markProfileHealth(options.agentDataDir, alias, "throttled", "rate_throttle", null, new Date(Date.now() + 2000).toISOString());
+        executed = {
+          status: "failed",
+          result: {
+            text: null,
+            error: "rate_throttle",
+            terminal: "failed",
+            retryable: true,
+            failureClass: "rate_throttle",
+            retryAfter: 2,
+          },
+          receipt: { commandId: options.command.id, executed: true, reason: "rate_throttle" },
+        };
+      } else if (fixtureText.includes("FIXTURE_AUTH")) {
+        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        markProfileHealth(options.agentDataDir, alias, "auth_failed", "auth_failed");
+        executed = {
+          status: "failed",
+          result: {
+            text: null,
+            error: "auth_failure",
+            terminal: "failed",
+            retryable: false,
+            failureClass: "auth_failure",
+          },
+          receipt: { commandId: options.command.id, executed: true, reason: "auth_failure" },
+        };
+      } else if (fixtureText.includes("FIXTURE_QUOTA")) {
+        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        markProfileHealth(
+          options.agentDataDir,
+          alias,
+          "exhausted",
+          "quota_exhausted",
+          typeof options.command.payload.quotaResetAt === "string" ? options.command.payload.quotaResetAt : null,
+        );
         executed = {
           status: "failed",
           result: {
@@ -729,11 +764,25 @@ async function runCommand(options: {
       const failureClass = typeof turn.result.failureClass === "string" ? turn.result.failureClass : null;
       const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
       if (failureClass === "quota_exhausted") {
-        markProfileHealth(options.agentDataDir, alias, "exhausted", "quota_exhausted");
+        markProfileHealth(
+          options.agentDataDir,
+          alias,
+          "exhausted",
+          "quota_exhausted",
+          typeof turn.result.quotaResetAt === "string" ? turn.result.quotaResetAt : null,
+        );
       } else if (failureClass === "auth_failure") {
         markProfileHealth(options.agentDataDir, alias, "auth_failed", "auth_failed");
       } else if (failureClass === "rate_throttle") {
-        markProfileHealth(options.agentDataDir, alias, "throttled", "rate_throttle");
+        const retryAfter = typeof turn.result.retryAfter === "number" ? turn.result.retryAfter : 1;
+        markProfileHealth(
+          options.agentDataDir,
+          alias,
+          "throttled",
+          "rate_throttle",
+          null,
+          new Date(Date.now() + Math.max(1, Math.min(60, retryAfter)) * 1000).toISOString(),
+        );
       } else if (failureClass === "account_restriction") {
         markProfileHealth(options.agentDataDir, alias, "unavailable", "account_restriction");
       } else if (failureClass === "billing_disabled") {
@@ -1442,7 +1491,11 @@ async function publishCredentialStatus(
         row.alias,
         typeof row.health === "string" ? row.health : "unknown",
         "unknown",
-        row.usage ?? null,
+        {
+          usage: row.usage ?? null,
+          resetAt: typeof row.resetAt === "string" ? row.resetAt : null,
+          blockedReason: typeof row.blockedReason === "string" ? row.blockedReason : null,
+        },
       );
     }
   }

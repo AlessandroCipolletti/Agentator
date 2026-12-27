@@ -35,6 +35,7 @@ import {
   pauseSession,
   recoverSession,
   resumeSession,
+  rehydrateSession,
   sendMessage,
   answerWorkflowRun,
   cancelWorkflowRun,
@@ -312,6 +313,7 @@ export function SessionPage() {
 
   const snapshot = session?.scopeSnapshot;
   const running = session ? !["idle", "ready"].includes(session.state) : false;
+  const canChangeProfile = !!session && (["idle", "ready"].includes(session.state) || (session.state === "quota_blocked" && !session.rehydrationRequired));
   const reachability = workspace?.worker?.reachability ?? "offline";
   const canRebind = !!session && !running && session.archivedAt === null && reachability === "online";
   const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
@@ -652,9 +654,9 @@ export function SessionPage() {
             <p>Active model: {session.currentModel ?? session.model ?? "grok-4.7"}</p>
             <p>Current mode: {session.mode === "plan" ? "plan" : "agent"}</p>
             <p>Credential profile: {session.profileAlias ?? "cached-login"}</p>
-            {!running ? (
+            {canChangeProfile ? (
               <label>
-                Change profile at this idle boundary
+                Change profile at this safe boundary
                 <select
                   value={session.profileAlias ?? "cached-login"}
                   onChange={(event) => void save({ profileAlias: event.target.value })}
@@ -793,6 +795,27 @@ export function SessionPage() {
                 {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
               </p>
             ) : null}
+            {session.rehydrationRequired ? (
+              <div>
+                <p>
+                  Failover requires explicit rehydration onto {session.failoverAlias ?? "another authorized profile"}.
+                  The previous native session is not assumed to be accessible. Context and cache are lost.
+                  Queued jobs and the visible transcript are retained. Stale approvals are not replayed.
+                  The replacement is reseeded with a bounded summary, plan refs, last completed turn, and the current queue.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!session.failoverAlias) return;
+                    void rehydrateSession(session.id, session.revision, session.failoverAlias)
+                      .then((updated) => setSession(updated))
+                      .catch(() => setError("Rehydration was rejected."));
+                  }}
+                >
+                  Rehydrate explicitly
+                </button>
+              </div>
+            ) : null}
             {session.state === "offline" || session.blockedReason === "worker_offline" ? (
               <p>The worker is offline. Queued jobs are retained. This is not a user pause or a quota pause.</p>
             ) : null}
@@ -869,6 +892,14 @@ export function SessionPage() {
                 Status {session.workflowRun.status}. Pinned version {session.workflowRun.version}. Cursor index{" "}
                 {String(session.workflowRun.cursor.index ?? 0)}.
               </p>
+              {session.workflowRun.status === "paused_quota" ? (
+                <p>
+                  Workflow is paused for quota. Queued jobs are retained.
+                  {session.rehydrationRequired
+                    ? " Explicit rehydration is required before this run can continue on another authorized profile."
+                    : " Resume waits for a confirmed reset or an owner action."}
+                </p>
+              ) : null}
               {runDetail?.progress ? (
                 <>
                   <p>Current block: {runDetail.progress.currentBlockLabel ?? runDetail.progress.currentBlockId ?? "none"}</p>

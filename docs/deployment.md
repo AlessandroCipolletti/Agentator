@@ -89,7 +89,7 @@ Local Mac checks do not clear those items.
 - `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
 - Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
 - Local credential setup is CLI-only: `pnpm credentials:add -- <alias>`, `pnpm credentials:list`, `pnpm credentials:replace -- <alias>`, and `pnpm credentials:remove -- <alias>`. Hidden input is used for add and replace. A localhost setup view was not built. Secrets stay in the macOS Keychain, or in a private `0600` file when `AGENTATOR_CREDENTIAL_STORE=file`.
-- Apply migration `20261227_0020_credential_manage_requests` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI.
+- Apply migration `20261227_0021_failover_admission` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI. Policy PATCH may enable permitted failover and confirmed-reset retry. It cannot upload secrets or authorize cross-account aggregation.
 
 Backup guidance: dump MySQL/MariaDB and copy private attachments before schema changes. Keep dumps outside the public document root. Do not store provider keys in backups.
 

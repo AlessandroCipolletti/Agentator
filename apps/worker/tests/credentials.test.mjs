@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { addUserApiKey, applyRemotePolicy, listAliases, loadProfileSecret, loadProfiles, removeProfile } from "../dist/credentials/store.js";
+import { addUserApiKey, applyRemotePolicy, listAliases, loadProfileSecret, loadProfiles, markProfileHealth, removeProfile } from "../dist/credentials/store.js";
 import { resolveDispatchProfile } from "../dist/credentials/policy.js";
 import { isPrivateCommitPath } from "../dist/git/policy.js";
 import { maskSecret } from "../dist/credentials/mask.js";
@@ -168,6 +168,34 @@ test("exhausted and unavailable profiles fail closed without switching", () => {
     profiles.profiles = profiles.profiles.map((item) => item.alias === "cached-login" ? { ...item, health: "throttled" } : item);
     writeFileSync(join(dir, "profiles.json"), JSON.stringify(profiles));
     assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7" }), /profile_unavailable/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("shared-pool exhaustion marks sibling aliases and throttle does not rotate", () => {
+  const dir = tempDir();
+  const env = { AGENTATOR_CREDENTIAL_STORE: "file" };
+  try {
+    addUserApiKey(dir, "pool-a", "gb_pool_a_key_1111", env);
+    addUserApiKey(dir, "pool-b", "gb_pool_b_key_2222", env);
+    const profiles = loadProfiles(dir);
+    for (const profile of profiles) {
+      if (profile.alias === "pool-a" || profile.alias === "pool-b") {
+        profile.allowanceKnown = true;
+        profile.accountAllowanceRef = "allowance:shared";
+        profile.health = "ready";
+      }
+    }
+    writeFileSync(join(dir, "profiles.json"), `${JSON.stringify({ profiles }, null, 2)}\n`);
+    markProfileHealth(dir, "pool-a", "exhausted", "quota_exhausted");
+    const after = loadProfiles(dir);
+    assert.equal(after.find((item) => item.alias === "pool-b")?.health, "exhausted");
+    markProfileHealth(dir, "cached-login", "throttled", "rate_throttle", null, new Date(Date.now() + 60_000).toISOString());
+    assert.equal(loadProfiles(dir).find((item) => item.alias === "cached-login")?.health, "throttled");
+    assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7" }), /profile_unavailable/);
+    markProfileHealth(dir, "cached-login", "throttled", "rate_throttle", null, new Date(Date.now() - 1000).toISOString());
+    assert.equal(loadProfiles(dir).find((item) => item.alias === "cached-login")?.health, "ready");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

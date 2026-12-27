@@ -89,6 +89,12 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /awaiting_answer/);
   assert.match(session, /Waiting for an owner/);
   assert.match(session, /Quota is blocked/);
+  assert.match(session, /explicit rehydration/);
+  assert.match(session, /Context and cache are lost/);
+  assert.match(session, /Rehydrate explicitly/);
+  assert.match(session, /Change profile at this safe boundary/);
+  assert.match(session, /bounded summary, plan refs, last completed turn/);
+  assert.match(session, /Workflow is paused for quota/);
   assert.match(session, /needs recovery/);
   assert.match(session, /Re-elicitation requires an explicit recovery action/);
   assert.match(session, /Worker: \{reachability\}/);
@@ -149,6 +155,9 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(credentials, /Allowances/);
   assert.match(credentials, /Queue local request/);
   assert.match(credentials, /Unknown identity is not treated as a fresh pool/);
+  assert.match(credentials, /Permit failover among authorized profiles/);
+  assert.match(credentials, /confirmed quota reset/);
+  assert.match(credentials, /Cross-account quota aggregation stays blocked/);
   assert.equal(credentials.includes("type=\"password\""), false);
   assert.match(settingsPage, /CredentialsPanel/);
 });

@@ -13,18 +13,23 @@ final class FailureClassifier
     public static function classify(array $result): array
     {
         $error = strtolower((string) ($result['error'] ?? $result['failureClass'] ?? ''));
+        $code = strtoupper((string) ($result['code'] ?? $result['failureClass'] ?? ''));
+        $status = isset($result['status']) && is_numeric($result['status']) ? (int) $result['status'] : null;
         $confirmedReset = self::confirmedReset($result['quotaResetAt'] ?? null);
-        if (($result['failureClass'] ?? '') === 'quota_exhausted' || str_contains($error, 'quota_exhausted') || str_contains($error, 'quota exhausted')) {
+        if ($code === 'FEATURE_UNAVAILABLE' || str_contains($error, 'feature_unavailable')) {
+            return ['class' => 'unknown', 'retryable' => false, 'quotaResetAt' => null];
+        }
+        if ($code === 'USAGE_LIMIT_EXCEEDED' || ($result['failureClass'] ?? '') === 'quota_exhausted' || str_contains($error, 'quota_exhausted') || str_contains($error, 'quota exhausted')) {
             return ['class' => 'quota_exhausted', 'retryable' => false, 'quotaResetAt' => $confirmedReset];
         }
-        if (($result['failureClass'] ?? '') === 'auth_failure' || str_contains($error, 'auth_failure') || str_contains($error, 'unauthorized')) {
-            return ['class' => 'auth_failure', 'retryable' => false, 'quotaResetAt' => null];
+        if (in_array($code, ['PLAN_REQUIRED', 'ROLE_FORBIDDEN'], true) || ($result['failureClass'] ?? '') === 'account_restriction' || str_contains($error, 'account_restriction') || str_contains($error, 'account restricted')) {
+            return ['class' => 'account_restriction', 'retryable' => false, 'quotaResetAt' => null];
         }
-        if (($result['failureClass'] ?? '') === 'rate_throttle' || str_contains($error, 'rate_throttle') || str_contains($error, '429')) {
+        if ($code === 'RATE_LIMIT_EXCEEDED' || ($result['failureClass'] ?? '') === 'rate_throttle' || str_contains($error, 'rate_throttle') || $status === 429 || str_contains($error, '429')) {
             return ['class' => 'rate_throttle', 'retryable' => true, 'quotaResetAt' => null];
         }
-        if (($result['failureClass'] ?? '') === 'account_restriction' || str_contains($error, 'account_restriction') || str_contains($error, 'account restricted')) {
-            return ['class' => 'account_restriction', 'retryable' => false, 'quotaResetAt' => null];
+        if (in_array($code, ['UNAUTHORIZED', 'API_KEY_NOT_FOUND'], true) || $status === 401 || ($result['failureClass'] ?? '') === 'auth_failure' || str_contains($error, 'auth_failure') || str_contains($error, 'unauthorized')) {
+            return ['class' => 'auth_failure', 'retryable' => false, 'quotaResetAt' => null];
         }
         if (($result['failureClass'] ?? '') === 'billing_disabled' || str_contains($error, 'billing_disabled') || str_contains($error, 'billing disabled')) {
             return ['class' => 'billing_disabled', 'retryable' => false, 'quotaResetAt' => null];

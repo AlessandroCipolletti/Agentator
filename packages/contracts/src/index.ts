@@ -338,6 +338,10 @@ export type SessionRecord = {
   mode: string | null;
   model: string | null;
   profileAlias?: string | null;
+  rehydrationRequired?: boolean;
+  rehydrationReason?: string | null;
+  contextLoss?: boolean;
+  failoverAlias?: string | null;
   state: string;
   revision: number;
   scopeRevision: number;
@@ -722,6 +726,8 @@ export type CredentialProfile = {
   allowPaidThirdParty: boolean;
   priority: number;
   policyGroup: string | null;
+  permitFailover?: boolean;
+  retryOnConfirmedReset?: boolean;
   lastCheckAt: string | null;
   usage: Record<string, unknown> | null;
   resetAt: string | null;
@@ -739,6 +745,7 @@ export type CredentialBudget = {
   providerSpendingPolicy: string;
   providerSpendingNotes: string | null;
   officialDashboardUrl: string;
+  crossAccountAggregation?: boolean;
   billedClass?: string;
   revision: number;
 };

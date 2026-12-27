@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VERIFIED_MODELS } from "../provider/catalogue.js";
 import { aliasValid, looksLikeInferenceKey, maskCachedLogin, maskSecret } from "./mask.js";
@@ -27,6 +27,9 @@ export type LocalProfile = {
   remainingQuotaStatus: "unknown";
   blockedReason: string | null;
   resetAt: string | null;
+  throttleUntil: string | null;
+  permitFailover: boolean;
+  retryOnConfirmedReset: boolean;
 };
 
 type ProfileFile = {
@@ -59,6 +62,9 @@ function emptyProfile(alias: string, method: CredentialMethod, masked: string): 
     remainingQuotaStatus: "unknown",
     blockedReason: null,
     resetAt: null,
+    throttleUntil: null,
+    permitFailover: false,
+    retryOnConfirmedReset: false,
   };
 }
 
@@ -72,18 +78,55 @@ export function loadProfiles(agentDataDir: string): LocalProfile[] {
     return initial;
   }
   const parsed = JSON.parse(readFileSync(path, "utf8")) as ProfileFile;
-  const profiles = Array.isArray(parsed.profiles) ? parsed.profiles : [];
+  const profiles = (Array.isArray(parsed.profiles) ? parsed.profiles : []).map((profile) => ({
+    ...profile,
+    permitFailover: profile.permitFailover === true,
+    retryOnConfirmedReset: profile.retryOnConfirmedReset === true,
+    throttleUntil: typeof profile.throttleUntil === "string" ? profile.throttleUntil : null,
+    resetAt: typeof profile.resetAt === "string" ? profile.resetAt : null,
+  }));
   if (!profiles.some((item) => item.alias === DEFAULT_ALIAS)) {
     profiles.unshift(emptyProfile(DEFAULT_ALIAS, "cached_login", maskCachedLogin()));
+    saveProfiles(agentDataDir, profiles);
+  }
+  if (expireLocalHealth(profiles)) {
     saveProfiles(agentDataDir, profiles);
   }
   return profiles;
 }
 
+function expireLocalHealth(profiles: LocalProfile[]): boolean {
+  let changed = false;
+  const now = Date.now();
+  for (const profile of profiles) {
+    if (profile.health === "throttled" && profile.throttleUntil) {
+      const until = Date.parse(profile.throttleUntil);
+      if (!Number.isNaN(until) && until <= now) {
+        profile.health = "ready";
+        profile.blockedReason = null;
+        profile.throttleUntil = null;
+        changed = true;
+      }
+    }
+    if (profile.health === "exhausted" && profile.retryOnConfirmedReset && profile.resetAt) {
+      const reset = Date.parse(profile.resetAt);
+      if (!Number.isNaN(reset) && reset <= now) {
+        profile.health = "ready";
+        profile.blockedReason = null;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 export function saveProfiles(agentDataDir: string, profiles: LocalProfile[]): void {
   mkdirSync(agentDataDir, { recursive: true, mode: 0o700 });
   const path = profilesPath(agentDataDir);
-  writeFileSync(path, `${JSON.stringify({ profiles }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify({ profiles }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, path);
   chmodSync(path, 0o600);
 }
 
@@ -204,6 +247,14 @@ export function applyRemotePolicy(agentDataDir: string, policy: unknown): void {
       profile.policyGroup = row.policyGroup;
       changed = true;
     }
+    if (typeof row.permitFailover === "boolean") {
+      profile.permitFailover = row.permitFailover;
+      changed = true;
+    }
+    if (typeof row.retryOnConfirmedReset === "boolean") {
+      profile.retryOnConfirmedReset = row.retryOnConfirmedReset;
+      changed = true;
+    }
     if (!profile.enabled) {
       profile.health = "disabled";
       profile.blockedReason = "disabled";
@@ -224,12 +275,41 @@ export function markProfileHealth(
   alias: string,
   health: CredentialHealth,
   blockedReason: string | null,
+  resetAt: string | null = null,
+  throttleUntil: string | null = null,
 ): void {
   const profiles = loadProfiles(agentDataDir);
   const profile = profiles.find((item) => item.alias === alias);
   if (!profile || !profile.enabled) return;
+  const now = new Date().toISOString();
+  if (
+    profile.health === health
+    && profile.blockedReason === blockedReason
+    && profile.throttleUntil === (health === "throttled" ? throttleUntil : null)
+    && (resetAt === null || profile.resetAt === resetAt)
+    && profile.lastCheckAt
+  ) {
+    const previous = Date.parse(profile.lastCheckAt);
+    if (!Number.isNaN(previous) && Date.now() - previous < 2000) {
+      return;
+    }
+  }
   profile.health = health;
   profile.blockedReason = blockedReason;
-  profile.lastCheckAt = new Date().toISOString();
+  profile.lastCheckAt = now;
+  if (resetAt) profile.resetAt = resetAt;
+  if (health === "throttled") profile.throttleUntil = throttleUntil;
+  if (health !== "throttled") profile.throttleUntil = null;
+  if (health === "exhausted" && profile.allowanceKnown && profile.accountAllowanceRef) {
+    for (const sibling of profiles) {
+      if (sibling.alias === alias) continue;
+      if (sibling.allowanceKnown && sibling.accountAllowanceRef === profile.accountAllowanceRef) {
+        sibling.health = "exhausted";
+        sibling.blockedReason = "shared_pool_exhausted";
+        sibling.lastCheckAt = now;
+        if (resetAt) sibling.resetAt = resetAt;
+      }
+    }
+  }
   saveProfiles(agentDataDir, profiles);
 }

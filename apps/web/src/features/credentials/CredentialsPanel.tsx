@@ -171,6 +171,23 @@ export function CredentialsPanel() {
               />
             </label>
             <label>
+              <input
+                type="checkbox"
+                checked={profile.permitFailover === true}
+                onChange={(event) => void savePolicy(profile, { permitFailover: event.target.checked })}
+              />
+              Permit failover among authorized profiles in this policy group
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={profile.retryOnConfirmedReset === true}
+                onChange={(event) => void savePolicy(profile, { retryOnConfirmedReset: event.target.checked })}
+              />
+              Retry automatically only after a confirmed quota reset
+            </label>
+            <p>Cross-account quota aggregation stays blocked. A second key on the same allowance is not spare capacity.</p>
+            <label>
               Policy group
               <input
                 defaultValue={profile.policyGroup ?? ""}

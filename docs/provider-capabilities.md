@@ -137,6 +137,8 @@ Credential distinction:
 - A credential profile is a local authorized Grok Build user key or supported login.
 - Several keys may share one allowance. A key is not itself a subscription or a distinct budget.
 - Personal-account quota aggregation is **not** claimed as permitted. Multiple paid subscriptions do not independently establish permission to aggregate personal quotas.
+- Unsupported cross-account aggregation stays blocked. Policy PATCH cannot enable it. A second key on the same allowance is not spare capacity.
+- Permitted failover, when the owner enables it, is limited to already authorized profiles in the same policy group with a known distinct allowance. Native Grok Build sessions are not assumed to be accessible across identities. A switch requires explicit rehydration and discloses context and cache loss.
 
 ## Usage and error classification
 
@@ -153,7 +155,7 @@ Documented codes rechecked:
 | Class | Meaning | Fixture example | Required handling note |
 |---|---|---|---|
 | Transient throttle | HTTP 429 or documented rate limit; may include Retry-After | `{ "status": 429, "code": "RATE_LIMIT_EXCEEDED", "retryAfter": "12" }` | Do not treat as quota exhaustion. Do not rotate credentials to bypass rate limits. |
-| Hard quota exhaustion | Documented allowance exhausted | `{ "code": "USAGE_LIMIT_EXCEEDED" }` | Later: pause, preserve queue, no extra-cost fallback by default. |
+| Hard quota exhaustion | Documented allowance exhausted | `{ "code": "USAGE_LIMIT_EXCEEDED" }` | Pause, preserve the queue, fail over only at a safe boundary when policy permits a distinct authorized allowance, otherwise stay `quota_blocked`. No extra-cost fallback by default. |
 | Auth failure | Invalid/revoked key, forbidden, billing disabled | Live SDK: `{ "status": 401, "message": "Invalid User API Key" }` | Do not retry a revoked or forbidden credential indefinitely. Do not log the secret. |
 | Account restriction | Provider restriction distinct from throttle | `{ "status": 403, "code": "PLAN_REQUIRED" }` | Record. Do not scrape private dashboards. |
 | User budget stop | Local owner budget stop, distinct from provider quota | `{ "code": "USER_BUDGET_STOP", "message": "user budget stop" }` | Do not rotate credentials. This is an application policy stop. |
@@ -161,7 +163,7 @@ Documented codes rechecked:
 
 Billed-amount classes: `zero`, `pending`, `unknown`, `reported`. The smoke run is `unknown` because session usage omitted cost. `payAsYouGo.usedCents: 0` is a separate prepaid-spend observation, not a substitute for per-turn billed cost.
 
-Profile health states reserved for later: `unknown`, `ready`, `exhausted`, `throttled`, `auth_failed`, `disabled`, `unavailable`. Current observed profile health for the cached Ultra login: `ready` for a tiny included first-party call. Remaining weekly quota was not derived from list price.
+Profile health states: `unknown`, `ready`, `exhausted`, `throttled`, `auth_failed`, `disabled`, `unavailable`. Current observed profile health for the cached Ultra login: `ready` for a tiny included first-party call. Remaining weekly quota was not derived from list price. Shared-pool exhaustion marks every alias on that allowance. Throttle honors Retry-After, expires without rotating profiles, and does not treat a sibling key as spare capacity. Confirmed-reset retry restores an exhausted allowance only when the owner enabled that policy and the reset time is due.
 
 ## Locked product distinctions
 
@@ -260,7 +262,7 @@ Closed in Step 03:
 
 Still unproven or blocked after Step 03:
 
-- Quota measurements and authorized failover with a second approved identity
+- Live quota exhaustion on the paid Ultra account remains unproven. Fixture quota signals prove application failover and pause only. A second real approved identity was not available on this Mac.
 - Production PHP host constraints
 - iPhone Web Push
 - Product worker mapping of live Mac checkouts into the Linux sandbox path

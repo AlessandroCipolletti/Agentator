@@ -336,6 +336,12 @@ final class TurnService
         if (!in_array((string) $session['state'], ['paused', 'quota_blocked'], true)) {
             throw new \InvalidArgumentException('not_paused');
         }
+        if (($session['rehydrationRequired'] ?? false) === true) {
+            throw new \InvalidArgumentException('rehydration_required');
+        }
+        if ((string) $session['state'] === 'quota_blocked') {
+            (new CredentialService($this->pdo, $this->changes))->assertQuotaResumeAllowed((string) $session['id']);
+        }
         $waiting = $this->waitingInteractionKind((string) $session['id']);
         $next = $waiting ?? ($this->hasOpenWork((string) $session['id']) ? ($this->hasActiveTurn((string) $session['id']) ? 'running' : 'queued') : 'idle');
         return $this->setSessionState($session, $next, 'resumed', 'resume');
@@ -541,13 +547,27 @@ final class TurnService
                 'turn_id' => $turn['id'],
             ]);
             $this->refreshSessionState((string) $turn['session_id']);
-            if (FailureClassifier::classify($result)['class'] === 'quota_exhausted') {
+            $classified = FailureClassifier::classify($result);
+            $workerId = $this->pdo->prepare('SELECT worker_id, profile_alias FROM sessions WHERE id = :id');
+            $workerId->execute(['id' => $turn['session_id']]);
+            $sessionRow = $workerId->fetch();
+            $alias = is_array($sessionRow) && is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                ? (string) $sessionRow['profile_alias']
+                : 'cached-login';
+            $credentials = new CredentialService($this->pdo, $this->changes);
+            if ($classified['class'] === 'quota_exhausted') {
                 $quota = $this->pdo->prepare(
                     "UPDATE sessions SET state = 'quota_blocked', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
                      WHERE id = :id AND state <> 'paused'"
                 );
                 $quota->execute(['id' => $turn['session_id']]);
                 $this->changes->append('session', (string) $turn['session_id'], 1, 'quota_blocked');
+                $turn['status'] = $turnStatus;
+                $credentials->handleQuotaBoundary((string) $turn['session_id'], $turn, $result);
+            } elseif ($classified['class'] === 'rate_throttle' && is_array($sessionRow)) {
+                $credentials->handleThrottle((string) $sessionRow['worker_id'], $alias, $result['retryAfter'] ?? null, (string) $turn['session_id']);
+            } elseif ($classified['class'] === 'auth_failure' && is_array($sessionRow)) {
+                $credentials->handleAuthFailure((string) $sessionRow['worker_id'], $alias);
             }
             if ($this->shouldPauseForGit($error, $result['gitSummary'] ?? null)) {
                 $pause = $this->pdo->prepare(
@@ -786,7 +806,7 @@ final class TurnService
     public function redactResult(array $result): array
     {
         $clean = [];
-        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'failureClass', 'quotaResetAt'] as $key) {
+        foreach (['text', 'error', 'usage', 'durationMs', 'terminal', 'retryable', 'adapter', 'nativeSessionRef', 'nativeId', 'stopReason', 'artifact', 'gitSummary', 'failureClass', 'quotaResetAt', 'retryAfter', 'code', 'status'] as $key) {
             if (array_key_exists($key, $result)) {
                 $clean[$key] = $result[$key];
             }

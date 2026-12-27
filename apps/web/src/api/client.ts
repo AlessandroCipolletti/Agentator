@@ -303,6 +303,10 @@ export async function resumeSession(sessionId: string, expectedSessionRevision: 
   return mutateJson(`/api/v1/sessions/${sessionId}/resume`, { expectedSessionRevision }, isSessionRecord);
 }
 
+export async function rehydrateSession(sessionId: string, expectedRevision: number, profileAlias: string): Promise<SessionRecord> {
+  return mutateJson(`/api/v1/sessions/${sessionId}/rehydrate`, { expectedRevision, profileAlias }, isSessionRecord);
+}
+
 export async function recoverSession(
   sessionId: string,
   action: string,
