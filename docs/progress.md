@@ -5233,3 +5233,87 @@ The first R01 pass installed the dark shell and login. This control pass checked
 
 Wait for the owner. Do not start R02 until asked. Auto Plan was not seeded.
 
+## Redesign R02 — Workspace and sidebar tree
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R02 restyled Workspace into the overview layout and filled the sidebar with live projects and sessions. Project, Conversation, Inbox, Workflows, and Settings bodies were not redesigned. Auto Plan was not seeded. R03 was not started.
+
+### Completed
+
+- Workspace title, subtitle, and New project action
+- Summary cards from live folder, session, and inbox data
+- Local folders table using inventory paths, real branch values, and inventory time
+- Workspace conversations list and New conversation
+- Refresh inventory on the folders section
+- Cached inventory notice when the worker is offline
+- Sidebar projects with expand/collapse and nested sessions
+- Sidebar workspace sessions, plus actions, and current-item highlight
+- Extra workspace actions kept in More workspace actions: reload, cached timestamp, root reference, broken-scope warnings, archive filters, rename, reorder, load more, create folder, clone confirmation, and recent commands
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Folder rows show inventory time because the folder API has no per-folder last-activity field
+- Branch is shown only when inventory published a branch
+- Project, conversation, inbox, workflow, and settings bodies still use the previous layouts
+- Browser, viewport, screenshot, and click-through UI checks were not run
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R03 until asked. Auto Plan was not seeded.
+
+## Redesign R02 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The first R02 pass restyled Workspace and filled the sidebar. This control pass checked the plan against the source and closed the remaining live-data gaps.
+
+### Gaps closed
+
+- The default Workspace conversations list now always shows active global sessions. The archive filter stays in More workspace actions.
+- Folder rows show inventory time under an Inventory column, and branch or remote only when inventory published those values.
+- Offline cards and notices use the last inventory time instead of looking freshly scanned.
+- Needs attention opens Inbox. Active sessions say when only workspace conversations are present.
+- The sidebar now pages through all active projects and workspace sessions, refreshes nested sessions, and reloads when the tab becomes visible.
+- Workspace links keep the overview colors instead of inheriting the generic mint link color.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Folder inventory has no per-folder last-activity field, so the table shows inventory time
+- Project, conversation, inbox, workflow, and settings bodies still use the previous layouts
+- Browser, viewport, screenshot, and click-through UI checks were not run
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R03 until asked. Auto Plan was not seeded.
+

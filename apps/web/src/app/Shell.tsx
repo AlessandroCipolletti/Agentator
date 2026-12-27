@@ -4,6 +4,7 @@ import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Settings, Workflow } fro
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
 import { fetchInbox, fetchWorkspace } from "../api/client";
+import { SidebarTree } from "./SidebarTree";
 
 const PRIMARY_NAV = [
   { path: "/workspace", label: "Workspace", icon: LayoutGrid },
@@ -122,14 +123,7 @@ export function Shell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        <div className="sidebar-section">
-          <p className="sidebar-label">Projects</p>
-          <p className="sidebar-placeholder">Projects will appear here.</p>
-        </div>
-        <div className="sidebar-section">
-          <p className="sidebar-label">Workspace sessions</p>
-          <p className="sidebar-placeholder">Workspace sessions will appear here.</p>
-        </div>
+        <SidebarTree />
         <div className="sidebar-worker">
           <span className="sidebar-worker-icon" aria-hidden="true">
             <Laptop />

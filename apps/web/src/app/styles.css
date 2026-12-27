@@ -354,6 +354,16 @@ body {
   color: var(--accent);
 }
 
+.main a.btn-primary {
+  color: var(--accent-ink);
+}
+
+.main a.btn-secondary,
+.main a.summary-link,
+.main a.conversation-row {
+  color: inherit;
+}
+
 .nav-link:focus-visible,
 a:focus-visible,
 button:focus-visible,
@@ -727,6 +737,247 @@ select {
   max-width: 100%;
 }
 
+a.btn-primary,
+a.btn-secondary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding: 8px 12px;
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+a.btn-primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--accent-ink);
+}
+
+a.btn-secondary,
+.btn-secondary {
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+a.btn-primary svg,
+a.btn-secondary svg,
+.btn-secondary svg,
+.section-head button svg,
+.folder-root svg,
+.folder-name svg {
+  width: 16px;
+  height: 16px;
+}
+
+.workspace-page {
+  display: grid;
+  gap: 24px;
+}
+
+.workspace-hero,
+.section-head,
+.sidebar-section-head,
+.folder-root,
+.conversation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-subtitle,
+.summary-label,
+.summary-meta,
+.conversation-row span span,
+.conversation-when {
+  color: var(--muted);
+}
+
+.workspace-subtitle,
+.summary-label,
+.summary-meta {
+  margin: 0;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.summary-card {
+  display: grid;
+  gap: 6px;
+}
+
+.summary-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.summary-value {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.workspace-section {
+  display: grid;
+  gap: 12px;
+}
+
+.workspace-section h2,
+.section-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.section-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-root {
+  padding: 12px 14px;
+}
+
+.folder-root span:first-child,
+.folder-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.conversation-list,
+.sidebar-tree,
+.sidebar-nested {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.conversation-row {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.conversation-row strong,
+.conversation-row span span {
+  display: block;
+}
+
+.conversation-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #1d2b27;
+  color: var(--accent);
+}
+
+.conversation-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.more-panel {
+  padding: 0;
+}
+
+.more-panel summary {
+  cursor: pointer;
+  padding: 14px 16px;
+  font-weight: 700;
+}
+
+.more-panel .stack {
+  padding: 0 16px 16px;
+}
+
+.sidebar-section-head {
+  padding-right: 4px;
+}
+
+.sidebar-plus,
+.sidebar-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.sidebar-plus svg,
+.sidebar-expand svg,
+.sidebar-tree-link svg,
+.sidebar-nested-link svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sidebar-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+
+.sidebar-tree-row.active,
+.sidebar-tree-link.active,
+.sidebar-nested-link.active {
+  background: #232a2e;
+  color: var(--ink);
+}
+
+.sidebar-tree-link,
+.sidebar-nested-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.sidebar-tree-link span,
+.sidebar-nested-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-nested {
+  margin: 4px 0 8px 22px;
+  gap: 2px;
+}
+
+.sidebar-nested-link {
+  font-size: 12px;
+}
+
 .login-page {
   flex: 1;
   display: flex;
@@ -900,6 +1151,17 @@ select {
   .workflow-stack,
   .workflow-editor {
     max-width: 100%;
+  }
+
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-hero,
+  .section-head,
+  .conversation-row {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   input,

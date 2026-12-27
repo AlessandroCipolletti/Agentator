@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { FolderGit2, MessageSquare, Plus, RefreshCw } from "lucide-react";
 import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
-import { fetchChanges, fetchFolders, fetchProjectPage, fetchSessionPage, fetchWorkspace, patchProject, queueWorkspaceMutation, refreshWorkspace } from "../../api/client";
+import {
+  fetchChanges,
+  fetchFolders,
+  fetchInbox,
+  fetchProjectPage,
+  fetchSessionPage,
+  fetchSessions,
+  fetchWorkspace,
+  patchProject,
+  queueWorkspaceMutation,
+  refreshWorkspace,
+} from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { sanitizeCloneUrl } from "../../security/urls";
 
@@ -33,6 +45,30 @@ function formatWhen(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toISOString();
 }
 
+function formatRelative(value: string | null | undefined): string {
+  if (!value) return "never";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  return date.toISOString();
+}
+
+function folderName(relativePath: string): string {
+  const parts = relativePath.split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? relativePath;
+}
+
+function inboxAttentionCount(items: { unread: boolean; kind: string }[]): number {
+  return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
+}
+
 export function WorkspacePage() {
   const { clearPrivateState } = useAuth();
   const cached = readCache();
@@ -44,6 +80,8 @@ export function WorkspacePage() {
   const [cursor, setCursor] = useState(0);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [globalSessions, setGlobalSessions] = useState<SessionRecord[]>([]);
+  const [activeSessions, setActiveSessions] = useState<SessionRecord[]>([]);
+  const [attentionCount, setAttentionCount] = useState(0);
   const [destination, setDestination] = useState("");
   const [cloneUrl, setCloneUrl] = useState("");
   const [confirmDestination, setConfirmDestination] = useState(false);
@@ -74,6 +112,16 @@ export function WorkspacePage() {
         setSessionCursor(page.nextCursor);
       } catch {
         // Keep the last successful global session list if this refresh fails.
+      }
+      try {
+        setActiveSessions(await fetchSessions("archive=active"));
+      } catch {
+        // Keep the last successful active-session count if this refresh fails.
+      }
+      try {
+        setAttentionCount(inboxAttentionCount(await fetchInbox()));
+      } catch {
+        // Keep the last successful attention count if inbox cannot be loaded.
       }
       setError(null);
     } catch (caught) {
@@ -135,6 +183,14 @@ export function WorkspacePage() {
   const reachability = workspace?.worker?.reachability ?? "offline";
   const lastHeartbeat = workspace?.worker?.lastHeartbeatAt ?? null;
   const commands = workspace?.commands ?? [];
+  const inventoryAt = workspace?.workspace?.lastInventoryAt ?? cachedAt;
+  const overviewSessions = activeSessions.filter((session) => !session.projectId);
+  const projectCount = new Set(activeSessions.map((session) => session.projectId).filter((id): id is string => !!id)).size;
+  const foldersInSync = folders.length > 0 && folders.every((folder) => folder.status === "available") && reachability === "online";
+  const scanLabel =
+    reachability === "online"
+      ? `Last scanned ${formatRelative(inventoryAt)}`
+      : `Cached inventory ${formatRelative(inventoryAt)}`;
 
   if (loading) {
     return (
@@ -146,226 +202,335 @@ export function WorkspacePage() {
   }
 
   return (
-    <section className="stack">
-      <h1>Workspace</h1>
+    <section className="workspace-page">
+      <header className="workspace-hero">
+        <div>
+          <h1>Workspace</h1>
+          <p className="workspace-subtitle">Manage repositories and conversations on your local Mac.</p>
+        </div>
+        <Link to="/project" className="btn-primary">
+          <Plus aria-hidden="true" />
+          New project
+        </Link>
+      </header>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
         </div>
       ) : null}
-      <p>
-        Worker status: <strong>{reachability}</strong>
-        {reachability !== "online" ? ". Last heartbeat is shown; work is not claimed as started while the Mac is offline." : "."}
-      </p>
-      <p>Last heartbeat: {formatWhen(lastHeartbeat)}</p>
-      <p>Queue length: {commands.length}</p>
-      <p>Workspace: {workspace?.workspace?.displayLabel ?? "Local workspace"}</p>
-      <p>Root reference: {workspace?.workspace?.rootRef ?? "local-workspace"}</p>
-      <p>Inventory last seen: {formatWhen(workspace?.workspace?.lastInventoryAt)}</p>
-      {cachedAt ? <p>Cached inventory timestamp: {formatWhen(cachedAt)}</p> : null}
-      {reachability !== "online" && folders.length > 0 ? <p>Showing last successful inventory while the worker is {reachability}.</p> : null}
-      <div className="row">
-        <button type="button" onClick={() => void onRefresh()} disabled={reachability === "offline" && !workspace?.worker}>
-          Refresh inventory
-        </button>
-        <button type="button" onClick={() => void reload()}>
-          Reload
-        </button>
+      {reachability !== "online" && folders.length > 0 ? (
+        <div className="notice warn">
+          <p>
+            Showing last successful inventory while the worker is {reachability}. Inventory last seen: {formatWhen(inventoryAt)}. Cached
+            inventory timestamp: {formatWhen(cachedAt)}
+          </p>
+        </div>
+      ) : null}
+      <div className="summary-grid">
+        <article className="card summary-card">
+          <p className="summary-label">Local repositories</p>
+          <p className="summary-value">{folders.length}</p>
+          <p className="summary-meta">{scanLabel}</p>
+        </article>
+        <article className="card summary-card">
+          <p className="summary-label">Active sessions</p>
+          <p className="summary-value">{activeSessions.length}</p>
+          <p className="summary-meta">
+            {projectCount === 0 ? "Workspace conversations only" : projectCount === 1 ? "Across 1 project" : `Across ${projectCount} projects`}
+          </p>
+        </article>
+        <Link to="/inbox" className="card summary-card summary-link">
+          <p className="summary-label">Needs attention</p>
+          <p className="summary-value">{attentionCount}</p>
+          <p className="summary-meta">Awaiting your response</p>
+        </Link>
       </div>
-      {reachability === "offline" ? (
-        <p>Refresh can be queued while the worker is stopped. Execution waits until the worker starts.</p>
-      ) : null}
-      <h2>Folders</h2>
-      {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
-      <ul className="device-list">
-        {folders.map((folder) => (
-          <li key={folder.stableRootId}>
-            <p>{folder.relativePath}</p>
-            <p>Status: {folder.status}</p>
-            {folder.gitBranch ? <p>Branch: {folder.gitBranch}</p> : null}
-            {folder.gitRemoteAlias ? <p>Remote: {folder.gitRemoteAlias}</p> : null}
-            {folder.status === "unavailable" ? <p>This folder is a broken scope. The nearest parent is not used as a fallback.</p> : null}
-          </li>
-        ))}
-      </ul>
-      <h2>Recent commands</h2>
-      <ul className="device-list">
-        {commands.map((command: QueueCommand) => (
-          <li key={command.id}>
-            <p>
-              {command.type}: {command.status}
-            </p>
-            {command.result ? <p>{JSON.stringify(command.result)}</p> : null}
-          </li>
-        ))}
-      </ul>
-      <h2>Projects</h2>
-      <Link to="/project">Create project</Link>
-      <label>
-        Project archive filter
-        <select
-          value={projectArchive}
-          onChange={(event) => {
-            localStorage.setItem("agentator.projects.archive", event.target.value);
-            setProjectArchive(event.target.value);
-          }}
-        >
-          <option value="active">Active</option>
-          <option value="archived">Archived</option>
-          <option value="all">All</option>
-        </select>
-      </label>
-      <ul className="device-list">
-        {projects.map((project) => (
-          <li key={project.id}>
-            <Link to={`/project/${project.id}`}>{project.name}</Link>
-            <p>Sort: {project.sortOrder}</p>
-            {project.roots && project.roots.length > 0 ? (
-              <p>Roots: {project.roots.map((root) => `${root.relativePath}${root.primary ? " (primary)" : ""}`).join(", ")}</p>
-            ) : null}
-            {project.archivedAt ? <p>Archived. Open the project to restore it.</p> : null}
-            {project.brokenRoots ? <p>This project has a broken root. The nearest parent is not used as a fallback.</p> : null}
-            {renameId === project.id ? (
-              <label>
-                Rename
-                <input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
-              </label>
-            ) : null}
-            <div className="row">
-              <button
-                type="button"
-                onClick={() => {
-                  if (renameId === project.id) {
-                    void patchProject(project.id, { expectedRevision: project.revision, name: renameValue })
-                      .then(() => {
-                        setRenameId(null);
-                        return reload();
-                      })
-                      .catch(() => setError("Project rename could not be saved."));
-                    return;
-                  }
-                  setRenameId(project.id);
-                  setRenameValue(project.name);
-                }}
-              >
-                {renameId === project.id ? "Save name" : "Rename"}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder - 1 })
-                    .then(() => reload())
-                    .catch(() => setError("Project reorder could not be saved."))
+      <section className="workspace-section">
+        <div className="section-head">
+          <h2>Local folders</h2>
+          <button type="button" onClick={() => void onRefresh()} disabled={reachability === "offline" && !workspace?.worker}>
+            <RefreshCw aria-hidden="true" />
+            Refresh inventory
+          </button>
+        </div>
+        <div className="folder-root card">
+          <span>
+            <FolderGit2 aria-hidden="true" />
+            {workspace?.workspace?.displayLabel ?? "Local workspace"}
+          </span>
+          <span className={`pill ${foldersInSync ? "ok" : reachability === "online" ? "warn" : "err"}`}>
+            {foldersInSync ? "In sync" : reachability === "online" ? "Needs review" : "Cached"}
+          </span>
+        </div>
+        {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
+        {folders.length > 0 ? (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th>Local path</th>
+                  <th>Branch</th>
+                  <th>Inventory</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {folders.map((folder) => (
+                  <tr key={folder.stableRootId}>
+                    <td>
+                      <span className="folder-name">
+                        <FolderGit2 aria-hidden="true" />
+                        {folderName(folder.relativePath)}
+                      </span>
+                    </td>
+                    <td>{folder.relativePath}</td>
+                    <td>{folder.gitBranch ?? folder.gitRemoteAlias ?? "No branch recorded"}</td>
+                    <td>{formatRelative(inventoryAt)}</td>
+                    <td>
+                      <span className={`pill ${folder.status === "available" ? "ok" : "err"}`}>
+                        {folder.status === "available" ? "Available" : "Unavailable"}
+                      </span>
+                      {folder.status === "unavailable" ? <p>This folder is a broken scope. The nearest parent is not used as a fallback.</p> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+      <section className="workspace-section">
+        <div className="section-head">
+          <h2>Workspace conversations</h2>
+          <Link to="/conversation" className="btn-secondary">
+            <Plus aria-hidden="true" />
+            New conversation
+          </Link>
+        </div>
+        {overviewSessions.length === 0 ? <p>No workspace conversations yet.</p> : null}
+        <ul className="conversation-list">
+          {overviewSessions.map((session) => (
+            <li key={session.id}>
+              <Link to={`/conversation/${session.id}`} className="conversation-row">
+                <span className="conversation-icon" aria-hidden="true">
+                  <MessageSquare />
+                </span>
+                <span>
+                  <strong>{session.title}</strong>
+                  <span>{session.state}</span>
+                </span>
+                <span className="conversation-when">{formatRelative(session.lastActivityAt)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <details className="more-panel card">
+        <summary>More workspace actions</summary>
+        <div className="stack">
+          <p>
+            Worker status: <strong>{reachability}</strong>
+            {reachability !== "online" ? ". Last heartbeat is shown; work is not claimed as started while the Mac is offline." : "."}
+          </p>
+          <p>Last heartbeat: {formatWhen(lastHeartbeat)}</p>
+          <p>Queue length: {commands.length}</p>
+          <p>Workspace: {workspace?.workspace?.displayLabel ?? "Local workspace"}</p>
+          <p>Root reference: {workspace?.workspace?.rootRef ?? "local-workspace"}</p>
+          <p>Inventory last seen: {formatWhen(workspace?.workspace?.lastInventoryAt)}</p>
+          {cachedAt ? <p>Cached inventory timestamp: {formatWhen(cachedAt)}</p> : null}
+          <div className="row">
+            <button type="button" onClick={() => void onRefresh()} disabled={reachability === "offline" && !workspace?.worker}>
+              Refresh inventory
+            </button>
+            <button type="button" onClick={() => void reload()}>
+              Reload
+            </button>
+          </div>
+          {reachability === "offline" ? (
+            <p>Refresh can be queued while the worker is stopped. Execution waits until the worker starts.</p>
+          ) : null}
+          <h2>Recent commands</h2>
+          {commands.length === 0 ? <p>No recent commands.</p> : null}
+          <ul className="device-list">
+            {commands.map((command: QueueCommand) => (
+              <li key={command.id}>
+                <p>
+                  {command.type}: {command.status}
+                </p>
+                {command.result ? <p>{JSON.stringify(command.result)}</p> : null}
+              </li>
+            ))}
+          </ul>
+          <h2>Projects</h2>
+          <Link to="/project">Create project</Link>
+          <label>
+            Project archive filter
+            <select
+              value={projectArchive}
+              onChange={(event) => {
+                localStorage.setItem("agentator.projects.archive", event.target.value);
+                setProjectArchive(event.target.value);
+              }}
+            >
+              <option value="active">Active</option>
+              <option value="archived">Archived</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+          <ul className="device-list">
+            {projects.map((project) => (
+              <li key={project.id}>
+                <Link to={`/project/${project.id}`}>{project.name}</Link>
+                <p>Sort: {project.sortOrder}</p>
+                {project.roots && project.roots.length > 0 ? (
+                  <p>Roots: {project.roots.map((root) => `${root.relativePath}${root.primary ? " (primary)" : ""}`).join(", ")}</p>
+                ) : null}
+                {project.archivedAt ? <p>Archived. Open the project to restore it.</p> : null}
+                {project.brokenRoots ? <p>This project has a broken root. The nearest parent is not used as a fallback.</p> : null}
+                {renameId === project.id ? (
+                  <label>
+                    Rename
+                    <input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
+                  </label>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (renameId === project.id) {
+                        void patchProject(project.id, { expectedRevision: project.revision, name: renameValue })
+                          .then(() => {
+                            setRenameId(null);
+                            return reload();
+                          })
+                          .catch(() => setError("Project rename could not be saved."));
+                        return;
+                      }
+                      setRenameId(project.id);
+                      setRenameValue(project.name);
+                    }}
+                  >
+                    {renameId === project.id ? "Save name" : "Rename"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder - 1 })
+                        .then(() => reload())
+                        .catch(() => setError("Project reorder could not be saved."))
+                    }
+                  >
+                    Move up
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder + 1 })
+                        .then(() => reload())
+                        .catch(() => setError("Project reorder could not be saved."))
+                    }
+                  >
+                    Move down
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {projectCursor ? (
+            <button
+              type="button"
+              onClick={() => {
+                void fetchProjectPage(projectArchive, projectCursor).then((page) => {
+                  setProjects((current) => [...current, ...page.items]);
+                  setProjectCursor(page.nextCursor);
+                });
+              }}
+            >
+              Load more projects
+            </button>
+          ) : null}
+          <h2>Global conversations</h2>
+          <Link to="/conversation">New global session</Link>
+          <label>
+            Archive filter
+            <select
+              value={archiveFilter}
+              onChange={(event) => {
+                localStorage.setItem("agentator.sessions.archive", event.target.value);
+                setArchiveFilter(event.target.value);
+              }}
+            >
+              <option value="active">Active</option>
+              <option value="archived">Archived</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+          <ul className="device-list">
+            {globalSessions.map((session) => (
+              <li key={session.id}>
+                <Link to={`/conversation/${session.id}`}>{session.title}</Link>
+                <p>Last activity: {session.lastActivityAt}</p>
+              </li>
+            ))}
+          </ul>
+          {sessionCursor ? (
+            <button
+              type="button"
+              onClick={() => {
+                void fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20&after=${encodeURIComponent(sessionCursor)}`).then((page) => {
+                  setGlobalSessions((current) => [...current, ...page.items]);
+                  setSessionCursor(page.nextCursor);
+                });
+              }}
+            >
+              Load more sessions
+            </button>
+          ) : null}
+          <h2>Workspace create and clone</h2>
+          <p>Global sessions can create a folder or clone an approved repository into a confined workspace destination. Project agents cannot use this.</p>
+          <label>
+            Destination
+            <input value={destination} onChange={(event) => setDestination(event.target.value)} />
+          </label>
+          <label>
+            Clone URL
+            <input value={cloneUrl} onChange={(event) => setCloneUrl(event.target.value)} />
+          </label>
+          <label>
+            <input type="checkbox" checked={confirmDestination} onChange={(event) => setConfirmDestination(event.target.checked)} /> Confirm destination stays under the workspace
+          </label>
+          <div className="row">
+            <button
+              type="button"
+              disabled={!confirmDestination || destination.trim() === ""}
+              onClick={() => {
+                void queueWorkspaceMutation("create-folder", { destination })
+                  .then(() => reload())
+                  .catch(() => setError("Folder create could not be queued. The destination must stay under the workspace."));
+              }}
+            >
+              Create folder
+            </button>
+            <button
+              type="button"
+              disabled={!confirmDestination || destination.trim() === ""}
+              onClick={() => {
+                const safeUrl = sanitizeCloneUrl(cloneUrl);
+                if (!safeUrl) {
+                  setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination.");
+                  return;
                 }
-              >
-                Move up
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder + 1 })
-                    .then(() => reload())
-                    .catch(() => setError("Project reorder could not be saved."))
-                }
-              >
-                Move down
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {projectCursor ? (
-        <button
-          type="button"
-          onClick={() => {
-            void fetchProjectPage(projectArchive, projectCursor).then((page) => {
-              setProjects((current) => [...current, ...page.items]);
-              setProjectCursor(page.nextCursor);
-            });
-          }}
-        >
-          Load more projects
-        </button>
-      ) : null}
-      <h2>Global conversations</h2>
-      <Link to="/conversation">New global session</Link>
-      <label>
-        Archive filter
-        <select
-          value={archiveFilter}
-          onChange={(event) => {
-            localStorage.setItem("agentator.sessions.archive", event.target.value);
-            setArchiveFilter(event.target.value);
-          }}
-        >
-          <option value="active">Active</option>
-          <option value="archived">Archived</option>
-          <option value="all">All</option>
-        </select>
-      </label>
-      <ul className="device-list">
-        {globalSessions.map((session) => (
-          <li key={session.id}>
-            <Link to={`/conversation/${session.id}`}>{session.title}</Link>
-            <p>Last activity: {session.lastActivityAt}</p>
-          </li>
-        ))}
-      </ul>
-      {sessionCursor ? (
-        <button
-          type="button"
-          onClick={() => {
-            void fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20&after=${encodeURIComponent(sessionCursor)}`).then((page) => {
-              setGlobalSessions((current) => [...current, ...page.items]);
-              setSessionCursor(page.nextCursor);
-            });
-          }}
-        >
-          Load more sessions
-        </button>
-      ) : null}
-      <h2>Workspace create and clone</h2>
-      <p>Global sessions can create a folder or clone an approved repository into a confined workspace destination. Project agents cannot use this.</p>
-      <label>
-        Destination
-        <input value={destination} onChange={(event) => setDestination(event.target.value)} />
-      </label>
-      <label>
-        Clone URL
-        <input value={cloneUrl} onChange={(event) => setCloneUrl(event.target.value)} />
-      </label>
-      <label>
-        <input type="checkbox" checked={confirmDestination} onChange={(event) => setConfirmDestination(event.target.checked)} /> Confirm destination stays under the workspace
-      </label>
-      <div className="row">
-        <button
-          type="button"
-          disabled={!confirmDestination || destination.trim() === ""}
-          onClick={() => {
-            void queueWorkspaceMutation("create-folder", { destination })
-              .then(() => reload())
-              .catch(() => setError("Folder create could not be queued. The destination must stay under the workspace."));
-          }}
-        >
-          Create folder
-        </button>
-        <button
-          type="button"
-          disabled={!confirmDestination || destination.trim() === ""}
-          onClick={() => {
-            const safeUrl = sanitizeCloneUrl(cloneUrl);
-            if (!safeUrl) {
-              setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination.");
-              return;
-            }
-            void queueWorkspaceMutation("clone", { destination, url: safeUrl })
-              .then(() => reload())
-              .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
-          }}
-        >
-          Clone repository
-        </button>
-      </div>
+                void queueWorkspaceMutation("clone", { destination, url: safeUrl })
+                  .then(() => reload())
+                  .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
+              }}
+            >
+              Clone repository
+            </button>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
