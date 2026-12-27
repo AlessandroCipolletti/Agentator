@@ -89,7 +89,7 @@ Local Mac checks do not clear those items.
 - `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
 - Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
 - Local credential setup is CLI-only: `pnpm credentials:add -- <alias>`, `pnpm credentials:list`, `pnpm credentials:replace -- <alias>`, and `pnpm credentials:remove -- <alias>`. Hidden input is used for add and replace. A localhost setup view was not built. Secrets stay in the macOS Keychain, or in a private `0600` file when `AGENTATOR_CREDENTIAL_STORE=file`.
-- Apply migration `20261227_0022_pwa_web_push` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI. Policy PATCH may enable permitted failover and confirmed-reset retry. It cannot upload secrets or authorize cross-account aggregation.
+- Apply migration `20261227_0023_attachments_transcriptions` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI. Policy PATCH may enable permitted failover and confirmed-reset retry. It cannot upload secrets or authorize cross-account aggregation.
 
 Backup guidance: dump MySQL/MariaDB and copy private attachments before schema changes. Keep dumps outside the public document root. Do not store provider keys in backups.
 
@@ -103,6 +103,15 @@ Backup guidance: dump MySQL/MariaDB and copy private attachments before schema c
 - An enrolled worker heartbeat drains a bounded outbox batch. If the worker is stopped, `pnpm push:tick` or host cron can run the same bounded batch. A provider accept is recorded as `provider_accepted` and is not phone delivery.
 - iPhone delivery requires iOS 16.4 or later, a Home Screen install, and explicit permission. Regular Safari remains usable without push.
 - A provider accept is not phone delivery. Record real Home Screen evidence only after the owner performs it.
+
+## Uploads and local dictation
+
+- Apply migration `20261227_0023_attachments_transcriptions`. Keep `PRIVATE_STORAGE_PATH` outside `public/`.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M. Settings cannot raise a file above that host cap.
+- Five-minute compressed recordings must stay under the host upload cap. Raise the PHP limits on a host before promising larger audio.
+- The Mac worker needs `/opt/homebrew/bin/ffmpeg` and `/opt/homebrew/bin/whisper`. The default local model is `tiny`. The first transcription may download that model into `~/.cache/whisper` with owner awareness. Do not configure a paid external speech API.
+- Apple Silicon is the supported local transcription host. Italian, English, and automatic language detection are supported.
+- `Permissions-Policy` allows `microphone=(self)` so MediaRecorder can capture while the page is active.
 
 ## Push references rechecked
 

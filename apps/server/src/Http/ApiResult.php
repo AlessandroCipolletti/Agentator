@@ -17,6 +17,7 @@ final class ApiResult
         public string $requestId,
         public array $cookies = [],
         public array $headers = [],
+        public ?string $binary = null,
     ) {
     }
 }

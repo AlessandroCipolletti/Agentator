@@ -45,6 +45,7 @@ export async function runProductionTurn(options: {
   cancelled: () => boolean;
   renew?: () => Promise<void>;
   bridge?: InteractionBridge;
+  downloadAttachment?: (id: string) => Promise<{ bytes: Buffer; hash: string; size: number }>;
 }): Promise<ProductionTurnResult> {
   const started = Date.now();
   const sessionId = typeof options.payload.sessionId === "string" ? options.payload.sessionId : "";
@@ -214,21 +215,53 @@ export async function runProductionTurn(options: {
     const events: NormalizedAgentEvent[] = [];
     let nativeFileRef: string | null = null;
     try {
-      const refs = attachmentRefsFromPayload(options.payload);
-      const validated = validateAttachmentRefs(
-        options.workspaceRoot,
-        refs,
-        rootsFromPayload(options.payload),
-        attachmentPolicyFromPayload(options.payload),
-      );
-      const requested = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
-        ? options.payload.nativeFileRef
-        : validated;
-      if (typeof requested === "string" && requested !== "") {
-        nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, requested)}`;
-      }
-      if (refs.length > 0 && nativeFileRef === null) {
-        return fail(options, started, "attachment_unsupported", false, native.nativeSessionId, settleGit());
+      const uploadId = typeof options.payload.uploadAttachmentId === "string" ? options.payload.uploadAttachmentId : "";
+      if (uploadId !== "") {
+        if (!options.downloadAttachment) {
+          return fail(options, started, "attachment_unsupported", false, native.nativeSessionId, settleGit());
+        }
+        const downloaded = await options.downloadAttachment(uploadId);
+        const expectedHash = Array.isArray(options.payload.attachments) && options.payload.attachments[0] && typeof options.payload.attachments[0] === "object"
+          ? String((options.payload.attachments[0] as Record<string, unknown>).contentHash ?? downloaded.hash)
+          : downloaded.hash;
+        const expectedSize = Array.isArray(options.payload.attachments) && options.payload.attachments[0] && typeof options.payload.attachments[0] === "object"
+          ? Number((options.payload.attachments[0] as Record<string, unknown>).size ?? downloaded.size)
+          : downloaded.size;
+        const { stageBytes } = await import("../workspace/staging.js");
+        const staged = stageBytes({
+          agentDataDir: options.agentDataDir,
+          id: uploadId,
+          bytes: downloaded.bytes,
+          expectedHash,
+          expectedSize,
+        });
+        options.journal.recordAttachmentReceipt({
+          id: `${options.commandId}:download`,
+          kind: "download",
+          attachmentId: uploadId,
+          hash: staged.hash,
+          size: staged.size,
+          stagingPath: staged.path,
+          status: "staged",
+        });
+        nativeFileRef = `file://${staged.path}`;
+      } else {
+        const refs = attachmentRefsFromPayload(options.payload);
+        const validated = validateAttachmentRefs(
+          options.workspaceRoot,
+          refs,
+          rootsFromPayload(options.payload),
+          attachmentPolicyFromPayload(options.payload),
+        );
+        const requested = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
+          ? options.payload.nativeFileRef
+          : validated;
+        if (typeof requested === "string" && requested !== "") {
+          nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, requested)}`;
+        }
+        if (refs.length > 0 && nativeFileRef === null) {
+          return fail(options, started, "attachment_unsupported", false, native.nativeSessionId, settleGit());
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "attachment_unresolved";

@@ -14,6 +14,10 @@ use Agentator\Server\Auth\Password;
 use Agentator\Server\Auth\SessionService;
 use Agentator\Server\Auth\Throttle;
 use Agentator\Server\Auth\WorkerAuth;
+use Agentator\Server\Attachment\AttachmentPolicy;
+use Agentator\Server\Attachment\AttachmentService;
+use Agentator\Server\Attachment\StorageLimits;
+use Agentator\Server\Attachment\TranscriptionService;
 use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Interaction\InboxService;
 use Agentator\Server\Interaction\InteractionService;
@@ -51,24 +55,37 @@ final class App
         $requestId = RequestId::create();
         $method = strtoupper($method);
 
-        try {
-            $body = $rawBody ?? BodyReader::read($this->config->jsonBodyMaxBytes());
-        } catch (\LengthException) {
-            return Envelope::failure('invalid', 'JSON body exceeds the configured cap', false, $requestId);
-        }
-
-        if (strlen($body) > $this->config->jsonBodyMaxBytes()) {
-            return Envelope::failure('invalid', 'JSON body exceeds the configured cap', false, $requestId);
-        }
-
-        $parsed = [];
-        if ($body !== '') {
-            if (!JsonBody::isJsonContentType(Headers::get($headers, 'Content-Type'))) {
-                return Envelope::failure('invalid', 'JSON requests require Content-Type application/json', false, $requestId);
+        $contentType = Headers::get($headers, 'Content-Type');
+        $isMultipart = is_string($contentType) && str_starts_with(strtolower($contentType), 'multipart/form-data');
+        $upload = null;
+        if ($isMultipart) {
+            $body = '';
+            $parsed = [];
+            $upload = $this->readMultipart($server);
+            if ($upload === null) {
+                return Envelope::failure('invalid', 'Multipart upload is invalid', false, $requestId);
             }
-            $parsed = JsonBody::parse($body);
-            if ($parsed === null) {
-                return Envelope::failure('invalid', 'JSON body is invalid', false, $requestId);
+            $body = $upload['bytes'] . "\n" . $upload['sessionId'] . "\n" . $upload['name'];
+        } else {
+            try {
+                $body = $rawBody ?? BodyReader::read($this->config->jsonBodyMaxBytes());
+            } catch (\LengthException) {
+                return Envelope::failure('invalid', 'JSON body exceeds the configured cap', false, $requestId);
+            }
+
+            if (strlen($body) > $this->config->jsonBodyMaxBytes()) {
+                return Envelope::failure('invalid', 'JSON body exceeds the configured cap', false, $requestId);
+            }
+
+            $parsed = [];
+            if ($body !== '') {
+                if (!JsonBody::isJsonContentType($contentType)) {
+                    return Envelope::failure('invalid', 'JSON requests require Content-Type application/json', false, $requestId);
+                }
+                $parsed = JsonBody::parse($body);
+                if ($parsed === null) {
+                    return Envelope::failure('invalid', 'JSON body is invalid', false, $requestId);
+                }
             }
         }
 
@@ -126,6 +143,9 @@ final class App
         $inbox = new InboxService($pdo, $workers);
         $workflows = new WorkflowService($pdo, $changes);
         $runs = new WorkflowRunService($pdo, $changes, $turns, $notifications);
+        $limits = new StorageLimits($pdo, $changes);
+        $attachments = new AttachmentService($pdo, $changes, (string) $this->config->get('PRIVATE_STORAGE_PATH'));
+        $transcriptions = new TranscriptionService($pdo, $changes, $attachments);
         $primary = $workers->primaryWorker();
         $workerId = is_array($primary) && isset($primary['id']) ? (string) $primary['id'] : null;
         $workflows->setCatalogue($capabilities->current($workerId));
@@ -150,7 +170,7 @@ final class App
                     return $replay;
                 }
             }
-            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery, $push);
+            $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery, $push, $attachments, $transcriptions);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -190,7 +210,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server, $attachments, $transcriptions, $limits, $upload);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -290,6 +310,8 @@ final class App
         WorkflowRunService $runs,
         RecoveryService $recovery,
         PushService $push,
+        AttachmentService $attachments,
+        TranscriptionService $transcriptions,
     ): ApiResult {
         $workerId = (string) $worker['id'];
         $queue->ensureWorkspace($workerId);
@@ -486,6 +508,9 @@ final class App
 
         if ($method === 'POST' && $path === '/api/v1/worker/artifacts') {
             try {
+                if (isset($parsed['attachmentId']) && is_string($parsed['attachmentId']) && $parsed['attachmentId'] !== '') {
+                    return new ApiResult(Envelope::success($attachments->storePreview($workerId, $parsed), $requestId), 200, $requestId);
+                }
                 $epoch = isset($parsed['epoch']) ? (int) $parsed['epoch'] : (int) $worker['epoch'];
                 $accepted = $previews->accept($workerId, $epoch, $parsed);
                 return new ApiResult(Envelope::success($accepted, $requestId), 200, $requestId);
@@ -528,7 +553,65 @@ final class App
         }
 
         if ($method === 'GET' && preg_match('#^/api/v1/worker/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
-            return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+            if (!$attachments->workerMayDownload($workerId, $matches[1])) {
+                return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+            }
+            try {
+                $file = $attachments->download($matches[1]);
+            } catch (\InvalidArgumentException) {
+                return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+            } catch (\RuntimeException) {
+                return Envelope::failure('conflict', 'Attachment hash mismatch', false, $requestId);
+            }
+            return new ApiResult(
+                Envelope::success(['id' => $matches[1], 'byteSize' => strlen($file['bytes'])], $requestId),
+                200,
+                $requestId,
+                [],
+                [
+                    'Content-Type' => 'application/octet-stream',
+                    'Content-Disposition' => AttachmentPolicy::contentDisposition($file['name']),
+                    'X-Content-SHA256' => hash('sha256', $file['bytes']),
+                    'X-Content-Size' => (string) strlen($file['bytes']),
+                ],
+                $file['bytes'],
+            );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/attachment-list') {
+            try {
+                $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
+                $files = isset($parsed['files']) && is_array($parsed['files']) ? $parsed['files'] : [];
+                return new ApiResult(Envelope::success($attachments->storeListing($workerId, $sessionId, $files), $requestId), 200, $requestId);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() === 'forbidden') {
+                    return Envelope::failure('forbidden', 'Session is outside this worker', false, $requestId);
+                }
+                throw $error;
+            }
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/transcriptions/claim') {
+            $claimed = $transcriptions->claim($workerId);
+            return new ApiResult(Envelope::success(['job' => $claimed], $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && preg_match('#^/api/v1/worker/transcriptions/([0-9a-f-]{36})/(complete|fail|running)$#', $path, $matches) === 1) {
+            try {
+                $updated = $matches[2] === 'complete'
+                    ? $transcriptions->complete($workerId, $matches[1], $parsed)
+                    : ($matches[2] === 'running'
+                        ? $transcriptions->markRunning($workerId, $matches[1])
+                        : $transcriptions->fail($workerId, $matches[1], isset($parsed['reason']) && is_string($parsed['reason']) ? $parsed['reason'] : 'transcription_failed'));
+                return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
+                }
+                return Envelope::failure('invalid', 'Transcription result is invalid', false, $requestId, [
+                    'reason' => $error->getMessage(),
+                ]);
+            }
         }
 
         return Envelope::failure('missing', 'Route not found', false, $requestId);
@@ -566,6 +649,10 @@ final class App
         RecoveryService $recovery,
         PushService $push,
         array $server,
+        AttachmentService $attachments,
+        TranscriptionService $transcriptions,
+        StorageLimits $limits,
+        ?array $upload,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
             $csrf = $sessions->csrfToken($session);
@@ -928,7 +1015,282 @@ final class App
             }
         }
 
+        if (
+            str_starts_with($path, '/api/v1/attachments')
+            || str_starts_with($path, '/api/v1/transcriptions')
+            || $path === '/api/v1/storage-limits'
+        ) {
+            if ($workspace instanceof ApiResult) {
+                return $workspace;
+            }
+            return $this->attachmentRoute(
+                $method,
+                $path,
+                $requestId,
+                $parsed,
+                $query,
+                $session,
+                $workspace,
+                $conversations,
+                $queue,
+                $attachments,
+                $transcriptions,
+                $limits,
+                $upload,
+            );
+        }
+
         return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $query
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $workspace
+     * @param array<string, mixed>|null $upload
+     */
+    private function attachmentRoute(
+        string $method,
+        string $path,
+        string $requestId,
+        array $parsed,
+        array $query,
+        array $session,
+        array $workspace,
+        ConversationService $conversations,
+        CommandQueue $queue,
+        AttachmentService $attachments,
+        TranscriptionService $transcriptions,
+        StorageLimits $limits,
+        ?array $upload,
+    ): ApiResult {
+        try {
+            if ($method === 'GET' && $path === '/api/v1/storage-limits') {
+                $attachments->purgeExpiredUnused();
+                return new ApiResult(Envelope::success($limits->current(), $requestId), 200, $requestId);
+            }
+            if ($method === 'PATCH' && $path === '/api/v1/storage-limits') {
+                return new ApiResult(Envelope::success($limits->patch($parsed), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/attachments') {
+                if ($upload === null) {
+                    return Envelope::failure('invalid', 'Multipart upload is required', false, $requestId);
+                }
+                $owned = $this->ownedSession($conversations, $upload['sessionId'], (string) $workspace['workspaceId']);
+                if ($owned === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                $stored = $attachments->storeUpload((string) $session['id'], $upload['sessionId'], $upload['bytes'], $upload['name'], $upload['type']);
+                return new ApiResult(Envelope::success($stored, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/attachments/local') {
+                $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
+                $owned = $this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']);
+                if ($owned === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                $relative = isset($parsed['relativePath']) && is_string($parsed['relativePath']) ? $parsed['relativePath'] : '';
+                $rootId = isset($parsed['rootId']) && is_string($parsed['rootId']) ? $parsed['rootId'] : '';
+                if (!$this->pathInScope($owned, $rootId, $relative)) {
+                    return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => 'out_of_scope']);
+                }
+                return new ApiResult(Envelope::success($attachments->attachLocal((string) $session['id'], $sessionId, $parsed), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/attachments/local-list') {
+                $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
+                $owned = $this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']);
+                if ($owned === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                $scope = is_array($owned['scopeSnapshot'] ?? null) ? $owned['scopeSnapshot'] : [];
+                $command = $queue->enqueue((string) $owned['workerId'], 'attachment.list', [
+                    'sessionId' => $sessionId,
+                    'scopeSnapshot' => $scope,
+                ], 'attachment.list:' . $sessionId . ':' . (string) ($owned['revision'] ?? '1') . ':' . gmdate('YmdHis'));
+                return new ApiResult(Envelope::success(['command' => $command, 'listing' => $attachments->listing($sessionId)], $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && $path === '/api/v1/attachments/local-list') {
+                $sessionId = isset($query['sessionId']) && is_string($query['sessionId']) ? $query['sessionId'] : '';
+                if ($this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($attachments->listing($sessionId), $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $meta = $attachments->metadata($matches[1]);
+                if ($this->ownedSession($conversations, (string) ($meta['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+                }
+                if (($query['download'] ?? '') === '1') {
+                    $file = $attachments->download($matches[1]);
+                    return new ApiResult(
+                        Envelope::success($meta, $requestId),
+                        200,
+                        $requestId,
+                        [],
+                        [
+                            'Content-Type' => 'application/octet-stream',
+                            'Content-Disposition' => AttachmentPolicy::contentDisposition($file['name']),
+                        ],
+                        $file['bytes'],
+                    );
+                }
+                return new ApiResult(Envelope::success($meta, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})/preview$#', $path, $matches) === 1) {
+                $meta = $attachments->metadata($matches[1]);
+                $owned = $this->ownedSession($conversations, (string) ($meta['sessionId'] ?? ''), (string) $workspace['workspaceId']);
+                if ($owned === null) {
+                    return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+                }
+                $command = $queue->enqueue((string) $owned['workerId'], 'attachment.preview', [
+                    'sessionId' => $owned['id'],
+                    'attachmentId' => $matches[1],
+                    'relativePath' => $meta['relativePath'] ?? null,
+                    'rootId' => $meta['rootId'] ?? null,
+                    'contentHash' => $meta['contentHash'] ?? null,
+                    'byteSize' => $meta['byteSize'] ?? 0,
+                    'kind' => $meta['kind'] ?? null,
+                    'scopeSnapshot' => $owned['scopeSnapshot'] ?? [],
+                ], 'attachment.preview:' . $matches[1] . ':' . (string) ($meta['revision'] ?? 1));
+                return new ApiResult(Envelope::success(['command' => $command, 'attachment' => $meta], $requestId), 200, $requestId);
+            }
+            if ($method === 'DELETE' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $meta = $attachments->metadata($matches[1]);
+                if ($this->ownedSession($conversations, (string) ($meta['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($attachments->deleteUnused($matches[1]), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && $path === '/api/v1/transcriptions') {
+                $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
+                if ($this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($transcriptions->create($parsed), $requestId), 200, $requestId);
+            }
+            if ($method === 'GET' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})$#', $path, $matches) === 1) {
+                $job = $transcriptions->get($matches[1]);
+                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($job, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})/cancel$#', $path, $matches) === 1) {
+                $job = $transcriptions->get($matches[1]);
+                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($transcriptions->cancel($matches[1]), $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})/retry$#', $path, $matches) === 1) {
+                $job = $transcriptions->get($matches[1]);
+                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($transcriptions->retry($matches[1]), $requestId), 200, $requestId);
+            }
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() === 'conflict') {
+                return Envelope::failure('conflict', 'Revision changed', false, $requestId);
+            }
+            if ($error->getMessage() === 'active_reference') {
+                return Envelope::failure('conflict', 'Attachment is still referenced by active work', false, $requestId);
+            }
+            if ($error->getMessage() === 'hash_mismatch') {
+                return Envelope::failure('conflict', 'Attachment hash mismatch', false, $requestId);
+            }
+            if ($error->getMessage() === 'stale_file') {
+                return Envelope::failure('conflict', 'Attachment hash mismatch', false, $requestId);
+            }
+            throw $error;
+        } catch (\InvalidArgumentException $error) {
+            $reason = $error->getMessage();
+            if (in_array($reason, ['missing', 'missing_session'], true)) {
+                return Envelope::failure('missing', 'Resource not found', false, $requestId);
+            }
+            return Envelope::failure('invalid', 'Request is invalid', false, $requestId, ['reason' => $reason]);
+        }
+        return Envelope::failure('missing', 'Route not found', false, $requestId);
+    }
+
+    /** @param array<string, mixed> $session */
+    private function pathInScope(array $session, string $rootId, string $relativePath): bool
+    {
+        $snapshot = is_array($session['scopeSnapshot'] ?? null) ? $session['scopeSnapshot'] : [];
+        $roots = isset($snapshot['roots']) && is_array($snapshot['roots']) ? $snapshot['roots'] : [];
+        if ($roots === []) {
+            return false;
+        }
+        foreach ($roots as $root) {
+            if (!is_array($root)) {
+                continue;
+            }
+            $folderId = isset($root['folderId']) && is_string($root['folderId']) ? $root['folderId'] : '';
+            $prefix = isset($root['relativePath']) && is_string($root['relativePath']) ? rtrim($root['relativePath'], '/') : '';
+            if ($folderId !== $rootId) {
+                continue;
+            }
+            if ($relativePath === $prefix || str_starts_with($relativePath, $prefix . '/')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function ownedSession(ConversationService $conversations, string $sessionId, string $workspaceId): ?array
+    {
+        if ($sessionId === '') {
+            return null;
+        }
+        $session = $conversations->get($sessionId);
+        if ($session === null || (string) $session['workspaceId'] !== $workspaceId) {
+            return null;
+        }
+        return $session;
+    }
+
+    /**
+     * @param array<string, mixed> $server
+     * @return array{sessionId: string, name: string, type: string, bytes: string}|null
+     */
+    private function readMultipart(array $server): ?array
+    {
+        if (isset($server['agentator_upload']) && is_array($server['agentator_upload'])) {
+            $upload = $server['agentator_upload'];
+            $sessionId = isset($upload['sessionId']) && is_string($upload['sessionId']) ? $upload['sessionId'] : '';
+            $name = isset($upload['name']) && is_string($upload['name']) ? $upload['name'] : '';
+            $type = isset($upload['type']) && is_string($upload['type']) ? $upload['type'] : 'application/octet-stream';
+            $bytes = isset($upload['bytes']) && is_string($upload['bytes']) ? $upload['bytes'] : '';
+            if ($sessionId === '' || $name === '') {
+                return null;
+            }
+            return ['sessionId' => $sessionId, 'name' => $name, 'type' => $type, 'bytes' => $bytes];
+        }
+        $files = isset($server['agentator_files']) && is_array($server['agentator_files']) ? $server['agentator_files'] : [];
+        $post = isset($server['agentator_post']) && is_array($server['agentator_post']) ? $server['agentator_post'] : [];
+        $file = isset($files['file']) && is_array($files['file']) ? $files['file'] : null;
+        if ($file === null) {
+            return null;
+        }
+        $tmp = isset($file['tmp_name']) && is_string($file['tmp_name']) ? $file['tmp_name'] : '';
+        $error = isset($file['error']) ? (int) $file['error'] : UPLOAD_ERR_NO_FILE;
+        if ($error !== UPLOAD_ERR_OK || $tmp === '' || !is_uploaded_file($tmp) && !is_file($tmp)) {
+            return null;
+        }
+        $bytes = file_get_contents($tmp);
+        if (!is_string($bytes)) {
+            return null;
+        }
+        $sessionId = isset($post['sessionId']) && is_string($post['sessionId']) ? $post['sessionId'] : '';
+        $name = isset($file['name']) && is_string($file['name']) ? $file['name'] : '';
+        $type = isset($file['type']) && is_string($file['type']) ? $file['type'] : 'application/octet-stream';
+        if ($sessionId === '' || $name === '') {
+            return null;
+        }
+        return ['sessionId' => $sessionId, 'name' => $name, 'type' => $type, 'bytes' => $bytes];
     }
 
     /**
@@ -1039,7 +1401,7 @@ final class App
                             ? $runs->start($session, $parsed)
                             : $turns->send($session, $parsed);
                     } catch (\InvalidArgumentException $error) {
-                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported', 'unknown_root', 'wrong_root'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported', 'attachments_unsupported', 'unknown_root', 'wrong_root'], true)) {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);

@@ -72,7 +72,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261227_0022_pwa_web_push', 'failover admission migration applied');
+    expect($migrator->currentVersion() === '20261227_0023_attachments_transcriptions', 'attachments transcription migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');

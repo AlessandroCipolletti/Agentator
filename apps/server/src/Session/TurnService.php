@@ -89,8 +89,16 @@ final class TurnService
         }
         $credentials->assertDispatchAllowed(is_string($workerId) ? $workerId : null, $profileAlias, $modelId, $speed, $effort, (string) $session['id']);
         $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
-        if ($attachments !== []) {
-            throw new \InvalidArgumentException('attachments_unsupported');
+        $resolvedAttachment = null;
+        if (count($attachments) > 1) {
+            throw new \InvalidArgumentException('attachment_unsupported');
+        }
+        if (count($attachments) === 1) {
+            $attachmentId = is_string($attachments[0] ?? null) ? $attachments[0] : '';
+            $resolvedAttachment = (new \Agentator\Server\Attachment\AttachmentService($this->pdo, $this->changes, ''))->ownedForSend((string) $session['id'], $attachmentId);
+            if ($resolvedAttachment === null) {
+                throw new \InvalidArgumentException('attachment_unresolved');
+            }
         }
 
         $payloadHash = hash('sha256', json_encode([
@@ -99,6 +107,7 @@ final class TurnService
             'model' => $modelId,
             'speed' => $speed,
             'effort' => $effort,
+            'attachmentIds' => is_array($resolvedAttachment) ? [$resolvedAttachment['id']] : [],
         ], JSON_UNESCAPED_SLASHES) ?: '');
 
         $existing = $this->pdo->prepare(
@@ -134,7 +143,7 @@ final class TurnService
                 'INSERT INTO messages
                  (id, session_id, sequence, role, origin, content, attachment_refs, client_message_id, payload_hash, turn_id, final_status, created_at)
                  VALUES
-                 (:id, :session_id, :sequence, :role, :origin, :content, NULL, :client_message_id, :payload_hash, :turn_id, :final_status, UTC_TIMESTAMP())'
+                 (:id, :session_id, :sequence, :role, :origin, :content, :attachment_refs, :client_message_id, :payload_hash, :turn_id, :final_status, UTC_TIMESTAMP())'
             );
             $insertMessage->execute([
                 'id' => $messageId,
@@ -143,6 +152,7 @@ final class TurnService
                 'role' => 'owner',
                 'origin' => 'manual',
                 'content' => $text,
+                'attachment_refs' => $resolvedAttachment === null ? null : json_encode([$resolvedAttachment], JSON_UNESCAPED_SLASHES),
                 'client_message_id' => $clientMessageId,
                 'payload_hash' => $payloadHash,
                 'turn_id' => $turnId,
@@ -195,7 +205,22 @@ final class TurnService
                         'effort' => $effort,
                         'catalogueRevision' => $catalogueRevision,
                         'profileAlias' => $profileAlias,
-                        'nativeFileRef' => $this->latestArtifactPath((string) $session['id']),
+                        'nativeFileRef' => is_array($resolvedAttachment) && is_string($resolvedAttachment['relativePath'] ?? null) && $resolvedAttachment['relativePath'] !== ''
+                            ? $resolvedAttachment['relativePath']
+                            : $this->latestArtifactPath((string) $session['id']),
+                        'attachmentIds' => is_array($resolvedAttachment) ? [$resolvedAttachment['id']] : [],
+                        'attachments' => is_array($resolvedAttachment) ? [[
+                            'attachmentId' => $resolvedAttachment['id'],
+                            'kind' => $resolvedAttachment['kind'],
+                            'relativePath' => $resolvedAttachment['relativePath'],
+                            'rootId' => $resolvedAttachment['rootId'],
+                            'contentHash' => $resolvedAttachment['contentHash'],
+                            'size' => $resolvedAttachment['byteSize'],
+                            'displayName' => $resolvedAttachment['displayName'],
+                        ]] : [],
+                        'uploadAttachmentId' => is_array($resolvedAttachment) && ($resolvedAttachment['kind'] === 'upload' || $resolvedAttachment['kind'] === 'plan_artifact') && ($resolvedAttachment['relativePath'] ?? null) === null
+                            ? $resolvedAttachment['id']
+                            : null,
                         'scope' => $session['scopeSnapshot'] ?? null,
                     ], JSON_UNESCAPED_SLASHES),
                     'turn_id' => $turnId,

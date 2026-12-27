@@ -6,6 +6,6 @@ Options -Indexes
   Header set X-Content-Type-Options "nosniff"
   Header set X-Frame-Options "DENY"
   Header set Referrer-Policy "no-referrer"
-  Header set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  Header set Permissions-Policy "camera=(), microphone=(self), geolocation=()"
   Header set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 </IfModule>

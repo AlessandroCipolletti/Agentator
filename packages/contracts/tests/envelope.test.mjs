@@ -16,6 +16,9 @@ import {
   isSessionQueue,
   isMessageAcceptance,
   PROJECT_FIXTURES,
+  insertTranscriptAtCursor,
+  isAttachmentRecord,
+  isTranscriptionJob,
 } from "../dist/index.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,6 +116,51 @@ test("accepts transcript, queue, and message acceptance shapes", () => {
   assert.equal(isTranscriptPage({ items: [], nextCursor: null, schemaVersion: 1 }), true);
   assert.equal(isSessionQueue({ active: null, pending: [], cancelledUnsent: [], schemaVersion: 1 }), true);
   assert.equal(isMessageAcceptance({ message: { id: "m" }, turn: { id: "t" } }), true);
+});
+
+test("inserts a transcript at the saved cursor and refuses a stale draft revision", () => {
+  const inserted = insertTranscriptAtCursor({
+    draft: "Hello world",
+    transcript: "there",
+    cursorStart: 5,
+    cursorEnd: 5,
+    savedRevision: 2,
+    currentRevision: 2,
+  });
+  assert.equal(inserted.conflict, false);
+  assert.equal(inserted.text, "Hellothere world");
+  const stale = insertTranscriptAtCursor({
+    draft: "Hello world!",
+    transcript: "there",
+    cursorStart: 5,
+    cursorEnd: 5,
+    savedRevision: 2,
+    currentRevision: 3,
+  });
+  assert.equal(stale.conflict, true);
+  assert.equal(stale.text, "Hello world!");
+  const appended = insertTranscriptAtCursor({
+    draft: "Hello world!",
+    transcript: "there",
+    cursorStart: 5,
+    cursorEnd: 5,
+    savedRevision: 2,
+    currentRevision: 3,
+    mode: "append",
+  });
+  assert.equal(appended.text, "Hello world! there");
+  assert.equal(isAttachmentRecord({
+    id: "a",
+    displayName: "notes.md",
+    byteSize: 4,
+    schemaVersion: 1,
+  }), true);
+  assert.equal(isTranscriptionJob({
+    id: "j",
+    status: "queued",
+    sentToAgent: false,
+    schemaVersion: 1,
+  }), true);
 });
 
 test("rejects an envelope without a request id", () => {

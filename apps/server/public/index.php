@@ -19,6 +19,9 @@ $app = new App($config, $root . '/migrations');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 
+$_SERVER['agentator_files'] = $_FILES;
+$_SERVER['agentator_post'] = $_POST;
+
 try {
     $result = $app->handle($method, $uri, Headers::fromServer($_SERVER), null, $_SERVER);
 } catch (Throwable) {

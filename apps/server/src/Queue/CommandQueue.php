@@ -9,8 +9,8 @@ use PDO;
 
 final class CommandQueue
 {
-    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview'];
-    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo'];
+    public const ALLOWED_TYPES = ['inventory.refresh', 'fixture.echo', 'workspace.create_folder', 'workspace.clone_repo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'attachment.list', 'attachment.preview'];
+    public const EXECUTABLE_TYPES = ['inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo', 'attachment.list', 'attachment.preview'];
     public const NATIVE_TURN_TYPES = ['session.turn', 'workflow.prompt'];
     public const LEASE_SECONDS = 30;
 
@@ -62,13 +62,14 @@ final class CommandQueue
                  (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
                   fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
                  VALUES
-                 (:id, :type, :worker_id, NULL, :payload, NULL, :sequence, :status, :dedup_key, NULL, NULL,
+                 (:id, :type, :worker_id, :session_id, :payload, NULL, :sequence, :status, :dedup_key, NULL, NULL,
                   0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insert->execute([
                 'id' => $id,
                 'type' => $type,
                 'worker_id' => $workerRowId,
+                'session_id' => isset($payload['sessionId']) && is_string($payload['sessionId']) ? $payload['sessionId'] : null,
                 'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
                 'sequence' => $sequence,
                 'status' => 'queued',
@@ -98,7 +99,7 @@ final class CommandQueue
                 "SELECT * FROM commands
                  WHERE worker_id = :worker_id
                    AND status = 'queued'
-                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo')
+                   AND type IN ('inventory.refresh', 'fixture.echo', 'session.turn', 'workflow.prompt', 'workflow.discover', 'workflow.preview', 'workspace.create_folder', 'workspace.clone_repo', 'attachment.list', 'attachment.preview')
                    AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
                  ORDER BY sequence ASC
                  LIMIT 40

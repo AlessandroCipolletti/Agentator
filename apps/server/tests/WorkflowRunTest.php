@@ -49,7 +49,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0022_pwa_web_push', 'workflow dispatch migration applied');
+expect($migrator->currentVersion() === '20261227_0023_attachments_transcriptions', 'workflow dispatch migration applied');
 $runMigration = (string) file_get_contents($root . '/migrations/20261226_0013_workflow_runs.sql');
 expect(!str_contains(strtolower($runMigration), 'insert into workflow_'), 'run migration inserts zero workflow rows');
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name IN ('Auto Plan', 'Example only')")->fetchColumn() === 0, 'fresh migrate still has no seeded workflow definitions');

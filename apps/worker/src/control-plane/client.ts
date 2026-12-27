@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { classifyFailure, nextSafeRetryDelayMs } from "../retry/classify.js";
 
 export type WorkerClientOptions = {
@@ -53,6 +53,44 @@ export class ControlPlaneClient {
 
   async artifacts(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.post("/api/v1/worker/artifacts", body);
+  }
+
+  async downloadAttachment(id: string): Promise<{ bytes: Buffer; hash: string; size: number }> {
+    const response = await fetch(new URL(`/api/v1/worker/attachments/${id}`, this.options.baseUrl), {
+      headers: this.headers(false),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) {
+      throw new Error(`Attachment download failed (${response.status})`);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const computed = createHash("sha256").update(bytes).digest("hex");
+    const header = (response.headers.get("X-Content-SHA256") ?? "").replace(/^sha256:/, "");
+    const size = Number(response.headers.get("X-Content-Size") ?? bytes.length);
+    if ((header !== "" && header !== computed) || size !== bytes.length) {
+      throw new Error("attachment_mismatch");
+    }
+    return { bytes, hash: computed, size: bytes.length };
+  }
+
+  async markTranscriptionRunning(id: string): Promise<Record<string, unknown>> {
+    return this.post(`/api/v1/worker/transcriptions/${id}/running`, {});
+  }
+
+  async publishAttachmentList(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/attachment-list", body);
+  }
+
+  async claimTranscription(): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/transcriptions/claim", {});
+  }
+
+  async completeTranscription(id: string, transcript: string): Promise<Record<string, unknown>> {
+    return this.post(`/api/v1/worker/transcriptions/${id}/complete`, { transcript });
+  }
+
+  async failTranscription(id: string, reason: string): Promise<Record<string, unknown>> {
+    return this.post(`/api/v1/worker/transcriptions/${id}/fail`, { reason });
   }
 
   private async get(path: string, retrySafe = false): Promise<Record<string, unknown>> {

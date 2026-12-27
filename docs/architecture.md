@@ -81,7 +81,7 @@ Step 28 extends credential metadata with failover policy, confirmed-reset retry,
 
 Created through Step 29: push_subscriptions and notification_preferences.
 
-Still later: attachments.
+Step 30 adds private authenticated uploads, worker-verified plan previews, and local Whisper dictation. Files stay under `PRIVATE_STORAGE_PATH` outside `public/`. PHP never globs the Mac filesystem. Audio is transcribed on the Mac and is not sent to the coding agent by default.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

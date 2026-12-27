@@ -19,6 +19,10 @@ final class JsonResponse
         foreach ($result->cookies as $cookie) {
             header('Set-Cookie: ' . $cookie, false);
         }
+        if ($result->binary !== null) {
+            echo $result->binary;
+            return;
+        }
         echo json_encode($result->payload, JSON_UNESCAPED_SLASHES);
     }
 }

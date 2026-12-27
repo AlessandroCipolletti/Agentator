@@ -36,6 +36,10 @@ import {
   isWorkflowRunRecord,
   isWorkflowRunPage,
   isWorkflowVersionRecord,
+  isAttachmentRecord,
+  isAttachmentListing,
+  isTranscriptionJob,
+  isStorageLimits,
   type AuthDevicesData,
   type AuthSessionData,
   type CapabilityCatalogue,
@@ -64,6 +68,10 @@ import {
   type WorkflowValidateResult,
   type WorkflowRunRecord,
   type WorkflowVersionRecord,
+  type AttachmentRecord,
+  type AttachmentListing,
+  type TranscriptionJob,
+  type StorageLimits,
 } from "@agentator/contracts";
 
 let csrfToken: string | null = null;
@@ -534,6 +542,97 @@ export async function insertPausedWorkflowRun(
   body: { expectedRevision: number; text: string; clientMessageId: string },
 ): Promise<WorkflowRunRecord> {
   return mutateJson(`/api/v1/workflow-runs/${id}/insert`, body, isWorkflowRunRecord);
+}
+
+export async function uploadAttachment(
+  sessionId: string,
+  file: File,
+  onProgress?: (ratio: number) => void,
+): Promise<AttachmentRecord> {
+  const body = new FormData();
+  body.set("sessionId", sessionId);
+  body.set("file", file);
+  const headers: Record<string, string> = {
+    [IDEMPOTENCY_HEADER]: crypto.randomUUID(),
+  };
+  if (csrfToken) headers[CSRF_HEADER] = csrfToken;
+  const payload = await new Promise<unknown>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", "/api/v1/attachments");
+    request.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) {
+      request.setRequestHeader(name, value);
+    }
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    };
+    request.onload = () => {
+      try {
+        resolve(JSON.parse(request.responseText));
+      } catch {
+        reject(new Error("Upload failed"));
+      }
+    };
+    request.onerror = () => reject(new Error("Upload failed"));
+    request.send(body);
+  });
+  if (!isApiEnvelope(payload) || !payload.ok || !isAttachmentRecord(payload.data)) {
+    const message = isApiEnvelope(payload) && !payload.ok ? payload.error.message : "Upload failed";
+    throw new Error(message);
+  }
+  return payload.data;
+}
+
+export async function fetchAttachment(id: string): Promise<AttachmentRecord> {
+  const response = await fetch(`/api/v1/attachments/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isAttachmentRecord);
+}
+
+export async function deleteAttachment(id: string): Promise<AttachmentRecord> {
+  return mutateJson(`/api/v1/attachments/${id}`, {}, isAttachmentRecord, "DELETE");
+}
+
+export async function attachLocalFile(body: Record<string, unknown>): Promise<AttachmentRecord> {
+  return mutateJson("/api/v1/attachments/local", body, isAttachmentRecord);
+}
+
+export async function requestLocalFileList(sessionId: string): Promise<Record<string, unknown>> {
+  return mutateJson("/api/v1/attachments/local-list", { sessionId }, (value): value is Record<string, unknown> => !!value && typeof value === "object");
+}
+
+export async function fetchLocalFileList(sessionId: string): Promise<AttachmentListing> {
+  const response = await fetch(`/api/v1/attachments/local-list?sessionId=${encodeURIComponent(sessionId)}`, { credentials: "include" });
+  return parseEnvelope(response, isAttachmentListing);
+}
+
+export async function requestAttachmentPreview(id: string): Promise<Record<string, unknown>> {
+  return mutateJson(`/api/v1/attachments/${id}/preview`, {}, (value): value is Record<string, unknown> => !!value && typeof value === "object");
+}
+
+export async function createTranscription(body: Record<string, unknown>): Promise<TranscriptionJob> {
+  return mutateJson("/api/v1/transcriptions", body, isTranscriptionJob);
+}
+
+export async function fetchTranscription(id: string): Promise<TranscriptionJob> {
+  const response = await fetch(`/api/v1/transcriptions/${id}`, { credentials: "include" });
+  return parseEnvelope(response, isTranscriptionJob);
+}
+
+export async function cancelTranscription(id: string): Promise<TranscriptionJob> {
+  return mutateJson(`/api/v1/transcriptions/${id}/cancel`, {}, isTranscriptionJob);
+}
+
+export async function retryTranscription(id: string): Promise<TranscriptionJob> {
+  return mutateJson(`/api/v1/transcriptions/${id}/retry`, {}, isTranscriptionJob);
+}
+
+export async function fetchStorageLimits(): Promise<StorageLimits> {
+  const response = await fetch("/api/v1/storage-limits", { credentials: "include" });
+  return parseEnvelope(response, isStorageLimits);
+}
+
+export async function patchStorageLimits(body: Record<string, unknown>): Promise<StorageLimits> {
+  return mutateJson("/api/v1/storage-limits", body, isStorageLimits, "PATCH");
 }
 
 async function mutate(path: string, body: Record<string, unknown>, method = "POST"): Promise<void> {

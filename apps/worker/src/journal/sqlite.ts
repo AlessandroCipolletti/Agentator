@@ -111,6 +111,16 @@ export class WorkerJournal {
         budget_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS attachment_receipts (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        hash TEXT,
+        size INTEGER,
+        staging_path TEXT,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
     for (const statement of [
       "ALTER TABLE pending_interactions ADD COLUMN app_session_id TEXT NOT NULL DEFAULT ''",
@@ -678,6 +688,30 @@ export class WorkerJournal {
     } catch {
       return null;
     }
+  }
+
+  recordAttachmentReceipt(receipt: {
+    id: string;
+    kind: string;
+    attachmentId: string;
+    hash?: string | null;
+    size?: number | null;
+    stagingPath?: string | null;
+    status: string;
+  }): void {
+    this.db.prepare(
+      `INSERT INTO attachment_receipts (id, kind, attachment_id, hash, size, staging_path, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      receipt.id,
+      receipt.kind,
+      receipt.attachmentId,
+      receipt.hash ?? null,
+      receipt.size ?? null,
+      receipt.stagingPath ?? null,
+      receipt.status,
+      new Date().toISOString(),
+    );
   }
 
   close(): void {

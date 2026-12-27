@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { loadWorkerConfig, loadWorkerEnv } from "./config/index.js";
 import { ControlPlaneClient } from "./control-plane/client.js";
 import { nextPollDelayMs } from "./control-plane/poll.js";
@@ -18,6 +19,9 @@ import { scanWorkspace } from "./workspace/inventory.js";
 import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
 import { placePlanInDirectory, previewWorkspaceFile } from "./workspace/plans.js";
+import { listAttachableFiles } from "./workspace/list-files.js";
+import { stageBytes } from "./workspace/staging.js";
+import { describeSpeech, transcribeLocal } from "./speech/index.js";
 import { abortGitGuard, beginGitGuard, commandHasUnackedLocalEdits, finishGitGuard, reconcileLostReceipts, reconcileOrphanLocks, type GitGuard } from "./git/index.js";
 import { parseScopeSnapshot, resolveSessionScope } from "./provider/scope-guard.js";
 import { remoteSha } from "./git/baseline.js";
@@ -243,6 +247,9 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
               await running;
             }
           }
+        }
+        if (inFlight.size === 0) {
+          await runQueuedTranscription(client, journal, config.agentDataDir);
         }
         if (inFlight.size > 0) idle = false;
         failures = 0;
@@ -716,6 +723,7 @@ async function runCommand(options: {
         workspaceRoot: options.workspaceRoot,
         agentDataDir: options.agentDataDir,
         journal: options.journal,
+        downloadAttachment: (id) => options.client.downloadAttachment(id),
         cancelled: () => options.cancelledTurns.has(turnId) || options.stopping?.() === true,
         renew: async () => {
           try {
@@ -806,6 +814,10 @@ async function runCommand(options: {
     executed = executeDiscoverCommand(options.workspaceRoot, options.command.payload ?? {}, options.command.id);
   } else if (options.command.type === "workflow.preview") {
     executed = executePreviewCommand(options.workspaceRoot, options.command.payload ?? {}, options.command.id);
+  } else if (options.command.type === "attachment.list") {
+    executed = await executeAttachmentList(options);
+  } else if (options.command.type === "attachment.preview") {
+    executed = await executeAttachmentPreview(options);
   } else if (options.command.type === "workspace.create_folder" || options.command.type === "workspace.clone_repo") {
     executed = executeWorkspaceCommand({
       type: options.command.type,
@@ -1272,6 +1284,189 @@ async function runFixtureWait(options: {
 
 function isNativeTurn(type: string): boolean {
   return type === "session.turn" || type === "workflow.prompt";
+}
+
+function scopeRoots(payload: Record<string, unknown>): Array<{ folderId: string; relativePath: string }> {
+  const snapshot = payload.scopeSnapshot;
+  if (!snapshot || typeof snapshot !== "object") return [];
+  const roots = (snapshot as Record<string, unknown>).roots;
+  if (!Array.isArray(roots)) return [];
+  return roots.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.folderId !== "string" || typeof record.relativePath !== "string") return [];
+    return [{ folderId: record.folderId, relativePath: record.relativePath }];
+  });
+}
+
+async function executeAttachmentList(options: {
+  command: ClaimedCommand;
+  client: ControlPlaneClient;
+  workspaceRoot: string;
+}): Promise<{ status: string; result: Record<string, unknown>; receipt: Record<string, unknown> }> {
+  try {
+    const sessionId = typeof options.command.payload.sessionId === "string" ? options.command.payload.sessionId : "";
+    const files = listAttachableFiles({
+      workspaceRoot: options.workspaceRoot,
+      roots: scopeRoots(options.command.payload ?? {}),
+    });
+    await options.client.publishAttachmentList({ sessionId, files });
+    return {
+      status: "succeeded",
+      result: { files: files.length },
+      receipt: { commandId: options.command.id, executed: true, files: files.length },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "list_failed";
+    return {
+      status: "failed",
+      result: { error: reason, terminal: "failed", retryable: false },
+      receipt: { commandId: options.command.id, executed: false, reason },
+    };
+  }
+}
+
+async function executeAttachmentPreview(options: {
+  command: ClaimedCommand;
+  client: ControlPlaneClient;
+  journal: WorkerJournal;
+  workspaceRoot: string;
+  agentDataDir: string;
+}): Promise<{ status: string; result: Record<string, unknown>; receipt: Record<string, unknown> }> {
+  try {
+    const payload = options.command.payload ?? {};
+    const attachmentId = typeof payload.attachmentId === "string" ? payload.attachmentId : "";
+    const expectedHash = typeof payload.contentHash === "string" ? payload.contentHash : "";
+    const expectedSize = typeof payload.byteSize === "number" ? payload.byteSize : 0;
+    let preview;
+    if (typeof payload.relativePath === "string" && payload.relativePath !== "") {
+      preview = previewWorkspaceFile({
+        workspaceRoot: options.workspaceRoot,
+        relativePath: payload.relativePath,
+        expectedHash,
+      });
+      const roots = scopeRoots(payload);
+      if (roots.length > 0) {
+        const allowed = roots.some((root) => payload.relativePath === root.relativePath || String(payload.relativePath).startsWith(`${root.relativePath}/`));
+        if (!allowed) {
+          throw new Error("out_of_scope");
+        }
+      }
+    } else {
+      const downloaded = await options.client.downloadAttachment(attachmentId);
+      const staged = stageBytes({
+        agentDataDir: options.agentDataDir,
+        id: attachmentId,
+        bytes: downloaded.bytes,
+        expectedHash,
+        expectedSize,
+      });
+      options.journal.recordAttachmentReceipt({
+        id: `${options.command.id}:preview-download`,
+        kind: "download",
+        attachmentId,
+        hash: staged.hash,
+        size: staged.size,
+        stagingPath: staged.path,
+        status: "staged",
+      });
+      const text = downloaded.bytes.toString("utf8");
+      if (text.includes("<script") || text.toLowerCase().includes("<html")) {
+        throw new Error("untrusted_html");
+      }
+      preview = {
+        relativePath: typeof payload.displayName === "string" ? payload.displayName : attachmentId,
+        contentHash: `sha256:${staged.hash}`,
+        size: staged.size,
+        preview: text.slice(0, 24000),
+        previewTruncated: text.length > 24000,
+      };
+    }
+    await options.client.artifacts({
+      attachmentId,
+      contentHash: preview.contentHash,
+      size: preview.size,
+      preview: preview.preview,
+      previewTruncated: preview.previewTruncated,
+    });
+    return {
+      status: "succeeded",
+      result: preview,
+      receipt: { commandId: options.command.id, executed: true, size: preview.size },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "preview_failed";
+    return {
+      status: "failed",
+      result: { error: reason, terminal: "failed", retryable: false },
+      receipt: { commandId: options.command.id, executed: false, reason },
+    };
+  }
+}
+
+async function runQueuedTranscription(
+  client: ControlPlaneClient,
+  journal: WorkerJournal,
+  agentDataDir: string,
+): Promise<void> {
+  const claimed = await client.claimTranscription();
+  const job = claimed.job && typeof claimed.job === "object" ? claimed.job as Record<string, unknown> : null;
+  if (!job || typeof job.id !== "string" || typeof job.audioAttachmentId !== "string") {
+    return;
+  }
+  const workDir = join(agentDataDir, "transcriptions", job.id);
+  try {
+    journal.recordAttachmentReceipt({
+      id: `${job.id}:start`,
+      kind: "transcription_start",
+      attachmentId: job.audioAttachmentId,
+      status: "running",
+    });
+    await client.markTranscriptionRunning(job.id);
+    const downloaded = await client.downloadAttachment(job.audioAttachmentId);
+    const staged = stageBytes({
+      agentDataDir,
+      id: job.audioAttachmentId,
+      bytes: downloaded.bytes,
+      expectedHash: downloaded.hash,
+      expectedSize: downloaded.size,
+    });
+    journal.recordAttachmentReceipt({
+      id: `${job.id}:download`,
+      kind: "download",
+      attachmentId: job.audioAttachmentId,
+      hash: staged.hash,
+      size: staged.size,
+      stagingPath: staged.path,
+      status: "staged",
+    });
+    const transcript = transcribeLocal({
+      audioPath: staged.path,
+      language: typeof job.language === "string" ? job.language : "auto",
+      workDir,
+    });
+    await client.completeTranscription(job.id, transcript);
+    journal.recordAttachmentReceipt({
+      id: `${job.id}:complete`,
+      kind: "transcription_complete",
+      attachmentId: job.audioAttachmentId,
+      status: "succeeded",
+    });
+    try {
+      unlinkSync(staged.path);
+      journal.recordAttachmentReceipt({
+        id: `${job.id}:audio-deleted`,
+        kind: "audio_deletion",
+        attachmentId: job.audioAttachmentId,
+        status: "deleted",
+      });
+    } catch {
+      // retention may keep the staged copy
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "transcription_failed";
+    await client.failTranscription(job.id, `${describeSpeech()} ${reason}`.slice(0, 191));
+  }
 }
 
 function executePreviewCommand(

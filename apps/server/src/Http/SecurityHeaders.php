@@ -18,7 +18,7 @@ final class SecurityHeaders
             'Referrer-Policy' => 'no-referrer',
             'Cache-Control' => 'no-store',
             'Content-Security-Policy' => "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+            'Permissions-Policy' => 'camera=(), microphone=(self), geolocation=()',
         ];
         if (Cookies::requestIsHttps($server)) {
             $headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
@@ -35,7 +35,7 @@ final class SecurityHeaders
             'X-Frame-Options' => 'DENY',
             'Referrer-Policy' => 'no-referrer',
             'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+            'Permissions-Policy' => 'camera=(), microphone=(self), geolocation=()',
         ];
         if (Cookies::requestIsHttps($server)) {
             $headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';

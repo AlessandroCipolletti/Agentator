@@ -1044,6 +1044,115 @@ export function encodeComposerSelection(selection: ComposerSelection): string {
   return selection.kind === "native" ? `native:${selection.mode}` : `workflow:${selection.definitionId}:${selection.version}`;
 }
 
+export type AttachmentRecord = {
+  id: string;
+  kind: string;
+  displayName: string;
+  byteSize: number;
+  contentHash: string;
+  mimeType: string;
+  sessionId: string;
+  rootId: string | null;
+  relativePath: string | null;
+  retentionStatus: string;
+  preview: string | null;
+  previewTruncated: boolean;
+  revision: number;
+  schemaVersion: number;
+};
+
+export type AttachmentListing = {
+  sessionId: string;
+  files: Array<{
+    rootId: string;
+    relativePath: string;
+    displayName: string;
+    byteSize: number;
+    contentHash: string;
+  }>;
+  revision: number;
+  schemaVersion: number;
+};
+
+export type TranscriptionJob = {
+  id: string;
+  sessionId: string;
+  audioAttachmentId: string;
+  draftRevision: number;
+  cursorStart: number;
+  cursorEnd: number;
+  language: string;
+  status: string;
+  transcript: string | null;
+  error: string | null;
+  revision: number;
+  sentToAgent: boolean;
+  schemaVersion: number;
+};
+
+export type StorageLimits = {
+  maxFileBytes: number;
+  maxAudioBytes: number;
+  maxAudioSeconds: number;
+  maxAttachmentsPerSession: number;
+  retentionHours: number;
+  retainAudio: boolean;
+  revision: number;
+  hostUploadMaxBytes?: number;
+  hostPostMaxBytes?: number;
+  attachmentCount?: number;
+  queuedTranscriptions?: number;
+  schemaVersion: number;
+};
+
+export function isAttachmentRecord(value: unknown): value is AttachmentRecord {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.displayName === "string" && typeof data.byteSize === "number" && data.schemaVersion === SCHEMA_VERSION;
+}
+
+export function isAttachmentListing(value: unknown): value is AttachmentListing {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.sessionId === "string" && Array.isArray(data.files) && data.schemaVersion === SCHEMA_VERSION;
+}
+
+export function isTranscriptionJob(value: unknown): value is TranscriptionJob {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.status === "string" && data.sentToAgent === false && data.schemaVersion === SCHEMA_VERSION;
+}
+
+export function isStorageLimits(value: unknown): value is StorageLimits {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.maxFileBytes === "number" && typeof data.revision === "number" && data.schemaVersion === SCHEMA_VERSION;
+}
+
+export function insertTranscriptAtCursor(options: {
+  draft: string;
+  transcript: string;
+  cursorStart: number;
+  cursorEnd: number;
+  savedRevision: number;
+  currentRevision: number;
+  mode?: "insert" | "append";
+}): { text: string; conflict: boolean } {
+  if (options.savedRevision !== options.currentRevision && options.mode !== "insert" && options.mode !== "append") {
+    return { text: options.draft, conflict: true };
+  }
+  if (options.mode === "append") {
+    const spacer = options.draft === "" || options.draft.endsWith(" ") || options.draft.endsWith("\n") ? "" : " ";
+    return { text: `${options.draft}${spacer}${options.transcript}`, conflict: false };
+  }
+  const start = Math.max(0, Math.min(options.cursorStart, options.draft.length));
+  const end = Math.max(start, Math.min(options.cursorEnd, options.draft.length));
+  return {
+    text: `${options.draft.slice(0, start)}${options.transcript}${options.draft.slice(end)}`,
+    conflict: false,
+  };
+}
+
 export function decodeComposerSelection(value: string): ComposerSelection | null {
   if (value.startsWith("native:")) {
     const mode = value.slice("native:".length);

@@ -45,6 +45,7 @@ import {
   insertPausedWorkflowRun,
 } from "../../api/client";
 import { InteractionCards } from "../interactions";
+import { ComposerAttach } from "./ComposerAttach";
 import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../workflows";
 
 const DRAFT_PREFIX = "agentator.draft.";
@@ -74,6 +75,9 @@ export function SessionPage() {
   const [runDetail, setRunDetail] = useState<WorkflowRunRecord | null>(null);
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [attachmentId, setAttachmentId] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [modelId, setModelId] = useState("grok-4.7");
   const [mode, setMode] = useState("agent");
   const [modeChoice, setModeChoice] = useState("native:agent");
@@ -448,13 +452,14 @@ export function SessionPage() {
       selection: { kind: "native", mode: nextMode },
       model: { id: nextModel, speed: "standard" },
       catalogueRevision: catalogue?.revision,
-      attachmentIds: [],
+      attachmentIds: attachmentId ? [attachmentId] : [],
       clientMessageId,
     };
     try {
       const fresh = await fetchConversation(session.id);
       await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
       setDraft("");
+      setAttachmentId(null);
       localStorage.removeItem(draftKey(session.id));
       setPendingKey(null);
       setPendingClientId(null);
@@ -468,6 +473,7 @@ export function SessionPage() {
         if (status === 409) {
           await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
           setDraft("");
+          setAttachmentId(null);
           localStorage.removeItem(draftKey(session.id));
           setPendingKey(null);
           setPendingClientId(null);
@@ -514,13 +520,14 @@ export function SessionPage() {
       },
       model: { id: modelId, speed: "standard" },
       catalogueRevision: catalogue?.revision,
-      attachmentIds: [],
+      attachmentIds: attachmentId ? [attachmentId] : [],
       clientMessageId,
     };
     try {
       const fresh = await fetchConversation(session.id);
       await sendMessage(session.id, { ...payload, expectedSessionRevision: fresh.revision }, key);
       setDraft("");
+      setAttachmentId(null);
       localStorage.removeItem(draftKey(session.id));
       setPendingKey(null);
       setPendingClientId(null);
@@ -1354,9 +1361,11 @@ export function SessionPage() {
             <label>
               Prompt
               <textarea
+                ref={textareaRef}
                 value={draft}
                 onChange={(event) => {
                   setDraft(event.target.value);
+                  setDraftRevision((current) => current + 1);
                   localStorage.setItem(draftKey(session.id), event.target.value);
                 }}
                 onKeyDown={(event) => {
@@ -1484,12 +1493,19 @@ export function SessionPage() {
               >
                 {sending ? "Sending…" : "Send"}
               </button>
-              <button type="button" disabled title="Attachments arrive later">
-                Attach
-              </button>
-              <button type="button" disabled title="Dictation arrives later">
-                Dictate
-              </button>
+              <ComposerAttach
+                session={session}
+                draft={draft}
+                setDraft={(value) => {
+                  setDraft(value);
+                  localStorage.setItem(draftKey(session.id), value);
+                }}
+                draftRevision={draftRevision}
+                bumpDraftRevision={() => setDraftRevision((current) => current + 1)}
+                textareaRef={textareaRef}
+                disabled={session.archivedAt !== null}
+                onAttachmentChange={setAttachmentId}
+              />
               <button type="button" onClick={() => void mutateControl("pause")}>
                 Pause
               </button>

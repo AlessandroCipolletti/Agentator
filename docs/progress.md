@@ -4030,3 +4030,137 @@ No new migration. Keep `20261227_0022_pwa_web_push`. If the worker is stopped, `
 
 Wait for the owner. Do not start Step 30 until the owner requests it.
 
+## Step 30 — Private uploads, plan previews and local voice transcription
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: authenticated private multipart upload and download, worker-authorized attachment download, local workspace attach via worker inventory metadata, bounded plan preview with hash verification, Settings storage limits, MediaRecorder dictation controls, local Whisper transcription on the Mac, draft-cursor insertion, offline queued transcription, and transient audio deletion.  
+Out of scope and not started: Step 31 knowledge extension.
+
+PASS here means the Step 30 application exit gate was met by API, worker, unit, and source checks. Actual local Whisper ran on this Mac. Desktop and iPhone UI journeys, including a real five-minute microphone recording, were not run.
+
+### What landed
+
+- Migration `20261227_0023_attachments_transcriptions` adds `storage_limits`, `attachments`, `attachment_listings`, and `transcription_jobs`. Foreign keys do not cascade-delete execution history. Raw audio is not stored in MySQL.
+- `POST /api/v1/attachments` requires the owner browser session, CSRF/Origin, and an Idempotency-Key. Files are stored under `PRIVATE_STORAGE_PATH/attachments/{opaque key}` outside `public/`. Display names are sanitized and never used as storage paths.
+- `GET /api/v1/attachments/:id` returns authorized metadata. `?download=1` returns the bytes with a safe `Content-Disposition`. Unauthenticated upload and download return 401. No public file URL exists.
+- Worker download `GET /api/v1/worker/attachments/:id` requires worker auth and an authorized job. The worker verifies SHA-256 and size, then stages the file under `AGENT_DATA_DIR/staging`.
+- Composer attach can upload a file or pick an existing workspace file from worker listing metadata. PHP never globs the Mac filesystem. Plan preview is bounded text posted through `POST /api/v1/worker/artifacts`. Stale hashes and out-of-scope refs are rejected.
+- Dictation uses MediaRecorder with supported MIME detection, timer, cancel, permission-denied guidance, and an iPhone background-suspend warning. Audio is uploaded privately and queued for local Whisper. It is not sent to the coding agent.
+- Local transcription uses `/opt/homebrew/bin/ffmpeg` 9.1 and Homebrew Whisper `20250625` with model `tiny`. Italian, English, and automatic language detection are supported. A missing binary or model is a visible setup error. No paid speech API is called.
+- Transcript insertion uses the saved cursor and draft revision. A newer draft prompts insert or append. The user reviews and sends. Offline jobs stay queued and the UI offers keyboard dictation.
+- Settings expose max file bytes, max audio bytes/seconds, attachment count, retention hours, and retain-audio. Default audio bound is 600 seconds. Host PHP currently caps a file at 2 MiB.
+
+### Commands and results
+
+- `php apps/server/bin/migrate.php` applied `20261227_0023_attachments_transcriptions`.
+- `php -l` on the edited PHP files: no syntax errors.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0.
+- Contracts tests: 18 passed, including saved-cursor insertion and stale draft-revision conflict.
+- Web tests: 20 passed, including composer attach, plan preview, and dictation source checks without auto-submit.
+- Worker tests: 84 passed, including private staging hash mismatch, secret-skipping listing, actual local Whisper on generated Italian and English clips, and actual local Whisper on a generated 310-second clip.
+- PHP AttachmentTest passed upload/download, SHA-256, idempotent replay, traversal, null-byte, overlong, executable, HTML, archive, oversize, unauthenticated 401, no public URL, A22 command payload, worker authorized download, offline queued transcription, cancel, audio deletion, and storage limits.
+- Smoke, auth e2e, worker e2e, turns, waiting, acceptance, and secret scan passed.
+- Authenticated HTTP checks on `127.0.0.1:8200`: health 200, login 200, upload 200, authorized download, traversal/executable/archive 400, storage limits with `maxAudioSeconds` at least 300, live worker transcription of a generated English clip, saved cursor preserved, `sentToAgent` false.
+- Schema is `20261227_0023_attachments_transcriptions` (`schema_meta` 23). Auto Plan count is 0.
+- PHP 8200 health 200. Fixture worker restarted at epoch 68.
+
+### A22 / A23
+
+| Item | Result | Evidence |
+|---|---|---|
+| A22 upload plus generated `.plan.md` | PASS | Authenticated upload stored a `.plan.md` plan artifact. Send accepted that owned attachment. The command payload carried the attachment id and did not inflate the prompt with file bytes. Wrong-scope local refs and stale preview hashes were rejected. |
+| A23 dictation longer than five minutes | PASS for local Mac transcription; device recording not run | Local Whisper transcribed a generated 310-second clip. Contracts insert the transcript at the saved cursor and refuse a stale draft revision. Live worker transcription kept `cursorStart` 4 and did not auto-submit. Browser and iPhone five-minute microphone capture were not run. |
+
+### Limitations
+
+- Desktop and iPhone upload/microphone UI checks were not run. Physical iPhone checks remain owner-run.
+- A23 browser/iPhone recording longer than five minutes was not run. The Mac proof used a generated clip longer than five minutes.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M. Five-minute compressed audio must stay under that host cap unless the host limits are raised.
+- Native transport still attaches one file. More than one required attachment fails `attachment_unsupported`.
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+
+### Migration
+
+Apply `20261227_0023_attachments_transcriptions`. Keep `PRIVATE_STORAGE_PATH` outside `public/`. The down migration drops the Step 30 tables and restores schema version 22.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload and microphone
+- Desktop MediaRecorder five-minute capture in a real browser
+- Production HTTPS host
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 31 until the owner requests it.
+
+## Step 30 control pass — Private uploads, plan previews and local voice transcription
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: remaining Step 30 gaps after the first implementation receipt. Uploads now validate MIME type and host PHP caps. Downloads are served as `application/octet-stream`. Local attach rejects a changed listing hash. Transcription claims stay on the session worker, can be marked running, and can be retried after failure. Settings expose a storage diagnostic summary. Composer shows upload progress, dictation language, and retry. Unused staging/retained files older than the retention bound are purged only when they are not referenced.  
+Out of scope and not started: Step 31 knowledge extension.
+
+PASS here means the Step 30 application exit gate remains met by API, worker, unit, and source checks after the control-pass fixes. Actual local Whisper ran on this Mac. Desktop and iPhone UI journeys, including a real five-minute microphone recording, were not run.
+
+### What landed
+
+- Upload rejects empty files, HTML MIME types, missing CSRF, and a foreign Origin.
+- Download `Content-Type` is `application/octet-stream` so uploaded text is not rendered as HTML.
+- Local attach verifies hash and size against the stored worker listing when a listing exists.
+- Worker download recomputes SHA-256 and fails on hash or size mismatch.
+- Transcription claim joins the session worker. Another worker cannot claim the job. The worker marks the job running before decode.
+- Failed transcription can be retried while the private audio file remains. Cancel still leaves the draft unchanged.
+- Settings `GET /storage-limits` includes host upload/post caps, stored attachment count, and queued transcriptions.
+- Composer exposes Auto/Italian/English, upload progress, and retry. The mobile composer textarea is taller for long dictation.
+- Transient audio deletion writes a change-cursor row. Retention purge skips active message, command, and transcription references.
+
+### Commands and results
+
+- `php -l` on the edited PHP files: no syntax errors.
+- `php apps/server/tests/AttachmentTest.php` all PASS, including CSRF, Origin, empty upload, MIME, private path, listing hash mismatch, HTML preview rejection, foreign-worker claim, running status, retry, and diagnostic summary.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0.
+- Contracts tests: 18 passed. Web tests: 20 passed. Worker tests: 84 passed, including actual local Whisper on Italian, English, and a generated 310-second clip.
+- Authenticated HTTP checks on `127.0.0.1:8200`: health 200, login 200, upload 200, download as `application/octet-stream`, CSRF 403, HTML MIME 400, diagnostic summary present, live worker transcription succeeded, `sentToAgent` false.
+- Schema is `20261227_0023_attachments_transcriptions` (`schema_meta` 23). Auto Plan count is 0.
+- PHP 8200 health 200. Fixture worker restarted at epoch 69.
+
+### A22 / A23
+
+| Item | Result | Evidence |
+|---|---|---|
+| A22 upload plus generated `.plan.md` | PASS | Upload stored a `.plan.md` plan artifact. Send carried the attachment id without inflating the prompt. Wrong scope, private path, stale preview hash, and changed listing hash were rejected. Worker downloaded the authorized job file. |
+| A23 dictation longer than five minutes | PASS for local Mac transcription; device recording not run | Local Whisper transcribed a generated 310-second clip. Transcript insertion uses the saved cursor and refuses a stale draft revision. Live worker transcription kept the saved cursor and did not auto-submit. Browser and iPhone five-minute microphone capture were not run. |
+
+### Limitations
+
+- Desktop and iPhone upload/microphone UI checks were not run. Physical iPhone checks remain owner-run.
+- A23 browser/iPhone recording longer than five minutes was not run.
+- Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M.
+- Native transport still attaches one file.
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+
+### Migration
+
+No new migration. Keep `20261227_0023_attachments_transcriptions`.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload and microphone
+- Desktop MediaRecorder five-minute capture in a real browser
+- Production HTTPS host
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 31 until the owner requests it.
+

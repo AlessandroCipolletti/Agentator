@@ -52,7 +52,7 @@ export function attachmentRefsFromPayload(payload: Record<string, unknown>): Att
     }
     const record = item as Record<string, unknown>;
     if (typeof record.relativePath !== "string" || record.relativePath === "") {
-      throw new Error("attachment_unresolved");
+      continue;
     }
     refs.push({
       rootId: typeof record.rootId === "string" ? record.rootId : undefined,

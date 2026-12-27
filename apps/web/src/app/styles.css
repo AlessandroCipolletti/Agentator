@@ -399,6 +399,10 @@ select {
     padding-bottom: 8px;
   }
 
+  .composer textarea {
+    min-height: 180px;
+  }
+
   .device-list,
   .workflow-list,
   .transcript-item,

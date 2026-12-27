@@ -212,3 +212,38 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(css, /max-width:\s*799px/);
   assert.match(css, /padding:\s*10px 40px 10px 12px/);
 });
+
+test("composer attachment, plan preview, and dictation controls exist without auto-submit", async () => {
+  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const attach = await readFile(resolve(root, "src/features/sessions/ComposerAttach.tsx"), "utf8");
+  const settings = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
+  const limits = await readFile(resolve(root, "src/features/settings/StorageLimitsPanel.tsx"), "utf8");
+  const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
+  assert.match(session, /ComposerAttach/);
+  assert.match(session, /attachmentIds: attachmentId \? \[attachmentId\] : \[\]/);
+  assert.equal(session.includes("Attachments arrive later"), false);
+  assert.equal(session.includes("Dictation arrives later"), false);
+  assert.match(attach, /MediaRecorder/);
+  assert.match(attach, /isTypeSupported/);
+  assert.match(attach, /getUserMedia/);
+  assert.match(attach, /Cancel recording/);
+  assert.match(attach, /iPhone may suspend recording/);
+  assert.match(attach, /Keyboard dictation is available/);
+  assert.match(attach, /insertTranscriptAtCursor/);
+  assert.match(attach, /Review and edit it before sending/);
+  assert.match(attach, /Preview plan/);
+  assert.match(attach, /Attach local file/);
+  assert.match(attach, /Dictation language/);
+  assert.match(attach, /Retry transcription/);
+  assert.match(attach, /Upload progress/);
+  assert.equal(attach.includes("sendMessage"), false);
+  assert.match(settings, /StorageLimitsPanel/);
+  assert.match(limits, /Max audio seconds/);
+  assert.match(limits, /Retain recordings after transcription/);
+  assert.match(limits, /Diagnostic summary/);
+  assert.match(client, /\/api\/v1\/attachments/);
+  assert.match(client, /FormData/);
+  assert.match(client, /XMLHttpRequest/);
+  assert.match(client, /\/api\/v1\/transcriptions/);
+  assert.match(client, /\/retry/);
+});
