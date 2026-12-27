@@ -284,6 +284,7 @@ Re-run on 2026-12-27 with Grok Build CLI `2.0.21` (`87734434fd21`, public `1.0.1
 | `tests/e2e/grok-step10.mjs` | Native `9326ebb4-fa92-4ff8-93cc-9a9f90604c3e`. Plan `grok-4.7`/`plan`, artifact `plans/workspace/native-2aaa5bbf.plan.md`, Agent `grok-4.6` `STEP10_AGENT_OK`, folder create and clone. Plan review abandoned. |
 | `tests/e2e/grok-step11.mjs` | Session `e0f33452-9290-4208-9561-d09a4a0858b3`. Question `31fbb829-4a0f-4dc6-9671-3074b6c57fc7` acknowledged. Concurrent wait continued. Permission deny left `step11-deny.txt` absent. Plan review abandoned. |
 | Control-pass plan approve | Native `e288c3bd-fa3c-4793-a779-07abc8445254`. Plan `grok-4.7`/`plan`, artifact `plans/workspace/native-cb349b2d.plan.md`. Plan review `1327991e-3bf0-46bf-b351-14e8b7df054d` approved. Permission `73a5b6ba-502b-46f4-b676-e2d4a56d8cae` denied. `hello.txt` unchanged. Same session replied `STEP34_AGENT_OK`. |
+| Combined 32–34 confine re-check | Session `d0b02cee-08bd-4a4a-910c-984224ccab16`. Alias, read-only write, worker data, unrelated home, and Keychains `DENIED`. Child network `PY_NET_OK`. |
 
 Still unproven or not run after Step 34: live paid quota exhaustion, production host, iPhone Plan answers, iPhone dictation, and real Home Screen push.
 

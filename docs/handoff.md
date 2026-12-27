@@ -150,4 +150,4 @@ These checks were not performed by the agent. Record the result yourself. Until 
 
 Step 31 is NOT APPLICABLE. Steps 01–30 and 32–33 previously recorded PASS. Step 34 is BLOCKED.
 
-Last authorized commit before this step: `16fbd90`. The owner authorized the Step 34 commit. Push was not authorized.
+Last authorized commit before this pass: `8733f92`. The owner authorized the combined Steps 32–34 control-pass commit. Push was not authorized.

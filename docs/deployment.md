@@ -191,7 +191,7 @@ Host constraints:
 
 Owner package: `docs/handoff.md`. Filled acceptance matrix: `docs/acceptance-report.md`.
 
-Local host re-check on 2026-12-27: PHP 8200 health 200, document-root probes 404, schema 24, Auto Plan 0. Control pass re-checked live mutations, profile resources, and an API offline queue. Production PHP, MySQL, HTTPS, document root, cron, and iPhone push remain **not run**. Local checks do not clear those items.
+Local host re-check on 2026-12-27: PHP 8200 health 200, document-root probes 404, schema 24, Auto Plan 0. Control pass re-checked live mutations, profile resources, and an API offline queue. The combined Steps 32–34 control pass re-ran the full suite, restore drill, and diagnostics. Production PHP, MySQL, HTTPS, document root, cron, and iPhone push remain **not run**. Local checks do not clear those items.
 
 ## Uploads and local dictation
 

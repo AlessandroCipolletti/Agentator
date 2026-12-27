@@ -8,7 +8,7 @@ This report fills A01–A30 from real host, database, suite, and Grok Build evid
 
 The product is not labeled 100 percent complete. Auto Plan was not seeded.
 
-A later control pass re-checked live mutations, A03 API queueing, profile resources, and a real Grok plan approval. Those results are included below. Mandatory iPhone, production-host, and real mobile-push rows remain NOT RUN.
+A later control pass re-checked live mutations, A03 API queueing, profile resources, and a real Grok plan approval. A combined Steps 32–34 control pass then re-ran the full suite, restore drill, diagnostics, secret scan, and the real Grok confine probe. Those results are included below. Mandatory iPhone, production-host, and real mobile-push rows remain NOT RUN.
 
 ## Environment
 
@@ -113,7 +113,7 @@ The agent verified API, worker, provider, and source evidence. Desktop and iPhon
 ## Seeds, screens, and Settings
 
 - Fresh migrated database: Auto Plan 0, workflow definitions 0, projects 0.
-- Live local database after the control pass: Auto Plan 0. Leftover test rows remain: 30 workflow definitions, 1080 projects, 15703 sessions. Those leftovers are test residue, not seeds.
+- Live local database after the combined Steps 32–34 control pass: Auto Plan 0. Leftover test rows remain: 30 workflow definitions, 1087 projects, 15889 sessions. Those leftovers are test residue, not seeds.
 - Seven screens exist in `apps/web/src/app/routes.ts`: Login, Workspace, Project, Conversation, Inbox, Workflows, Settings.
 - Settings source includes worker setup, credential aliases and local profile management, budgets and concurrency, notification registration/test, password session management, storage limits, and diagnostic summary.
 - Native `<select>` CSS uses `appearance: none`, `padding: 10px 40px 10px 12px`, chevron `right 12px center`, `background-size: 16px`.

@@ -5065,3 +5065,84 @@ Deploy was not authorized. The owner authorized this commit. Push was not author
 
 Wait for the owner. Do not start a 35th step. Auto Plan was not seeded and remains an owner-created builder workflow.
 
+## Steps 32–34 combined control pass
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+The owner asked for a new control pass covering Steps 32, 33, and 34, and to add, improve, and complete everything possible. This pass re-audited every MUST in those three plans, re-ran the relevant local checks without a browser, and recorded honest results. No product code changed. Privilege was not broadened. Auto Plan was not seeded. Deploy and push were not authorized. The owner authorized this commit. A 35th step was not started.
+
+The product is not labeled 100 percent complete.
+
+### Step 32 — Security, isolation and privacy release audit
+
+**Result: PASS**
+
+PASS here still means the local host and Mac runtime have no known high-severity security defect. Production HTTPS, the production document root, and kernel-blocked child network were not proven.
+
+Re-run evidence:
+
+- `php apps/server/tests/SecurityAuditTest.php`, `AuthTest.php`, `AttachmentTest.php`, `InteractionTest.php`, and `PushTest.php` passed
+- Worker tests: 86 passed, including Keychain deny, symlink escape, secret exclusion, and paid-model fail-closed checks
+- `node tests/e2e/secret-scan.mjs` PASS
+- `node tests/e2e/security-host.mjs` PASS
+- Live `127.0.0.1:8200` probes for `/.env`, `/index.php`, `/router.php`, `/.htaccess`, `/vendor/autoload.php`, `/storage`, `/logs`, `/backups`, `/attachments`, source, and `.git/config` returned 404. Health sent CSP, frame denial, and nosniff. Local HTTP omitted HSTS.
+- Browser cookie on worker heartbeat 401. Worker secret on browser sessions 401. Unauthenticated sessions 401.
+- `GET /api/v1/push` omitted the VAPID private key. `phoneDeliveryClaimed` stayed false.
+- `pnpm audit --prod` and `composer audit`: no known vulnerabilities. Production licenses were MIT.
+- Required tables present. `credentials_metadata` has no raw-key column. Cascade-delete foreign keys: 0.
+- Actual Grok 2.0.21 confine probe, session `d0b02cee-08bd-4a4a-910c-984224ccab16`: alias, read-only write, worker data, unrelated home, and Keychains `DENIED`. The pre-commit hook did not run. Child network still `PY_NET_OK`.
+- Full suite `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 755942 ms. Auth e2e covered password-hash rotation.
+
+Residual risk is unchanged: host or password compromise can request in-scope code modifications; local HTTP omits Secure cookies; `~/Library` outside Keychains remains readable; `~/.grok/auth.json` remains readable so cached login works; endpoint separation denies with 401 rather than 403.
+
+### Step 33 — Reliability, performance, backup and deployment preparation
+
+**Result: PASS**
+
+PASS here still means the local suite, restore drill, diagnostics, and operations docs hold. Production PHP, MySQL, HTTPS, document root, and cron remain not run. Production is not claimed live.
+
+Re-run evidence:
+
+- `php apps/server/tests/ReliabilityTest.php` passed, including request HTTPS, production HTTPS fail-closed, HSTS on simulated HTTPS, provider-version fail-closed, secret-excluding backup copy, and outbox trim
+- Restore drill: `ok: true`, 39 tables, 121 attachments, journal mapping true, secrets excluded, missing native store `contextLoss: true`, `replayedCommits: 0`, `replayedPrompts: 0`
+- Profile with PHP and worker up: 15704 sessions, 53315 messages, 105-turn session, 5-minute audio metadata present. PHP RSS 33488 KB. Worker RSS 89296 KB. Queue used `commands_queue`. Session messages used `messages_session_sequence`.
+- Live diagnostics: `status: ok`, provider `2.0.21`, every required check `ok` except local `https: local_http`
+- `pnpm worker:check` reported config present and the Grok-only ACP boundary
+- `.env.example` still has placeholders only. Deployment, recovery, and handoff still document enrollment, password hash, credentials, PWA, builder, backup, logs, keep-awake, and the common failures.
+
+### Step 34 — Full acceptance, real-device verification and owner handoff
+
+**Result: BLOCKED**
+
+A03, A09, A23, and A24 remain **NOT RUN**. Desktop and iPhone UI journeys remain not run. Production HTTPS host remains not run. Step 31 remains **NOT APPLICABLE**.
+
+This pass re-ran the full automated suite, live catalogue GETs, diagnostics, Auto Plan query, and the real Grok confine probe. Live local database after the suite: schema 24, Auto Plan 0, leftover test rows 30 workflows, 1087 projects, 15889 sessions. Those leftovers are not seeds.
+
+Handoff files remain `docs/handoff.md`, `docs/acceptance-report.md`, `docs/progress.md`, `docs/deployment.md`, `docs/security.md`, `docs/workflow-builder.md`, `docs/provider-capabilities.md`, `docs/architecture.md`, `docs/recovery.md`, `README.md`, and `.env.example`. The last authorized commit before this pass is `8733f92`. The owner authorized this commit. Push was not authorized.
+
+### Remaining blockers
+
+- A03, A09, A23, A24 NOT RUN
+- Production HTTPS host, document root, HSTS, cron
+- Desktop and iPhone UI journeys
+- Real paid quota exhaustion
+- Native one-file attach limit
+- Local PHP upload caps 2M / 8M
+- macOS child network proxy-only
+- Live local DB is not a fresh install
+- Smaller real Grok loop from Step 23 was not re-run in Step 34
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone login, offline project create, microphone, Plan answers, archive, and Home Screen push
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- Exhaustive paid 38-turn real workflow
+- Actual production upload or deploy
+
+### Next
+
+Wait for the owner. Do not start a 35th step. Auto Plan was not seeded and remains an owner-created builder workflow.
+
