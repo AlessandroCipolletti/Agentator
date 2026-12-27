@@ -1,6 +1,6 @@
 # Workflow builder
 
-Workflows are user-created, database-backed programs of sequential blocks. There are zero preinstalled custom workflow definitions. Auto Plan is not a built-in workflow, seed record, reserved mode, hardcoded prompt chain, or special execution path. The owner will create Auto Plan through the generic builder after the editor exists. Tests may create temporary definitions. Production starts empty.
+Workflows are user-created, database-backed programs of sequential blocks. There are zero preinstalled custom workflow definitions. Open **Workflows**, create a definition, validate it, then publish an immutable version. Production starts empty. Auto Plan is not a built-in workflow, seed record, reserved mode, hardcoded prompt chain, or special execution path. The owner will create Auto Plan through the generic builder after the editor exists. Tests may create temporary definitions. Production starts empty.
 
 Step 15 stores and validates definitions. Step 16 adds the Workflows editor and composer custom modes. Step 17 makes the server the authority for validation, adds reviewed import/export, and adds dry-run preview. Step 18 adds the durable interpreter and run creation. Step 19 resolves prompt templates and dispatches one native turn at a time. Step 20 adds run progress, pause, resume, cancel, approval inbox rows, and pinned-version isolation. Step 21 discovers generated plan files. Step 22 executes nested loops and conditions. Step 23 completes the nested builder forms, unknown-count preview, and in-progress queue.
 

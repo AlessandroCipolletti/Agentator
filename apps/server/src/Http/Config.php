@@ -91,4 +91,11 @@ final class Config
     {
         return max(1024, (int) ($this->get('JSON_BODY_MAX_BYTES', '65536') ?? '65536'));
     }
+
+    public function with(string $key, string $value): self
+    {
+        $values = $this->values;
+        $values[$key] = $value;
+        return new self($values);
+    }
 }

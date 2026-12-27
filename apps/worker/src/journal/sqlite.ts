@@ -714,6 +714,22 @@ export class WorkerJournal {
     );
   }
 
+  activeStagingPaths(): string[] {
+    const rows = this.db.prepare(
+      `SELECT attachment_id, staging_path, status, created_at
+       FROM attachment_receipts
+       WHERE staging_path IS NOT NULL
+       ORDER BY created_at ASC`,
+    ).all() as Array<{ attachment_id: string; staging_path: string; status: string }>;
+    const latest = new Map<string, { path: string; status: string }>();
+    for (const row of rows) {
+      latest.set(row.attachment_id, { path: row.staging_path, status: row.status });
+    }
+    return [...latest.values()]
+      .filter((item) => item.status === "staged" && item.path)
+      .map((item) => item.path);
+  }
+
   close(): void {
     this.db.close();
   }

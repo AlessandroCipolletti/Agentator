@@ -160,6 +160,20 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(credentials, /Cross-account quota aggregation stays blocked/);
   assert.equal(credentials.includes("type=\"password\""), false);
   assert.match(settingsPage, /CredentialsPanel/);
+  assert.match(settingsPage, /DiagnosticSummary/);
+  const diagnostics = await readFile(resolve(root, "src/features/settings/DiagnosticSummary.tsx"), "utf8");
+  assert.match(diagnostics, /configuration/);
+  assert.match(diagnostics, /https/);
+  assert.match(diagnostics, /enrollment/);
+  assert.match(diagnostics, /inventory/);
+  assert.match(diagnostics, /scope/);
+  assert.match(diagnostics, /capabilities/);
+  assert.match(diagnostics, /provider/);
+  assert.match(diagnostics, /Provider version/);
+  assert.match(diagnostics, /billing/);
+  assert.match(diagnostics, /models/);
+  assert.match(diagnostics, /migrations/);
+  assert.match(diagnostics, /push/);
 });
 
 test("shell encodes reduced motion, skip link, and loading states", async () => {

@@ -13,6 +13,7 @@ final class CapabilityCatalogue
     public const DEFAULT_MODEL = 'grok-4.7';
     public const DEFAULT_MODE = 'agent';
     public const DEFAULT_SPEED = 'standard';
+    public const PINNED_PROVIDER_VERSION = '2.0.21';
     public const MODELS = ['grok-4.7', 'grok-4.6'];
     public const TEST_MODELS = ['fixture'];
     public const MODES = ['agent', 'plan'];
@@ -28,6 +29,7 @@ final class CapabilityCatalogue
         return [
             'revision' => self::REVISION,
             'source' => 'pinned-allowlist-steps-01-03',
+            'providerVersion' => self::PINNED_PROVIDER_VERSION,
             'defaultModel' => self::DEFAULT_MODEL,
             'defaultMode' => self::DEFAULT_MODE,
             'defaultSpeed' => self::DEFAULT_SPEED,
@@ -211,7 +213,10 @@ final class CapabilityCatalogue
         if ($modes === []) {
             $modes = $pinned['modes'];
         }
-        return [
+        $providerVersion = isset($snapshot['providerVersion']) && is_string($snapshot['providerVersion'])
+            ? substr(trim($snapshot['providerVersion']), 0, 32)
+            : '';
+        $clean = [
             'revision' => max(1, $revision),
             'source' => isset($snapshot['source']) && is_string($snapshot['source'])
                 ? substr($snapshot['source'], 0, 80)
@@ -226,5 +231,9 @@ final class CapabilityCatalogue
             'limitations' => $pinned['limitations'],
             'schemaVersion' => 1,
         ];
+        if ($providerVersion === self::PINNED_PROVIDER_VERSION) {
+            $clean['providerVersion'] = $providerVersion;
+        }
+        return $clean;
     }
 }

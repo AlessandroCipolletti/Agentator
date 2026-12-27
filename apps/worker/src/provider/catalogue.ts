@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL, type NativeMode } from "./types.js";
+import { DEFAULT_MODEL, PINNED_GROK_VERSION, type NativeMode } from "./types.js";
 
 export const CATALOGUE_REVISION = 1;
 export const VERIFIED_MODELS = ["grok-4.7", "grok-4.6"] as const;
@@ -15,6 +15,7 @@ export type CatalogueModel = {
 export type CapabilitySnapshot = {
   revision: number;
   source: string;
+  providerVersion: string;
   defaultModel: string;
   defaultMode: NativeMode;
   defaultSpeed: string;
@@ -30,6 +31,7 @@ export function pinnedCatalogue(): CapabilitySnapshot {
   return {
     revision: CATALOGUE_REVISION,
     source: "pinned-allowlist-steps-01-03",
+    providerVersion: PINNED_GROK_VERSION,
     defaultModel: DEFAULT_MODEL,
     defaultMode: "agent",
     defaultSpeed: "standard",

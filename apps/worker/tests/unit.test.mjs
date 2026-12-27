@@ -18,6 +18,10 @@ import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPla
 import { pinnedCatalogue, validateLocalSelection } from "../dist/provider/catalogue.js";
 import { resolveScopedPath } from "../dist/workspace/scope.js";
 import { parseScopeSnapshot, resolveSessionScope } from "../dist/provider/scope-guard.js";
+import { workerLog } from "../dist/log.js";
+import { cleanupStaleStaging, stageBytes, stagingDir } from "../dist/workspace/staging.js";
+import { createHash } from "node:crypto";
+import { utimesSync } from "node:fs";
 
 test("poll backoff grows while idle or failing", () => {
   assert.equal(nextPollDelayMs({ baseMs: 2500, idle: false, failing: false, failures: 0, random: () => 0 }), 2500);
@@ -309,6 +313,7 @@ test("verified catalogue rejects unknown models, fast speed, and stale revisions
   const catalogue = pinnedCatalogue();
   assert.deepEqual(catalogue.models.map((item) => item.id), ["grok-4.7", "grok-4.6"]);
   assert.equal(catalogue.defaultModel, "grok-4.7");
+  assert.equal(catalogue.providerVersion, "2.0.21");
   assert.equal(catalogue.speedExposed, false);
   assert.equal(validateLocalSelection({ model: "grok-4.6", mode: "plan" }).mode, "plan");
   assert.throws(() => validateLocalSelection({ model: "claude-opus-5", mode: "agent" }), /unsupported_capability/);
@@ -552,6 +557,45 @@ test("workflow attachment refs stay inside the workspace and match hash and size
   assert.equal(validateAttachmentRefs(root, [{ rootId: "repo-a", relativePath: "RepoA/note.txt" }], roots), "RepoA/note.txt");
   assert.throws(() => validateAttachmentRefs(root, [{ rootId: "repo-b", relativePath: "RepoA/note.txt" }], roots));
   assert.throws(() => validateAttachmentRefs(root, [{ rootId: "repo-a", relativePath: "RepoB/note.txt" }], roots));
+});
+
+test("structured worker logs redact secrets and rotate by bound", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-log-"));
+  workerLog(data, "worker_start", { workerId: "fixture", secret: "should-not-appear", message: "token=abc123" });
+  const line = readFileSync(join(data, "logs", "worker.log"), "utf8");
+  assert.equal(line.includes("should-not-appear"), false);
+  assert.equal(line.includes("abc123"), false);
+  assert.match(line, /worker_start/);
+  writeFileSync(join(data, "logs", "worker.log"), `${"x".repeat(1_000_001)}\n`);
+  workerLog(data, "rotate", { workerId: "fixture" });
+  assert.equal(existsSync(join(data, "logs", "worker.log.1")), true);
+});
+
+test("staging cleanup keeps active receipts and deletes only stale unused files", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-stage-"));
+  const bytes = Buffer.from("fixture-bytes");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const active = stageBytes({
+    agentDataDir: data,
+    id: "11111111-1111-4111-8111-111111111111",
+    bytes,
+    expectedHash: hash,
+    expectedSize: bytes.length,
+  });
+  const stale = stageBytes({
+    agentDataDir: data,
+    id: "22222222-2222-4222-8222-222222222222",
+    bytes,
+    expectedHash: hash,
+    expectedSize: bytes.length,
+  });
+  const old = new Date(Date.now() - 90_000_000);
+  utimesSync(stale.path, old, old);
+  const removed = cleanupStaleStaging(data, [active.path], 86_400_000);
+  assert.equal(removed, 1);
+  assert.equal(existsSync(active.path), true);
+  assert.equal(existsSync(stale.path), false);
+  assert.equal(existsSync(stagingDir(data)), true);
 });
 
 test("project sessions do not receive the global workspace root", () => {

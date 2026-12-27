@@ -20,7 +20,8 @@ import { executeWorkspaceCommand } from "./workspace/mutate.js";
 import { discoverFiles, verifyExpectedArtifact } from "./workspace/discover.js";
 import { placePlanInDirectory, previewWorkspaceFile, resolvePlanFolder } from "./workspace/plans.js";
 import { listAttachableFiles } from "./workspace/list-files.js";
-import { stageBytes } from "./workspace/staging.js";
+import { cleanupStaleStaging, stageBytes } from "./workspace/staging.js";
+import { workerLog } from "./log.js";
 import { describeSpeech, transcribeLocal } from "./speech/index.js";
 import { abortGitGuard, beginGitGuard, commandHasUnackedLocalEdits, finishGitGuard, reconcileLostReceipts, reconcileOrphanLocks, type GitGuard } from "./git/index.js";
 import { parseScopeSnapshot, resolveSessionScope } from "./provider/scope-guard.js";
@@ -140,7 +141,9 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     reconcileLostReceipts(journal);
     await recoverOpenDispatches(client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
     reconcileOrphanLocks(journal);
+    cleanupStaleStaging(config.agentDataDir, journal.activeStagingPaths());
     console.log(`worker start: epoch ${epoch}`);
+    workerLog(config.agentDataDir, "worker_start", { epoch, workerId: config.workerId });
     heartbeatTimer = setInterval(() => {
       if (stopping) return;
       void client
@@ -154,7 +157,9 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           void applyCredentialRequests(heartbeat);
         })
         .catch((error: unknown) => {
-          console.error(`heartbeat failed: ${error instanceof Error ? error.message : "unknown"}`);
+          const message = error instanceof Error ? error.message : "unknown";
+          console.error(`heartbeat failed: ${message}`);
+          workerLog(config.agentDataDir, "heartbeat_failed", { message, workerId: config.workerId, epoch });
         });
     }, 4000);
 
@@ -255,7 +260,9 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
         failures = 0;
       } catch (error) {
         failures += 1;
-        console.error(`worker poll failed: ${error instanceof Error ? error.message : "unknown"}`);
+        const message = error instanceof Error ? error.message : "unknown";
+        console.error(`worker poll failed: ${message}`);
+        workerLog(config.agentDataDir, "poll_failed", { message, failures, workerId: config.workerId, epoch });
       }
       if (stopping) break;
       const delay = nextPollDelayMs({
@@ -275,6 +282,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     await flushOutbox(client, journal, epoch);
     journal.setInstallation(config.workerId, epoch, "stopped");
     console.log("worker stop: checkpoint persisted");
+    workerLog(config.agentDataDir, "worker_stop", { epoch, workerId: config.workerId });
   } finally {
     clearInterval(controlTimer);
     if (heartbeatTimer) clearInterval(heartbeatTimer);

@@ -6,14 +6,14 @@ Step 01 started the host checklist. Step 03 finishes it with the access that exi
 
 | Target | Access | Status |
 |---|---|---|
-| Local Mac development environment | Yes | Rechecked 2026-12-25 |
+| Local Mac development environment | Yes | Rechecked 2026-12-27 |
 | Production PHP host | No URL, SSH, or panel access was available | **Not run**. Facts below are not invented. Later deployment remains blocked. |
 | Production MySQL / MariaDB | No | **Not run** |
 | iPhone Web Push | No device test | **Not run**. Outstanding Appendix A gate. |
 
 ## Local Mac PHP (development only)
 
-These facts describe the Mac used for Steps 01 and 03. They are not production-host proof. Rechecked 2026-12-25: PHP 8.5.9, PDO, pdo_mysql, openssl, JSON, mbstring, curl, Composer 2.11.3, no local `mysql`/`mariadb` client, no user crontab, about 1.2 TiB free on `/`.
+These facts describe the Mac used for Steps 01 and 03. They are not production-host proof. Rechecked 2026-12-27: PHP 8.5.9, PDO, pdo_mysql, openssl, JSON, mbstring, curl, Composer 2.11.3, MariaDB 11.8.10 in Docker, no local `mysql`/`mariadb` client, about 1.2 TiB free on `/`.
 
 | Check | Result |
 |---|---|
@@ -89,9 +89,90 @@ Local Mac checks do not clear those items.
 - `pnpm lint && pnpm typecheck && pnpm test && pnpm build` is the CI-friendly check
 - Production still needs a static Vite upload plus PHP. Docker is not required on the production host.
 - Local credential setup is CLI-only: `pnpm credentials:add -- <alias>`, `pnpm credentials:list`, `pnpm credentials:replace -- <alias>`, and `pnpm credentials:remove -- <alias>`. Hidden input is used for add and replace. A localhost setup view was not built. Secrets stay in the macOS Keychain, or in a private `0600` file when `AGENTATOR_CREDENTIAL_STORE=file`.
-- Apply migration `20261227_0023_attachments_transcriptions` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI. Policy PATCH may enable permitted failover and confirmed-reset retry. It cannot upload secrets or authorize cross-account aggregation.
+- Apply migration `20261227_0024_reliability_indexes` before starting the worker. The worker publishes non-secret profile metadata through `POST /api/v1/worker/credential-status`. Remote Settings can queue a local add/replace/remove request through `POST /api/v1/credentials/manage-request`; the worker acknowledges it and the owner completes the secret operation with the CLI. Policy PATCH may enable permitted failover and confirmed-reset retry. It cannot upload secrets or authorize cross-account aggregation.
 
 Backup guidance: dump MySQL/MariaDB and copy private attachments before schema changes. Keep dumps outside the public document root. Do not store provider keys in backups.
+
+## Step 33 operations
+
+Development:
+
+- `pnpm install`
+- `composer install --working-dir=apps/server`
+- Copy `.env.example` to a private `.env`. Never commit secrets.
+- `docker compose up -d`
+- `pnpm db:migrate`
+- `pnpm dev:server`
+- `pnpm dev:web`
+- `pnpm worker:start` after enrollment
+
+Test:
+
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build`
+- `pnpm profile` records queue, session, interaction, worker, workflow, change-cursor, long-transcript, and 5-minute audio metadata timings, plus PHP and worker CPU/memory samples
+- `pnpm restore:drill` restores into a separate fixture database and never overwrites the live schema
+
+Password:
+
+- Generate `APP_PASSWORD_HASH` with `php apps/server/bin/hash-password.php`
+- Keep the hash only in private `.env`
+- Changing the hash revokes existing browser sessions
+
+Worker enrollment and credentials:
+
+- `pnpm worker:enroll` prints the worker id and secret once
+- Put `WORKER_ID` and `WORKER_SECRET_REF` in private worker env
+- Add local profiles with `pnpm credentials:add -- <alias>`
+- The remote Settings page never accepts a raw key
+
+PWA:
+
+- Serve the built SPA, `manifest.webmanifest`, `/sw.js`, and icons from the HTTPS origin
+- iPhone Home Screen install and push remain owner-run
+
+Workflow builder:
+
+- See `docs/workflow-builder.md`
+- Production starts with zero custom workflows
+
+Backup and restore:
+
+- `php apps/server/bin/backup.php /absolute/private/backup-dir`
+- Set `AGENT_DATA_DIR` so the same command copies `journal.sqlite`. Set `GROK_HOME` or leave the default `~/.grok` so the native store is copied.
+- Backups skip `auth.json`, worker secrets, `.env`, and private key files. Re-provision those secrets after a restore.
+- `php apps/server/bin/restore.php /absolute/private/backup-dir` restores MySQL and attachments, then copies the journal and native store back when those directories are configured.
+- If the native store is missing, the restore output discloses context loss. Start a fresh session handoff. Do not replay commits or prompts.
+- Terminal notification outbox rows older than 7 days are trimmed, and at most 1000 terminal outbox rows are kept. Pending and retry rows stay.
+
+Logs:
+
+- Server logs: `PRIVATE_STORAGE_PATH/logs/app.log`
+- Worker logs: `AGENT_DATA_DIR/logs/worker.log`
+- Both redact secrets, keep a request or worker correlation field, and rotate at 1 MB with three retained files
+
+Production upload:
+
+- Build the SPA with `pnpm build:web` on a machine that has Node
+- Upload `apps/web/dist` as static files
+- Upload `apps/server` PHP, `vendor/`, and migrations outside or beside the public document root according to the host layout
+- Point the document root at `apps/server/public` or copy that public tree
+- Keep `.env`, private storage, logs, and backups outside the document root
+- Apply migrations only after a backup
+- Confirm HTTPS, rewrite routing, and that `/.env`, `/logs`, `/backups`, and `/storage` return 404
+- Docker is not required on the production host
+- Do not deploy without owner authorization
+
+Mac keep-awake:
+
+- Use `caffeinate` or another supported sleep inhibitor during long runs
+- Sleep/wake recovery is not guaranteed
+- Restart the worker manually after sleep or Ctrl+C
+
+Host constraints:
+
+- Recheck PHP, PDO MySQL, openssl, JSON, mbstring, upload limits, and MariaDB locally
+- Production PHP, MySQL, HTTPS, document root, cron, and outbound push remain unverified until host access exists
+- If the host cannot meet required PHP, security, or push, record the exact limitation and do not claim production is ready
 
 ## PWA and Web Push
 
@@ -106,7 +187,7 @@ Backup guidance: dump MySQL/MariaDB and copy private attachments before schema c
 
 ## Uploads and local dictation
 
-- Apply migration `20261227_0023_attachments_transcriptions`. Keep `PRIVATE_STORAGE_PATH` outside `public/`.
+- Apply migration `20261227_0024_reliability_indexes`. Keep `PRIVATE_STORAGE_PATH` outside `public/`.
 - Local PHP `upload_max_filesize` is 2M and `post_max_size` is 8M. Settings cannot raise a file above that host cap.
 - Five-minute compressed recordings must stay under the host upload cap. Raise the PHP limits on a host before promising larger audio.
 - The Mac worker needs `/opt/homebrew/bin/ffmpeg` and `/opt/homebrew/bin/whisper`. The default local model is `tiny`. The first transcription may download that model into `~/.cache/whisper` with owner awareness. Do not configure a paid external speech API.

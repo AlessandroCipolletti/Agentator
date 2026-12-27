@@ -87,6 +87,21 @@ export type HealthData = {
   config: "ok" | "invalid";
 };
 
+export type DiagnosticsData = {
+  status: "ok" | "degraded";
+  checks: Record<string, string>;
+  failed: string[];
+  https: boolean;
+  migration: string | null;
+  worker: Record<string, unknown> | null;
+  inventory: Record<string, unknown> | null;
+  models: string[];
+  billing: Array<Record<string, unknown>>;
+  push: { vapidConfigured: boolean; phoneDeliveryClaimed: boolean };
+  providerVersion: string | null;
+  schemaVersion: number;
+};
+
 export type AuthSession = {
   id: string;
   deviceAlias: string;
@@ -246,6 +261,25 @@ export function isHealthData(value: unknown): value is HealthData {
     health.schemaVersion === SCHEMA_VERSION &&
     (health.database === "reachable" || health.database === "unreachable") &&
     (health.config === "ok" || health.config === "invalid")
+  );
+}
+
+export function isDiagnosticsData(value: unknown): value is DiagnosticsData {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  const checks = data.checks;
+  return (
+    (data.status === "ok" || data.status === "degraded") &&
+    !!checks &&
+    typeof checks === "object" &&
+    Array.isArray(data.failed) &&
+    typeof data.https === "boolean" &&
+    Array.isArray(data.models) &&
+    Array.isArray(data.billing) &&
+    !!data.push &&
+    typeof data.push === "object" &&
+    (data.providerVersion === null || typeof data.providerVersion === "string") &&
+    data.schemaVersion === SCHEMA_VERSION
   );
 }
 

@@ -39,6 +39,7 @@ use Agentator\Server\Workflow\WorkflowService;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
 use Agentator\Server\Workspace\WorkspaceCommand;
+use Agentator\Server\Http\DiagnosticsService;
 
 final class App
 {
@@ -210,7 +211,7 @@ final class App
                 }
             }
 
-            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server, $attachments, $transcriptions, $limits, $upload);
+            $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server, $attachments, $transcriptions, $limits, $upload, $pdo, $migrator);
             if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
@@ -653,6 +654,8 @@ final class App
         TranscriptionService $transcriptions,
         StorageLimits $limits,
         ?array $upload,
+        \PDO $pdo,
+        Migrator $migrator,
     ): ApiResult {
         if ($method === 'GET' && $path === '/api/v1/auth/session') {
             $csrf = $sessions->csrfToken($session);
@@ -673,6 +676,24 @@ final class App
                 Envelope::success([
                     'devices' => $sessions->listActive((string) $session['id']),
                 ], $requestId),
+                200,
+                $requestId,
+            );
+        }
+
+        if ($method === 'GET' && $path === '/api/v1/diagnostics') {
+            $diagnostics = new DiagnosticsService(
+                $this->config,
+                $pdo,
+                $migrator,
+                $workers,
+                $inventory,
+                $capabilities,
+                $credentials,
+                $push,
+            );
+            return new ApiResult(
+                Envelope::success($diagnostics->snapshot($server), $requestId),
                 200,
                 $requestId,
             );

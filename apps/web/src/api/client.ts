@@ -10,6 +10,7 @@ import {
   isCredentialsData,
   isChangesData,
   isFolderPage,
+  isDiagnosticsData,
   isHealthData,
   isInboxPage,
   isInteractionPage,
@@ -48,6 +49,7 @@ import {
   type CredentialsData,
   type ChangesData,
   type FolderInventoryItem,
+  type DiagnosticsData,
   type HealthData,
   type CursorPage,
   type InboxItem,
@@ -119,6 +121,11 @@ async function parseEnvelope<T>(response: Response, guard: (value: unknown) => v
 export async function fetchHealth(): Promise<HealthData> {
   const response = await fetch("/api/v1/health", { credentials: "include" });
   return parseEnvelope(response, isHealthData);
+}
+
+export async function fetchDiagnostics(): Promise<DiagnosticsData> {
+  const response = await fetch("/api/v1/diagnostics", { credentials: "include" });
+  return parseEnvelope(response, isDiagnosticsData);
 }
 
 export async function fetchSession(): Promise<AuthSessionData> {

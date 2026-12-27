@@ -58,6 +58,7 @@ Step 07 stores projects, project roots, and session scope snapshots. A project s
 - Mutations require the `Idempotency-Key` header. Conflicting writes require `expectedRevision` in the JSON body.
 - Lists use cursor pagination `{items, nextCursor, schemaVersion}`.
 - Browser and worker auth middleware are separate. Health and login are the public endpoints. Other browser routes need a valid session cookie. Worker routes need an enrolled worker secret.
+- Authenticated `GET /api/v1/diagnostics` reports configuration, HTTPS, enrollment, inventory, scope, capabilities, provider version, billing, models, migrations, and push. Public `/api/v1/health` stays a liveness check. HTTPS is taken from the request, not from `APP_URL`.
 - Single-owner checks remain even though there is one owner.
 - Opaque UUIDs, UTC timestamps, versioned InnoDB migrations, parameterized SQL.
 - JSON bodies are capped. Invalid JSON is rejected.
@@ -84,6 +85,8 @@ Created through Step 29: push_subscriptions and notification_preferences.
 Step 30 adds private authenticated uploads, worker-verified plan previews, and local Whisper dictation. Files stay under `PRIVATE_STORAGE_PATH` outside `public/`. PHP never globs the Mac filesystem. Audio is transcribed on the Mac and is not sent to the coding agent by default. Settings expose storage limits, a diagnostic summary, and explicit deletion of unused attachments.
 
 Step 31 is owner-excluded. Git-backed workspace/project memory, pinned master conversations, semantic search, and autonomous delegation are not installed. A new session still starts with a frozen project or workspace scope snapshot, no copied transcript, and no native handle. Native Plan mode writes `.plan.md` files under `plans/<project-name>/` in the approved working directory. Global sessions use `plans/workspace/`. Those files stay on disk as ordinary project files. Agentator does not commit them; the owner commits them by hand.
+
+Step 33 adds reliability, backup, and deployment preparation. Structured server and worker logs keep a correlation id, redact secrets, and rotate at a bounded size. Backup dumps MySQL plus private attachments, the local SQLite journal, and the native store, and skips auth files, worker secrets, and private keys. Restore never replays commits or prompts. If the native store is missing after restore, remote history stays visible and a fresh-session handoff is required. Settings show the diagnostic summary, including provider version. Production upload remains a static Vite build plus PHP. Actual deployment still needs owner authorization.
 
 Planned indexes: queue status/`next_attempt`, session sequence, pending interactions, worker `last_seen`, workflow run lookup. Foreign keys will archive rather than cascade-delete execution history.
 

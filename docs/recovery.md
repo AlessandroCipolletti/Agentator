@@ -48,6 +48,28 @@ Disjoint writable repositories may run in parallel under the cap. Overlapping wr
 
 Keep the Mac awake with a supported sleep inhibitor such as `caffeinate` during long runs. Sleep/wake recovery is not guaranteed beyond supported native introspection. Local file and agent work cannot occur while the Mac is off. Queued work survives. Restart the worker manually after sleep or process death.
 
+## Backup and restore
+
+Dump MySQL and copy private attachments, the worker `journal.sqlite`, and the native Grok store before schema changes or host moves. Keep dumps outside the public document root. Do not store provider keys, worker secrets, `auth.json`, or VAPID private keys in plaintext backups. `backup.php` skips those secret files.
+
+Restore remote MySQL and attachments first, then copy the journal and native store back when `AGENT_DATA_DIR` and `GROK_HOME` are set. Re-provision worker secrets and cached login after restore. If the local journal or native store is missing, keep the remote history and mark session-context loss. Resume is refused with `native_session_unrestorable`. A new session or explicit handoff is required. Restore does not replay Git commits, native prompts, or stale approvals.
+
+## Common failures
+
+| Failure | What stays true | Owner action |
+|---|---|---|
+| Disconnected Mac / worker stopped | Remote queue and history survive. No phantom running native turn is claimed after lease expiry. | Start the worker manually. |
+| Quota exhausted | Session pauses. Queued follow-ups stay queued. | Wait for a confirmed reset or switch an authorized profile. |
+| Expired key / auth failed | Profile health becomes `auth_failed`. No silent fallback. | Replace the local credential. |
+| Unsupported native mode or question | The request fails closed. No invented mode. | Use a verified mode or answer the stored request. |
+| Stale answer | 409. The later callback is not approved. | Recover explicitly. |
+| Missing root | Inventory marks the folder unavailable. Scope stays frozen. | Restore the folder or rebind an idle session. |
+| Dirty repo | Session pauses as `dirty_baseline`. Unrelated files are not staged. | Approve or clean by hand. |
+| Lock | Overlapping writable roots serialize. | Wait or stop the other session. |
+| Bad attachment | Hash, size, type, or path checks fail. | Upload a valid file. |
+| Push disabled | Inbox remains authoritative. | Re-enable notifications if wanted. |
+| Host SSL or DB issue | Health/diagnostics degrade. Mutations fail closed. | Fix the host certificate or database, then retry. |
+
 ## What is not claimed
 
 - Exactly-once provider prompts

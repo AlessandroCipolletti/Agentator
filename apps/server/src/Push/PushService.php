@@ -252,9 +252,13 @@ final class PushService
         PushOutbox::enqueue($this->pdo, $notificationId);
     }
 
+    public const OUTBOX_RETAIN_DAYS = 7;
+    public const OUTBOX_RETAIN_TERMINAL = 1000;
+
     public function tick(int $limit = 8): int
     {
         $this->maybeWorkerOffline();
+        $this->trimOutbox();
         $this->pdo->exec(
             "UPDATE notification_outbox
              SET status = 'inbox_only', result = 'no_subscription', updated_at = UTC_TIMESTAMP()
@@ -424,6 +428,32 @@ final class PushService
             return;
         }
         $this->markOutbox((string) $row['id'], 'failed', $result['result'], (int) $row['attempt'] + 1);
+    }
+
+    public function trimOutbox(): int
+    {
+        $deleted = $this->pdo->exec(
+            "DELETE FROM notification_outbox
+             WHERE status IN ('inbox_only', 'provider_accepted', 'dropped', 'failed')
+               AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL " . self::OUTBOX_RETAIN_DAYS . " DAY)
+             LIMIT 500"
+        );
+        $removed = is_int($deleted) ? $deleted : 0;
+        $terminal = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM notification_outbox
+             WHERE status IN ('inbox_only', 'provider_accepted', 'dropped', 'failed')"
+        )->fetchColumn();
+        if ($terminal > self::OUTBOX_RETAIN_TERMINAL) {
+            $overflow = $terminal - self::OUTBOX_RETAIN_TERMINAL;
+            $trim = $this->pdo->exec(
+                "DELETE FROM notification_outbox
+                 WHERE status IN ('inbox_only', 'provider_accepted', 'dropped', 'failed')
+                 ORDER BY updated_at ASC, id ASC
+                 LIMIT " . max(1, min(500, $overflow))
+            );
+            $removed += is_int($trim) ? $trim : 0;
+        }
+        return $removed;
     }
 
     private function transport(): PushTransport

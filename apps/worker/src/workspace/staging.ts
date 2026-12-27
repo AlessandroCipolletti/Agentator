@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function stagingDir(agentDataDir: string): string {
@@ -35,4 +35,24 @@ export function stageBytes(options: {
 
 export function readStaged(path: string): Buffer {
   return readFileSync(path);
+}
+
+export function cleanupStaleStaging(agentDataDir: string, activePaths: Iterable<string>, maxAgeMs = 86_400_000): number {
+  const dir = stagingDir(agentDataDir);
+  const keep = new Set([...activePaths].filter((path) => path !== ""));
+  const cutoff = Date.now() - maxAgeMs;
+  let removed = 0;
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (keep.has(path)) continue;
+    try {
+      const stat = statSync(path);
+      if (!stat.isFile() || stat.mtimeMs > cutoff) continue;
+      unlinkSync(path);
+      removed += 1;
+    } catch {
+      // a concurrent reader may already have removed the file
+    }
+  }
+  return removed;
 }

@@ -51,7 +51,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0023_attachments_transcriptions', 'acceptance suite uses the attachments transcription schema');
+expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'acceptance suite uses the attachments transcription schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Acceptance test worker', '0.0.0');

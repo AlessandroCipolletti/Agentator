@@ -4543,3 +4543,297 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite 
 
 Wait for the owner. Do not start Step 33 until the owner requests it.
 
+## Step 33 — Reliability, performance, backup and deployment preparation
+
+**Result: PASS**
+
+Date: 2026-12-27
+
+Step 32 remained PASS. This step re-ran fault injection on the final schema, profiled long-run metadata, drilled backup/restore, expanded diagnostics and logs, and documented operations. No deploy, commit, or push was authorized or performed.
+
+### Completed requirements
+
+- Re-ran PHP `RecoveryTest`, `WaitingTest`, and `AcceptanceTest` on schema `20261227_0023_attachments_transcriptions`, then re-ran `tests/e2e/waiting.mjs` and `tests/e2e/acceptance.mjs`. Both e2e commands exited 0. After the Step 33 index migration, the full suite re-ran the same fault-injection coverage on `20261227_0024_reliability_indexes`.
+- Profiled 105-turn metadata, 15172 sessions, 51098 messages, bounded health polling, and query plans. Recorded numbers below. Added `sessions_workspace_activity` after the session-list plan used `sessions_workspace_archive` plus filesort.
+- Change-log retention stayed at 1000 rows. Staging cleanup deletes only stale unused files and keeps active receipts.
+- Restore drill restored 39 MySQL tables and 101 private attachment files into a separate fixture database, then dropped that database. Journal restore kept the native mapping. Missing native store disclosed context loss. Replay counts stayed 0.
+- Authenticated `GET /api/v1/diagnostics` covers configuration, HTTPS, enrollment, inventory, scope, capabilities, billing, models, migrations, and push. Public `/api/v1/health` remains liveness. Settings shows the diagnostic summary.
+- Structured server logs live under `PRIVATE_STORAGE_PATH/logs/app.log`. Worker logs live under `AGENT_DATA_DIR/logs/worker.log`. Both redact secrets and rotate at 1 MB with three retained files.
+- Documented development, test, deployment, enrollment, password, credentials, PWA, builder, recovery, backup, logs, production upload, keep-awake, and common failures.
+- Local host constraints were rechecked. Production host access is still absent.
+- Full lint, typecheck, test, and build passed. Lockfiles, licenses, and vulnerability checks ran. Provider upgrade smoke stayed fail-closed and did not consume a paid turn.
+
+### Commands and results
+
+```
+php apps/server/tests/RecoveryTest.php
+php apps/server/tests/WaitingTest.php
+php apps/server/tests/AcceptanceTest.php
+node tests/e2e/waiting.mjs && node tests/e2e/acceptance.mjs
+php apps/server/bin/backup.php /tmp/agentator-pre-migrate-<ts>
+php apps/server/bin/migrate.php
+php apps/server/bin/profile.php
+php apps/server/bin/restore-drill.php
+php apps/server/tests/ReliabilityTest.php
+pnpm worker:check
+pnpm audit --prod
+composer audit
+pnpm licenses list --prod
+composer licenses
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+- PHP RecoveryTest, WaitingTest, and AcceptanceTest passed on the pre-index schema.
+- `node tests/e2e/waiting.mjs && node tests/e2e/acceptance.mjs` exited 0 in 531467 ms.
+- Backup before migrate failed first on PHP 128M because dump loaded whole tables. Dump/restore now streams JSONL and skips generated columns.
+- `php apps/server/bin/migrate.php` applied `20261227_0024_reliability_indexes`.
+- ReliabilityTest passed, including diagnostics auth, redaction, rotation, backup manifest, context-loss disclosure, and unknown-model fail-closed.
+- Restore drill: `ok: true`, 39 tables, 101 attachments, no count mismatch, `replayedCommits: 0`, `replayedPrompts: 0`, missing native store `contextLoss: true`.
+- Journal restore kept `native-fixture`. After removing the native store, context loss stayed visible and no prompt or commit was replayed.
+- Authenticated diagnostics returned `status: ok` with every required check `ok` except local `https: local_http`. Unauthenticated diagnostics returned 401.
+- `pnpm worker:check` reported config present and the Grok-only ACP boundary.
+- Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- `pnpm audit --prod`: no known vulnerabilities. `composer audit`: no security vulnerability advisories.
+- Production JS licenses were MIT. Composer dependencies were MIT.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 689096 ms. Contracts 18, web 20, worker 86. Smoke, auth e2e, security-host, and secret-scan printed PASS.
+- Production Vite build wrote `dist/assets/index-BmKEFtJl.js` at 455.73 kB.
+
+### Profile numbers
+
+Measured on the local MariaDB fixture after the acceptance data set:
+
+| Query | Rows | Time | Plan |
+|---|---|---|---|
+| Queue claim candidates | 20 | 23.31 ms after index migrate; 4.644 ms before | `commands_queue`, range, 4916 examined |
+| Session messages, 105-turn session, page 50 | 50 | 0.327 ms | `messages_session_sequence`, 105 examined |
+| Pending interactions | 7 | 0.316 ms | `interactions_state_issued` |
+| Worker heartbeat | 5 | 0.277 ms | `workers_heartbeat_at` |
+| Active workflow runs | 0 | 0.276 ms | `workflow_runs_status` |
+| Change cursor page | 200 | 0.300 ms | retained 1000 change rows |
+| Unscoped active session list | 50 | 3.188 ms after index; 22.827 ms before | |
+| Workspace session list | 18 | 0.818 ms before new index | `sessions_workspace_archive` + filesort |
+| Workspace session list after `sessions_workspace_activity` | 18 | plan uses the new index, no filesort | |
+
+- Sessions: 15172. Messages: 51098. Profile session messages: 105.
+- PHP profile memory: 2097152 bytes.
+- Ten local `/api/v1/health` polls: 163.62 ms. PHP built-in server RSS 30560 KB, CPU 4.5% at sample time.
+- Queue examined-row count is historical leftover queued commands from fixtures, not a missing index.
+
+### Health-check fields
+
+Authenticated diagnostics:
+
+- configuration
+- https
+- enrollment
+- inventory
+- scope
+- capabilities
+- billing
+- models
+- migrations
+- push
+
+Public health remains `{status, schemaVersion, database, config}`. Local `APP_ENV=local` records `https: local_http` without claiming production TLS. Production `APP_ENV=production` fails diagnostics when HTTPS is missing. Diagnostics stay degraded when enrollment, inventory, capabilities, billing, models, migrations, or push are missing. Phone delivery is not claimed.
+
+### Documentation
+
+- `docs/deployment.md`
+- `docs/architecture.md`
+- `docs/recovery.md`
+- `docs/workflow-builder.md`
+- `.env.example`
+
+### Host constraints
+
+Rechecked 2026-12-27 on the local Mac: PHP 8.5.9, PDO, pdo_mysql, openssl, JSON, mbstring, curl, Composer 2.11.3, MariaDB 11.8.10 InnoDB, `upload_max_filesize` 2M, `post_max_size` 8M, `memory_limit` 128M, about 1.2 TiB free, no user crontab, outbound `HEAD https://web.push.apple.com` HTTP/2 405 with `apns-id`.
+
+Production PHP, MySQL, HTTPS, document root, rewrite routing, cron, and direct-URL protection remain **not run**. No production URL, SSH, or panel access exists. Local checks do not clear those items. Production is not live.
+
+### A26, A28, A29
+
+| ID | Result | Evidence |
+|---|---|---|
+| A26 | PASS | PHP restart and worker stop/kill fixtures retained queue and pending interactions. No phantom native success. Manual worker restart recovered. After this step, PHP 8200 health returned 200 and the fixture worker started at epoch 75. |
+| A28 | PASS | Unknown upgraded model fails closed with `unsupported_capability`. Catalogue stays pinned to `grok-4.7`/`grok-4.6`. Worker check keeps the ACP boundary. No invented fallback. |
+| A29 | PASS | Restore drill recovered remote MySQL and attachments. Missing native store disclosed context loss. Restore did not replay commits or prompts. |
+
+### Remaining limitations
+
+- Production host, HTTPS, HSTS, document root, and cron were not verified.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone upload, microphone, and Home Screen push (A24) were not run.
+- Native transport still attaches one file.
+- Local PHP upload caps remain 2M / 8M.
+- Fixture runtime is not production Grok proof.
+- macOS child-process network is still proxy-only.
+- `~/.grok/auth.json` remains readable so cached Grok login continues to work.
+- Queue claim still examines leftover queued fixture commands.
+
+### Migration notes
+
+Apply `20261227_0024_reliability_indexes` after backup. The down migration drops `sessions_workspace_activity` and restores schema version 23. Schema is `20261227_0024_reliability_indexes` (`schema_meta` 24). Auto Plan count is 0.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload, microphone, and Home Screen push (A24)
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+- Actual production upload or deploy
+
+### Deploy / commit / push
+
+Deploy was not authorized. Commit was not authorized. Push was not authorized. None of those actions were performed.
+
+### Next
+
+Wait for the owner. Do not start Step 34 until the owner requests it.
+
+## Step 33 control pass — Reliability, performance, backup and deployment preparation
+
+**Result: PASS**
+
+Date: 2026-12-27
+
+The owner asked whether Step 33 was implemented at 100% and in the best way, and to add, improve, and complete everything possible. This control pass re-audited every Step 33 MUST, closed the remaining gaps, and re-verified without a browser. No deploy, commit, or push was authorized or performed. Step 34 was not started.
+
+### Gaps closed
+
+- Diagnostics now take HTTPS from the actual request. `APP_URL=https://...` no longer makes an HTTP request look secure. Production diagnostics fail closed when HTTPS is missing.
+- Authenticated diagnostics and Settings now cover provider version. The worker publishes pinned Grok `2.0.21`. An unknown upgraded version is dropped and fails closed.
+- Backup copy skips `auth.json`, worker secrets, private keys, sockets, fifos, and symlinks. A live backup copied 39 tables, 107 attachment files, 7 journal files, and 12782 native-store files, and left `worker.secret`, `auth.json`, and `daemon.sock` out of the dump.
+- Restore copies the journal and native store back when those directories are configured, then discloses context loss if the native store is still missing.
+- Restore drill now uses a real SQLite journal, restores the native mapping `native-fixture`, and proves secret files are excluded.
+- Terminal notification outbox rows older than 7 days are trimmed, and at most 1000 terminal outbox rows are kept. Pending and retry rows stay.
+- Profile now records long-transcript metadata, 5-minute audio metadata, and PHP/worker CPU and memory.
+- Worker failure logs keep `workerId` and epoch. Worker log rotation is tested.
+- Deployment, architecture, recovery, and `.env.example` now describe schema `20261227_0024_reliability_indexes`, secret-excluding backups, and provider-version diagnostics.
+
+### Commands and results
+
+```
+php apps/server/tests/ReliabilityTest.php
+php apps/server/bin/restore-drill.php
+php apps/server/bin/profile.php
+AGENT_DATA_DIR=... php apps/server/bin/backup.php /tmp/agentator-control-backup-<ts>
+pnpm worker:check
+pnpm audit --prod
+composer audit
+pnpm licenses list --prod
+composer licenses
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+- ReliabilityTest passed, including request HTTPS, production HTTPS fail-closed, HSTS on simulated HTTPS, provider-version fail-closed, secret-excluding backup copy, and outbox trim.
+- Restore drill: `ok: true`, 39 tables, 107 attachments, journal mapping true, secrets excluded, missing native store `contextLoss: true`, `replayedCommits: 0`, `replayedPrompts: 0`.
+- Live `/api/v1/health` returned 200. Local HTTP omitted HSTS. Grok Build CLI remained `2.0.21` (`87734434fd21`, public `1.0.112`).
+- First live backup failed because `~/.grok/agent-host-daemon/daemon.sock` is a socket. Copy now skips non-regular files. The retry succeeded.
+- `pnpm worker:check` reported config present and the Grok-only ACP boundary.
+- `pnpm audit --prod`: no known vulnerabilities. `composer audit`: no security vulnerability advisories. Production JS and Composer licenses were MIT.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exited 0 in 745794 ms. Contracts 18, web 20, worker 86. Smoke, auth e2e, security-host, and secret-scan printed PASS. Worker, turns, waiting, and acceptance e2e exited 0 with the suite.
+- Production Vite build wrote `dist/assets/index-LxHqwwsf.js` at 456.22 kB.
+- After the suite, PHP 8200 health returned 200. The fixture worker started at epoch 76. Authenticated diagnostics returned `status: ok`, `providerVersion: 2.0.21`, and every required check `ok` except local `https: local_http`.
+
+### Profile numbers
+
+Measured on the local MariaDB fixture after the control-pass data set:
+
+| Query | Rows | Time | Plan |
+|---|---|---|---|
+| Queue claim candidates | 20 | 72.488 ms | `commands_queue`, range, 4950 examined |
+| Session messages, 105-turn session, page 50 | 50 | 1.069 ms | `messages_session_sequence`, 105 examined |
+| Long transcript metadata, 105 turns | 105 | 8.661 ms | |
+| Pending interactions | 7 | 0.475 ms | `interactions_state_issued` |
+| Worker heartbeat | 5 | 0.630 ms | `workers_heartbeat_at` |
+| Active workflow runs | 0 | 0.426 ms | `workflow_runs_status` |
+| Change cursor page | 200 | 0.592 ms | |
+| Unscoped active session list | 50 | 4.834 ms | |
+| Audio attachment metadata | 50 | 1.027 ms | table scan of 163 rows |
+| Transcription job metadata | 50 | 0.547 ms | table scan of 59 rows |
+| 5-minute audio metadata join | 1 | 0.461 ms | |
+| Pending outbox | 0 | 0.495 ms | |
+
+- Sessions: 15344. Messages: 51825. Profile session messages: 105. Long-transcript characters: 1724.
+- Audio attachments: 59. Transcription jobs: 59. 5-minute metadata fixture present.
+- PHP profile memory: 2097152 bytes.
+- PHP 8200 sample: RSS 33472 KB, CPU 0.9%. Fixture worker sample: RSS 94896 KB, CPU 0.0%.
+- Queue examined-row count is historical leftover queued commands from fixtures, not a missing index.
+- Audio and transcription tables are small; no new index was required.
+
+### Health-check fields
+
+Authenticated diagnostics:
+
+- configuration
+- https
+- enrollment
+- inventory
+- scope
+- capabilities
+- provider
+- billing
+- models
+- migrations
+- push
+
+Public health remains `{status, schemaVersion, database, config}`. Local `APP_ENV=local` records `https: local_http` without claiming production TLS. Production `APP_ENV=production` fails diagnostics when the request is not HTTPS. Diagnostics stay degraded when enrollment, inventory, capabilities, provider version, billing, models, migrations, or push are missing. Phone delivery is not claimed.
+
+### Documentation
+
+- `docs/deployment.md`
+- `docs/architecture.md`
+- `docs/recovery.md`
+- `docs/workflow-builder.md`
+- `.env.example`
+
+A reader can follow development, test, enrollment, password hash setup, credentials, PWA, builder, backup/restore, logs, keep-awake, production upload, and the listed common failures from those files.
+
+### Host constraints
+
+Rechecked 2026-12-27 on the local Mac: PHP 8.5.9, PDO, pdo_mysql, openssl, JSON, mbstring, curl, Composer 2.11.3, MariaDB 11.8.10 InnoDB. Local HTTP omitted HSTS. Production PHP, MySQL, HTTPS, document root, rewrite routing, cron, and direct-URL protection remain **not run**. No production URL, SSH, or panel access exists. Local checks do not clear those items. Production is not live.
+
+### A26, A28, A29
+
+| ID | Result | Evidence |
+|---|---|---|
+| A26 | PASS | Full suite re-ran PHP restart and worker stop/kill fixtures. Queue and pending interactions stayed durable. After restart, PHP 8200 health returned 200 and the fixture worker started at epoch 76. |
+| A28 | PASS | Unknown upgraded model fails closed. Unknown provider version `9.9.9` is dropped. Live diagnostics reported pinned `2.0.21`. No invented fallback. |
+| A29 | PASS | Restore drill recovered remote MySQL and attachments, restored a real SQLite journal mapping, excluded secrets, and disclosed missing native-store context loss. Restore did not replay commits or prompts. |
+
+### Remaining limitations
+
+- Production host, HTTPS, HSTS on a real hostname, document root, and cron were not verified.
+- Browser, viewport, screenshot, and click-through UI checks were not run.
+- Physical iPhone upload, microphone, and Home Screen push (A24) were not run.
+- Native transport still attaches one file.
+- Local PHP upload caps remain 2M / 8M.
+- Fixture runtime is not production Grok proof.
+- macOS child-process network is still proxy-only.
+- `~/.grok/auth.json` remains readable so cached Grok login continues to work. Backups skip that file; restore requires the owner to sign in again if the live file is gone.
+- Native-store backup copies regular files and skips sockets, fifos, and symlinks such as `~/.grok/bin/*`.
+- Queue claim still examines leftover queued fixture commands.
+- Local `workflow_definitions` count is 27 leftover fixture rows. Auto Plan count is 0.
+
+### Migration notes
+
+Schema remains `20261227_0024_reliability_indexes` (`schema_meta` 24). No new migration was required. Auto Plan count is 0.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone upload, microphone, and Home Screen push (A24)
+- Production HTTPS host and production document root
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+- Actual production upload or deploy
+
+### Deploy / commit / push
+
+Deploy was not authorized. Commit was not authorized. Push was not authorized. None of those actions were performed.
+
+### Next
+
+Wait for the owner. Do not start Step 34 until the owner requests it.
+
