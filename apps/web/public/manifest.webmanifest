@@ -5,8 +5,8 @@
   "start_url": "/workspace",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f4f1ea",
-  "theme_color": "#0f5c4c",
+  "background_color": "#111316",
+  "theme_color": "#111316",
   "icons": [
     {
       "src": "/icons/icon-192.png",

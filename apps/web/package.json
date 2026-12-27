@@ -5,6 +5,7 @@
   "version": "0.0.0",
   "dependencies": {
     "@agentator/contracts": "workspace:*",
+    "lucide-react": "^1.96.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.0"

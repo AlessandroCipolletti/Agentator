@@ -5146,3 +5146,90 @@ Handoff files remain `docs/handoff.md`, `docs/acceptance-report.md`, `docs/progr
 
 Wait for the owner. Do not start a 35th step. Auto Plan was not seeded and remains an owner-created builder workflow.
 
+## Redesign R01 — Design system, shell, and login
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R01 installed the dark design system, rebuilt the authenticated shell, and restyled login. Workspace, Project, Conversation, Inbox, Workflows, and Settings bodies were not redesigned. Those pages still use their previous layouts inside the new chrome. Auto Plan was not seeded. The product name remains Agentator. R02 was not started.
+
+### Completed
+
+- Dark tokens, Inter, and Lucide icons
+- Shared primitives for panels, notices, pills, and form controls
+- Select chevron remains inset: `appearance: none`, `padding: 10px 40px 10px 12px`, `background-position: right 12px center`
+- Authenticated sidebar with Workspace, Inbox, Workflows, and Settings
+- Header breadcrumb, Mac connected/offline chip, and Inbox bell
+- Empty Projects and Workspace sessions placeholders; live sidebar lists belong to R02
+- Project and Conversation URLs remain reachable
+- Login card with password field, visual 14-day remember line, and `?next=` restore
+- PWA theme and background colors updated to `#111316`
+- Service worker caching rules unchanged
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+- `node tests/e2e/secret-scan.mjs` PASS
+
+### Limitations
+
+- Page bodies other than login still use the previous layouts
+- Sidebar project and session lists are placeholders until R02
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Mobile adaptation remains for R10, with a usable Menu on narrow viewports
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite; R01 changed only the web shell, login, tokens, and PWA colors
+
+### Next
+
+Wait for the owner. Do not start R02 until asked. Auto Plan was not seeded.
+
+## Redesign R01 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The first R01 pass installed the dark shell and login. This control pass checked the plan against the source and closed the remaining gaps that still made the new chrome harder to use.
+
+### Gaps closed
+
+- Existing page bodies were trapped in a 36rem column and had muted body text. They now use the available main width, ink body text, and mint links so they remain readable inside the dark shell.
+- Every submit button had become mint. Only login and `.btn-primary` use the mint primary style, so later page bodies keep quieter controls until their redesign step.
+- Shared primitives now include page header, cards, tables, status pills, notices, recovery banner, and modal overlay.
+- Login now fills the viewport, uses the mockup arrow on Unlock workspace, and treats the 14-day remember line as visual copy only.
+- Sidebar and header stay in place while a long page scrolls. The worker chip shows a laptop icon and Worker online/stale/offline. The header still shows Mac connected/offline.
+- Recovery banners on Conversation are readable on the dark background.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 20 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Workspace, Project, Conversation, Inbox, Workflows, and Settings bodies are still the previous layouts
+- Sidebar project and session lists remain placeholders until R02
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Full mobile adaptation remains for R10
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R02 until asked. Auto Plan was not seeded.
+
