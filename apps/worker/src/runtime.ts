@@ -7,7 +7,7 @@ import { executeFixtureCommand } from "./execution/fixture.js";
 import { applyFixtureCommit } from "./execution/fixture-git.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
-import { resolveDispatchProfile } from "./credentials/policy.js";
+import { childCannotChangeProfile, resolveDispatchProfile } from "./credentials/policy.js";
 import { applyRemotePolicy, markProfileHealth } from "./credentials/store.js";
 import { publishPayload } from "./credentials/status.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
@@ -88,6 +88,23 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     }
   };
 
+  const applyCredentialRequests = async (heartbeat: Record<string, unknown>) => {
+    const pending = Array.isArray(heartbeat.pendingCredentialRequests) ? heartbeat.pendingCredentialRequests : [];
+    const ids: string[] = [];
+    for (const item of pending) {
+      if (!item || typeof item !== "object") continue;
+      const request = item as Record<string, unknown>;
+      const alias = typeof request.alias === "string" ? request.alias : "";
+      const action = typeof request.action === "string" ? request.action : "";
+      if (alias === "" || !["add", "replace", "remove"].includes(action)) continue;
+      console.log(`credential manage request: ${action} ${alias}. Complete it locally with pnpm credentials:${action === "add" ? "add" : action}.`);
+      if (typeof request.id === "string") ids.push(request.id);
+    }
+    if (ids.length > 0) {
+      await client.ackCredentialManage(ids);
+    }
+  };
+
   const controlTimer = setInterval(() => {
     if (stopping) return;
     void (async () => {
@@ -115,6 +132,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     epoch = Number(started.epoch ?? 1);
     journal.setInstallation(config.workerId, epoch, "started");
     applyHeartbeat(started);
+    await applyCredentialRequests(started);
     reconcileLostReceipts(journal);
     await recoverOpenDispatches(client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
     reconcileOrphanLocks(journal);
@@ -127,7 +145,10 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           version: "0.0.0",
           capabilities: config.fixtureAdapter ? ["heartbeat", "inventory", "fixture"] : ["heartbeat", "inventory", "acp"],
         })
-        .then(applyHeartbeat)
+        .then((heartbeat) => {
+          applyHeartbeat(heartbeat);
+          void applyCredentialRequests(heartbeat);
+        })
         .catch((error: unknown) => {
           console.error(`heartbeat failed: ${error instanceof Error ? error.message : "unknown"}`);
         });
@@ -151,6 +172,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           capabilities: config.fixtureAdapter ? ["heartbeat", "inventory", "fixture"] : ["heartbeat", "inventory", "acp"],
         });
         applyHeartbeat(heartbeat);
+        await applyCredentialRequests(heartbeat);
         const control = await client.control(controlCursor);
         controlCursor = Number(control.nextCursor ?? controlCursor);
         if (typeof control.nextPollIntervalMs === "number") {
@@ -385,6 +407,13 @@ async function runCommand(options: {
           catalogueRevision: options.command.payload.catalogueRevision,
           allowFixture: true,
         });
+        const budget = options.journal.loadBudget();
+        const sessionAlias = typeof options.command.payload.sessionProfileAlias === "string" && options.command.payload.sessionProfileAlias !== ""
+          ? options.command.payload.sessionProfileAlias
+          : (typeof options.command.payload.profileAlias === "string" && options.command.payload.profileAlias !== ""
+            ? options.command.payload.profileAlias
+            : "cached-login");
+        childCannotChangeProfile(sessionAlias, options.command.payload.profileAlias);
         resolveDispatchProfile({
           agentDataDir: options.agentDataDir,
           alias: options.command.payload.profileAlias,
@@ -394,8 +423,8 @@ async function runCommand(options: {
           effort: options.command.payload.effort,
           catalogueRevision: options.command.payload.catalogueRevision,
           allowFixture: true,
-          budget: options.journal.loadBudget(),
-          billedClass: "unknown",
+          budget,
+          billedClass: budget?.billedClass ?? "unknown",
           sessionTurnCount: sessionStats.turnCount,
           sessionAgeSeconds: sessionStats.ageSeconds,
         });
@@ -705,6 +734,12 @@ async function runCommand(options: {
         markProfileHealth(options.agentDataDir, alias, "auth_failed", "auth_failed");
       } else if (failureClass === "rate_throttle") {
         markProfileHealth(options.agentDataDir, alias, "throttled", "rate_throttle");
+      } else if (failureClass === "account_restriction") {
+        markProfileHealth(options.agentDataDir, alias, "unavailable", "account_restriction");
+      } else if (failureClass === "billing_disabled") {
+        markProfileHealth(options.agentDataDir, alias, "unavailable", "billing_disabled");
+      } else if (failureClass === "user_budget_stop") {
+        markProfileHealth(options.agentDataDir, alias, "unavailable", "user_budget_stop");
       }
       options.journal.markDispatchState(options.command.id, "dispatched", {
         nativeId: typeof turn.result.nativeId === "string" ? turn.result.nativeId : undefined,
@@ -1099,6 +1134,27 @@ async function runFixtureWait(options: {
   options.journal.enqueueEvent(String(requested.eventId), requested);
   await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), options.cancelled);
   options.markWaiting(true);
+  const fixtureText = typeof options.command.payload.text === "string" ? options.command.payload.text : "";
+  if (fixtureText.includes("FIXTURE_TIMEOUT")) {
+    const stale = {
+      eventId: `${options.command.id}:stale:${nativeRequestId}`,
+      commandId: options.command.id,
+      fencingGeneration: options.command.fencingGeneration,
+      attempt: options.command.attempt,
+      status: "interaction_stale",
+      staleReason: "provider_timeout",
+      nativeRequestId,
+      nativeSessionId,
+    };
+    options.journal.enqueueEvent(String(stale.eventId), stale);
+    await withTransientRetry(() => flushOutbox(options.client, options.journal, options.epoch), () => false);
+    options.markWaiting(false);
+    return {
+      status: "uncertain",
+      result: { text: null, error: "provider_timeout", terminal: "uncertain", retryable: false, failureClass: "provider_timeout" },
+      receipt: { commandId: options.command.id, executed: true, reason: "provider_timeout" },
+    };
+  }
   const renewTimer = setInterval(() => {
     void options.client.renew(options.command.id, options.command.fencingGeneration).catch(() => undefined);
   }, 8000);

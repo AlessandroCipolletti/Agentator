@@ -164,6 +164,16 @@ export async function patchCredentialBudget(body: Record<string, unknown>): Prom
   return mutateJson("/api/v1/credentials/budget", body, isCredentialBudget, "PATCH");
 }
 
+export async function queueCredentialManage(body: Record<string, unknown>): Promise<{ id: string; alias: string; action: string; status: string }> {
+  return mutateJson("/api/v1/credentials/manage-request", body, isCredentialManageRequest);
+}
+
+function isCredentialManageRequest(value: unknown): value is { id: string; alias: string; action: string; status: string } {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.id === "string" && typeof data.alias === "string" && typeof data.action === "string" && typeof data.status === "string";
+}
+
 export async function fetchWorkspace(): Promise<WorkspaceData> {
   const response = await fetch("/api/v1/workspace", { credentials: "include" });
   return parseEnvelope(response, isWorkspaceData);

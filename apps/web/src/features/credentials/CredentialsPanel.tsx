@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CredentialProfile, CredentialsData } from "@agentator/contracts";
-import { fetchCredentials, patchCredentialBudget, patchCredentialPolicy } from "../../api/client";
+import { fetchCredentials, patchCredentialBudget, patchCredentialPolicy, queueCredentialManage } from "../../api/client";
 
 const VERIFIED_MODELS = ["grok-4.7", "grok-4.6"];
 
@@ -23,6 +23,9 @@ export function CredentialsPanel() {
   const [parallel, setParallel] = useState("3");
   const [hardCap, setHardCap] = useState("");
   const [requirePrecise, setRequirePrecise] = useState(false);
+  const [manageAlias, setManageAlias] = useState("cached-login");
+  const [manageAction, setManageAction] = useState("add");
+  const [dashboardConfirmed, setDashboardConfirmed] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -33,6 +36,7 @@ export function CredentialsPanel() {
       setParallel(String(next.budget.maxParallelSessions));
       setHardCap(next.budget.hardDollarCap == null ? "" : String(next.budget.hardDollarCap));
       setRequirePrecise(next.budget.requirePreciseDollarCap);
+      setDashboardConfirmed(next.budget.providerSpendingPolicy === "dashboard_confirmed");
       setError(null);
     } catch {
       setError("Credential metadata is unavailable.");
@@ -53,6 +57,7 @@ export function CredentialsPanel() {
         maxParallelSessions: Number(parallel),
         hardDollarCap: hardCap === "" ? null : Number(hardCap),
         requirePreciseDollarCap: requirePrecise,
+        providerSpendingPolicy: dashboardConfirmed ? "dashboard_confirmed" : data.budget.providerSpendingPolicy,
       });
       await reload();
     } catch {
@@ -66,6 +71,15 @@ export function CredentialsPanel() {
       await reload();
     } catch {
       setError("Profile policy was rejected.");
+    }
+  }
+
+  async function queueManage() {
+    try {
+      await queueCredentialManage({ alias: manageAlias.trim(), action: manageAction });
+      await reload();
+    } catch {
+      setError("The local credential-management request was rejected.");
     }
   }
 
@@ -95,6 +109,22 @@ export function CredentialsPanel() {
       </p>
       <p>Provider-side spending policy: {data?.budget.providerSpendingPolicy ?? "unverified"}</p>
       {data?.budget.providerSpendingNotes ? <p>{data.budget.providerSpendingNotes}</p> : null}
+      <h3>Allowances</h3>
+      {(data?.allowances.knownPools ?? []).length === 0 ? <p>No verified shared allowance pool yet.</p> : null}
+      <ul>
+        {(data?.allowances.knownPools ?? []).map((pool) => (
+          <li key={pool.accountAllowanceRef}>
+            {pool.accountAllowanceRef}: {pool.aliases.join(", ")}
+            {pool.shared ? " · shared pool" : " · single profile"}
+          </li>
+        ))}
+      </ul>
+      {(data?.allowances.unknownIdentityAliases ?? []).length > 0 ? (
+        <p>
+          Unknown identity aliases: {(data?.allowances.unknownIdentityAliases ?? []).join(", ")}.
+          {data?.allowances.unknownIdentityIsNotAFreshPool ? " Unknown identity is not treated as a fresh pool." : ""}
+        </p>
+      ) : null}
       <ul>
         {(data?.items ?? []).map((profile) => (
           <li key={profile.id}>
@@ -193,6 +223,30 @@ export function CredentialsPanel() {
         ))}
       </ul>
       {(data?.items.length ?? 0) === 0 ? <p>No registered profiles yet. Start the worker so it can publish aliases.</p> : null}
+      <h3>Queue a local credential request</h3>
+      <p>This queues an alias and action for the Mac worker. It never collects a secret.</p>
+      <label>
+        Alias
+        <input value={manageAlias} onChange={(event) => setManageAlias(event.target.value)} />
+      </label>
+      <label>
+        Action
+        <select value={manageAction} onChange={(event) => setManageAction(event.target.value)}>
+          <option value="add">Add</option>
+          <option value="replace">Replace</option>
+          <option value="remove">Remove</option>
+        </select>
+      </label>
+      <button type="button" onClick={() => void queueManage()}>
+        Queue local request
+      </button>
+      <ul>
+        {(data?.manageRequests ?? []).map((request) => (
+          <li key={request.id}>
+            Pending {request.action} for {request.alias}
+          </li>
+        ))}
+      </ul>
       <h3>Budgets and concurrency</h3>
       <label>
         Maximum turns
@@ -214,7 +268,15 @@ export function CredentialsPanel() {
         <input type="checkbox" checked={requirePrecise} onChange={(event) => setRequirePrecise(event.target.checked)} />
         Require a precise dollar cap
       </label>
-      <p>If a precise cap is required and billed usage is unknown, dispatch fails closed. Application limits supplement provider-side no-overage controls.</p>
+      <label>
+        <input
+          type="checkbox"
+          checked={dashboardConfirmed}
+          onChange={(event) => setDashboardConfirmed(event.target.checked)}
+        />
+        I confirmed provider-side no-overage settings on the official dashboard
+      </label>
+      <p>If a precise cap is required and billed usage is unknown, dispatch fails closed. Application limits supplement provider-side controls.</p>
       <button type="button" onClick={() => void saveBudget()}>
         Save budget settings
       </button>

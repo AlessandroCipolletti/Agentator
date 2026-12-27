@@ -7,6 +7,7 @@ export type BudgetSnapshot = {
   maxParallelSessions: number;
   hardDollarCap: number | null;
   requirePreciseDollarCap: boolean;
+  billedClass?: string | null;
 };
 
 export type DispatchDecision = {
@@ -15,7 +16,7 @@ export type DispatchDecision = {
   identityRef: string;
 };
 
-const BLOCKING_HEALTH = new Set(["disabled", "auth_failed", "unavailable", "exhausted"]);
+const BLOCKING_HEALTH = new Set(["disabled", "auth_failed", "unavailable", "exhausted", "throttled"]);
 
 export function resolveDispatchProfile(options: {
   agentDataDir: string;

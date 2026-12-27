@@ -56,11 +56,14 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'credential tests use the credentials usage schema');
+expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'credential tests use the credential manage schema');
 
 $columns = $pdo->query('SHOW COLUMNS FROM credentials_metadata')->fetchAll(PDO::FETCH_COLUMN);
 $secretColumns = array_values(array_filter($columns, static fn ($name) => preg_match('/secret|token|password|api_key|raw_key/', (string) $name) === 1));
 expect($secretColumns === [], 'credentials_metadata has no secret columns');
+$manageColumns = $pdo->query('SHOW COLUMNS FROM credential_manage_requests')->fetchAll(PDO::FETCH_COLUMN);
+$manageSecretColumns = array_values(array_filter($manageColumns, static fn ($name) => preg_match('/secret|token|password|api_key|raw_key/', (string) $name) === 1));
+expect($manageSecretColumns === [], 'credential_manage_requests has no secret columns');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Credential test worker', '0.0.0');
@@ -174,6 +177,8 @@ expect($list->status === 200 && str_contains($listJson, 'cached-login') && str_c
 expect(!str_contains($listJson, 'super-secret') && !preg_match('/"apiKey"/', $listJson), 'GET /credentials payloads contain aliases only');
 expect(($list->payload['data']['usage']['remainingQuotaStatus'] ?? '') === 'unknown', 'GET /credentials does not invent remaining quota');
 expect(($list->payload['data']['setupMode'] ?? '') === 'cli', 'remote setup stays CLI-only');
+expect(is_array($list->payload['data']['allowances'] ?? null), 'GET /credentials returns allowance summary');
+expect(array_key_exists('unknownIdentityIsNotAFreshPool', $list->payload['data']['allowances'] ?? []), 'unknown identity is not invented as a fresh pool');
 
 $workerBrowser = $app->handle('GET', '/api/v1/credentials', [
     'X-Worker-Id' => $enrolled['installationId'],
@@ -269,6 +274,22 @@ try {
     $secretPromptRejected = $error->getMessage() === 'secret_prompt';
 }
 expect($secretPromptRejected, 'a prompt cannot carry a secret-like credential');
+$projectScopeRejected = false;
+try {
+    $freshScope = $sessions->get($session['id']) ?? $session;
+    $turns->send($freshScope, [
+        'text' => 'child cannot change project',
+        'clientMessageId' => 'cred-project-scope',
+        'expectedSessionRevision' => $freshScope['revision'],
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+        'projectId' => '00000000-0000-4000-8000-000000000001',
+        'attachmentIds' => [],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $projectScopeRejected = $error->getMessage() === 'project_scope';
+}
+expect($projectScopeRejected, 'a prompt cannot implicitly change the project scope');
 
 $turnRow = $pdo->prepare('SELECT * FROM turns WHERE id = :id');
 $turnRow->execute(['id' => $accepted['turn']['id'] ?? '']);
@@ -368,6 +389,25 @@ try {
     $exhaustedBlocked = $error->getMessage() === 'profile_unavailable';
 }
 expect($exhaustedBlocked, 'exhausted profiles are refused without switching');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'unknown-pool',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'allowanceKnown' => false,
+        'health' => 'throttled',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'blockedReason' => 'rate_throttle',
+    ]],
+]);
+$throttledBlocked = false;
+try {
+    $credentials->assertDispatchAllowed($workerId, 'unknown-pool', 'grok-4.7', 'standard', null);
+} catch (InvalidArgumentException $error) {
+    $throttledBlocked = $error->getMessage() === 'profile_unavailable';
+}
+expect($throttledBlocked, 'throttled profiles are refused before dispatch');
 
 $beat = $app->handle('POST', '/api/v1/worker/heartbeat', [
     'X-Worker-Id' => $enrolled['installationId'],
@@ -378,6 +418,45 @@ $beat = $app->handle('POST', '/api/v1/worker/heartbeat', [
 ], '{"start":true,"version":"0.0.0"}');
 expect($beat->status === 200 && isset($beat->payload['data']['budget']['maxParallelSessions']), 'worker heartbeat publishes non-secret budget settings');
 expect(isset($beat->payload['data']['credentialPolicy']) && is_array($beat->payload['data']['credentialPolicy']), 'worker heartbeat publishes non-secret credential policy');
+expect(isset($beat->payload['data']['budget']['billedClass']), 'worker heartbeat publishes aggregate billed class');
+$pdo->prepare('UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 4 SECOND) WHERE id = :id')->execute(['id' => $workerId]);
+$manageHeaders = $headers;
+$manageHeaders['Idempotency-Key'] = 'cred-manage-' . substr($enrolled['id'], 0, 8);
+$queuedManage = $app->handle('POST', '/api/v1/credentials/manage-request', $manageHeaders, json_encode([
+    'alias' => 'build-user',
+    'action' => 'replace',
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($queuedManage->status === 200 && ($queuedManage->payload['data']['action'] ?? '') === 'replace', 'remote Settings can queue a local credential-management request');
+$secretManage = $app->handle('POST', '/api/v1/credentials/manage-request', array_merge($manageHeaders, ['Idempotency-Key' => 'cred-manage-secret-' . substr($enrolled['id'], 0, 8)]), json_encode([
+    'alias' => 'build-user',
+    'action' => 'add',
+    'apiKey' => 'super-secret',
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($secretManage->status === 400, 'credential manage request rejects a secret field');
+$listedManage = $app->handle('GET', '/api/v1/credentials', [
+    'Cookie' => Cookies::NAME . '=' . $login['token'],
+    'Origin' => $origin,
+]);
+$manageJson = json_encode($listedManage->payload) ?: '';
+$listedRequests = $listedManage->payload['data']['manageRequests'] ?? [];
+expect(is_array($listedRequests) && ($listedRequests[0]['alias'] ?? '') === 'build-user' && ($listedRequests[0]['action'] ?? '') === 'replace' && !str_contains($manageJson, 'super-secret'), 'GET /credentials lists pending manage requests without secrets');
+$beatManage = $app->handle('POST', '/api/v1/worker/heartbeat', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'cred-beat-manage-' . substr($enrolled['id'], 0, 8),
+], '{"start":false,"version":"0.0.0"}');
+$pendingManage = $beatManage->payload['data']['pendingCredentialRequests'] ?? [];
+expect(is_array($pendingManage) && ($pendingManage[0]['alias'] ?? '') === 'build-user', 'heartbeat returns pending credential manage requests');
+$ackManage = $app->handle('POST', '/api/v1/worker/credential-manage-ack', [
+    'X-Worker-Id' => $enrolled['installationId'],
+    'Authorization' => 'Bearer ' . $enrolled['secret'],
+    'X-Worker-Version' => '0.0.0',
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'cred-ack-manage-' . substr($enrolled['id'], 0, 8),
+], json_encode(['ids' => [$queuedManage->payload['data']['id'] ?? '']], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($ackManage->status === 200 && (int) ($ackManage->payload['data']['acked'] ?? 0) === 1, 'worker can acknowledge a local credential-management request');
 $budgetHeaders = $headers;
 $budgetHeaders['Idempotency-Key'] = 'cred-budget-' . substr($enrolled['id'], 0, 8);
 $budgetNow = $credentials->publicBudget();

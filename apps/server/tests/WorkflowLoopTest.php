@@ -44,7 +44,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'loop tests use the current schema');
+expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'loop tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow loop test worker', '0.0.0');

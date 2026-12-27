@@ -48,7 +48,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'waiting recovery migration applied');
+expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'waiting recovery migration applied');
 
 $quota = FailureClassifier::classify(['error' => 'quota_exhausted', 'quotaResetAt' => '2026-12-27T00:00:00Z']);
 expect($quota['class'] === 'quota_exhausted' && $quota['quotaResetAt'] !== null, 'confirmed quota reset is recorded');
@@ -56,6 +56,9 @@ $unknownQuota = FailureClassifier::classify(['error' => 'something failed']);
 expect($unknownQuota['class'] === 'unknown' && $unknownQuota['quotaResetAt'] === null, 'unknown errors are not presumed quota exhaustion');
 $throttle = FailureClassifier::classify(['error' => '429 rate_throttle', 'retryable' => true]);
 expect($throttle['class'] === 'rate_throttle' && $throttle['retryable'] === true, '429 is classified as transient throttle');
+expect(FailureClassifier::classify(['error' => 'account_restriction'])['class'] === 'account_restriction', 'account restriction stays distinct from auth failure');
+expect(FailureClassifier::classify(['error' => 'billing_disabled'])['class'] === 'billing_disabled', 'billing disabled stays distinct from quota exhaustion');
+expect(FailureClassifier::classify(['error' => 'user_budget_stop'])['class'] === 'user_budget_stop', 'user budget stop stays distinct from provider quota');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Waiting test worker', '0.0.0');
@@ -141,6 +144,11 @@ $requested = $interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'],
 expect(($requested['accepted'] ?? false) === true, 'waiting question is persisted before the owner answers');
 $pending = $interactions->list(['sessionId' => $session['id'], 'state' => 'pending']);
 expect(($pending['items'][0]['epoch'] ?? 0) === (int) $worker['epoch'], 'pending interaction stores the request epoch');
+expect(($pending['items'][0]['commandId'] ?? '') === $claimed['id'], 'pending interaction stores the command id');
+expect(($pending['items'][0]['fencingGeneration'] ?? 0) === (int) $claimed['fencingGeneration'], 'pending interaction stores the fencing generation');
+$pdo->prepare("UPDATE interactions SET issued_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE id = :id")->execute(['id' => $pending['items'][0]['id']]);
+$afterMidnight = $interactions->list(['sessionId' => $session['id'], 'state' => 'pending']);
+expect(count($afterMidnight['items']) === 1 && ($afterMidnight['items'][0]['state'] ?? '') === 'pending', 'a pending interaction survives midnight without expiring');
 
 $session = $sessions->get($session['id']) ?? $session;
 $turns->send($session, [
@@ -393,6 +401,70 @@ $projectedD = $turns->projection($sessionD);
 expect(($projectedD['state'] ?? '') === 'offline', 'worker offline is projected separately from pause and quota');
 expect(($projectedD['blockedReason'] ?? '') === 'worker_offline', 'offline projection records the worker offline reason');
 expect(($projectedC['state'] ?? '') !== 'offline', 'quota pause stays distinct from worker offline');
+
+$workers->heartbeat($worker, [
+    'start' => false,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'fixture'],
+]);
+$sessionE = $sessions->create($workspaceId, $workerId, ['title' => 'Waiting E ' . $suffix]);
+$turns->send($sessionE, [
+    'text' => 'provider timeout wait',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'wait-e-' . $suffix,
+    'expectedSessionRevision' => $sessionE['revision'],
+]);
+$sessionE = $sessions->get($sessionE['id']) ?? $sessionE;
+$claimedE = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $sessionE['id']) {
+            $claimedE = $command;
+        }
+    }
+    if (is_array($claimedE)) {
+        break;
+    }
+}
+expect(is_array($claimedE), 'timeout wait session is claimable');
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'wait-req-e-' . $suffix,
+    'commandId' => $claimedE['id'],
+    'fencingGeneration' => $claimedE['fencingGeneration'],
+    'attempt' => $claimedE['attempt'],
+    'status' => 'interaction_requested',
+    'kind' => 'question',
+    'nativeRequestId' => 'wait-timeout',
+    'nativeSessionId' => 'native-wait-e-' . $suffix,
+    'method' => '_x.ai/ask_user_question',
+    'schema' => $questionSchema,
+]);
+$interactions->acceptWorkerEvent($workerId, (int) $worker['epoch'], [
+    'eventId' => 'wait-stale-e-' . $suffix,
+    'commandId' => $claimedE['id'],
+    'fencingGeneration' => $claimedE['fencingGeneration'],
+    'attempt' => $claimedE['attempt'],
+    'status' => 'interaction_stale',
+    'staleReason' => 'provider_timeout',
+    'nativeRequestId' => 'wait-timeout',
+    'nativeSessionId' => 'native-wait-e-' . $suffix,
+]);
+$timeoutList = $interactions->list(['sessionId' => $sessionE['id']]);
+expect(($timeoutList['items'][0]['state'] ?? '') === 'stale', 'provider timeout marks the native request stale');
+expect(($timeoutList['items'][0]['staleReason'] ?? '') === 'provider_timeout', 'provider timeout is distinct from worker runtime loss');
+$timeoutApprove = false;
+try {
+    $interactions->answer((string) $timeoutList['items'][0]['id'], [
+        'expectedRevision' => (int) ($timeoutList['items'][0]['revision'] ?? 1),
+        'nativeRequestId' => 'wait-timeout',
+        'answers' => [['questionId' => 'wait_note', 'selectedOptionIds' => ['yes']]],
+    ]);
+} catch (RuntimeException $error) {
+    $timeoutApprove = in_array($error->getMessage(), ['stale', 'conflict'], true);
+}
+expect($timeoutApprove, 'a timed-out native request cannot receive a new approval');
 
 $autoPlan = (int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name = 'Auto Plan'")->fetchColumn();
 expect($autoPlan === 0, 'waiting tests leave Auto Plan unseeded');

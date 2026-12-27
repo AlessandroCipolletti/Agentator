@@ -306,6 +306,7 @@ final class App
             $public['nextPollIntervalMs'] = 2500;
             $public['budget'] = $credentials->publicBudget();
             $public['credentialPolicy'] = $credentials->policySnapshot($workerId);
+            $public['pendingCredentialRequests'] = $credentials->pendingManageRequests($workerId);
             return new ApiResult(Envelope::success($public, $requestId), 200, $requestId);
         }
 
@@ -320,6 +321,12 @@ final class App
                 return Envelope::failure('invalid', $message, false, $requestId, ['reason' => $error->getMessage()]);
             }
             return new ApiResult(Envelope::success($published, $requestId), 200, $requestId);
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/worker/credential-manage-ack') {
+            $ids = isset($parsed['ids']) && is_array($parsed['ids']) ? $parsed['ids'] : [];
+            $acked = $credentials->ackManageRequests($workerId, $ids);
+            return new ApiResult(Envelope::success(['acked' => $acked], $requestId), 200, $requestId);
         }
 
         if ($method === 'POST' && $path === '/api/v1/worker/capabilities') {
@@ -620,6 +627,23 @@ final class App
                 200,
                 $requestId,
             );
+        }
+
+        if ($method === 'POST' && $path === '/api/v1/credentials/manage-request') {
+            try {
+                $worker = $workers->primaryWorker();
+                $queued = $credentials->queueManageRequest($worker === null ? null : (string) $worker['id'], $parsed);
+                $audit->record('credential_manage', 'owner', 'ok', 'credential_manage', (string) $queued['id'], [
+                    'alias' => $queued['alias'],
+                    'action' => $queued['action'],
+                ]);
+                return new ApiResult(Envelope::success($queued, $requestId), 200, $requestId);
+            } catch (\InvalidArgumentException $error) {
+                if ($error->getMessage() === 'missing') {
+                    return Envelope::failure('missing', 'Worker is unavailable', false, $requestId);
+                }
+                return Envelope::failure('invalid', 'Credential manage request is invalid', false, $requestId, ['reason' => $error->getMessage()]);
+            }
         }
 
         if ($method === 'PATCH' && $path === '/api/v1/credentials/budget') {
@@ -957,7 +981,7 @@ final class App
                                 'reason' => $error->getMessage() === 'invalid_mode' ? 'unsupported_capability' : $error->getMessage(),
                             ]);
                         }
-                        if (in_array($error->getMessage(), ['invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'secret_prompt', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'secret_prompt', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
                             return Envelope::failure('invalid', 'Dispatch is blocked by credential or budget policy', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);
@@ -1039,7 +1063,7 @@ final class App
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
             }
-            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
+            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap'], true)) {
                 return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                     'reason' => $reason,
                 ]);

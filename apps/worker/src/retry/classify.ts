@@ -3,6 +3,9 @@ export type FailureClass =
   | "rate_throttle"
   | "quota_exhausted"
   | "auth_failure"
+  | "account_restriction"
+  | "billing_disabled"
+  | "user_budget_stop"
   | "unsupported"
   | "user_denial"
   | "cancelled"
@@ -19,6 +22,9 @@ export type FailureClassification = {
 const QUOTA_MARKERS = ["quota_exhausted", "quota exhausted", "allowance exhausted", "usage limit"];
 const AUTH_MARKERS = ["unauthorized", "auth_failed", "invalid_auth", "forbidden", "login required"];
 const THROTTLE_MARKERS = ["rate_limit", "rate limited", "too many requests", "throttl"];
+const ACCOUNT_MARKERS = ["account_restriction", "account restricted", "account suspended"];
+const BILLING_MARKERS = ["billing_disabled", "billing disabled", "payment required"];
+const BUDGET_MARKERS = ["user_budget_stop", "budget_dollar_cap", "budget_data_unavailable", "budget_max_turns", "budget_time_cap"];
 
 export function classifyFailure(input: {
   status?: number | null;
@@ -40,6 +46,15 @@ export function classifyFailure(input: {
       retryAfterMs: null,
       quotaResetAt,
     };
+  }
+  if (ACCOUNT_MARKERS.some((marker) => text.includes(marker))) {
+    return { class: "account_restriction", retryable: false, retryAfterMs: null, quotaResetAt: null };
+  }
+  if (BILLING_MARKERS.some((marker) => text.includes(marker))) {
+    return { class: "billing_disabled", retryable: false, retryAfterMs: null, quotaResetAt: null };
+  }
+  if (BUDGET_MARKERS.some((marker) => text.includes(marker))) {
+    return { class: "user_budget_stop", retryable: false, retryAfterMs: null, quotaResetAt: null };
   }
   if (status === 401 || status === 403 || AUTH_MARKERS.some((marker) => text.includes(marker))) {
     return { class: "auth_failure", retryable: false, retryAfterMs: null, quotaResetAt: null };

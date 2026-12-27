@@ -72,7 +72,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'credentials usage migration applied');
+    expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'credential manage migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');

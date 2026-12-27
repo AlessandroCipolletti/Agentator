@@ -165,9 +165,18 @@ test("exhausted and unavailable profiles fail closed without switching", () => {
     profiles.profiles = profiles.profiles.map((item) => item.alias === "cached-login" ? { ...item, health: "exhausted" } : item);
     writeFileSync(join(dir, "profiles.json"), JSON.stringify(profiles));
     assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7" }), /profile_unavailable/);
+    profiles.profiles = profiles.profiles.map((item) => item.alias === "cached-login" ? { ...item, health: "throttled" } : item);
+    writeFileSync(join(dir, "profiles.json"), JSON.stringify(profiles));
+    assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7" }), /profile_unavailable/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("child dispatch cannot change the session credential profile", async () => {
+  const { childCannotChangeProfile } = await import("../dist/credentials/policy.js");
+  assert.throws(() => childCannotChangeProfile("cached-login", "other-alias"), /profile_scope/);
+  childCannotChangeProfile("cached-login", "cached-login");
 });
 
 test("profiles.json stays a private commit path", () => {

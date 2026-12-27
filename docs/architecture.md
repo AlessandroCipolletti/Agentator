@@ -71,7 +71,7 @@ Created through Step 15: workflow_definitions, workflow_versions.
 
 Created through Step 18: workflow_runs, workflow_block_runs, workflow_variables.
 
-Created through Step 27: credentials_metadata, usage_records, owner_budget_settings.
+Created through Step 27: credentials_metadata, usage_records, owner_budget_settings, credential_manage_requests.
 
 Still later: attachments, push_subscriptions.
 

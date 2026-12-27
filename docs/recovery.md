@@ -18,7 +18,7 @@ A stale fence or stale epoch cannot post a new authoritative result. Duplicate w
 
 Persist the interaction before publishing it. Exactly one accepted answer is stored per request. Duplicate identical submissions return the existing receipt. Conflicting or stale answers return 409.
 
-A waiting interaction does not expire because the browser closed or the owner logged out. Provider timeout is distinct and becomes stale or needs-recovery. A stale native callback cannot receive a new approval. Never auto-approve.
+A waiting interaction does not expire because the browser closed, the owner logged out, or midnight passed. Provider timeout is distinct and becomes stale or needs-recovery. A stale native callback cannot receive a new approval. Never auto-approve.
 
 If the worker process dies while a native request is waiting, the live callback is lost. The request is marked stale. Recovery is explicit. Fixture kill/restart covers the application path. Native continuation after worker death is unsupported.
 

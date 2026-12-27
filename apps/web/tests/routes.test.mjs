@@ -146,6 +146,9 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(credentials, /cost warning/);
   assert.match(credentials, /Token totals|Tokens:/);
   assert.match(credentials, /reset estimate/);
+  assert.match(credentials, /Allowances/);
+  assert.match(credentials, /Queue local request/);
+  assert.match(credentials, /Unknown identity is not treated as a fresh pool/);
   assert.equal(credentials.includes("type=\"password\""), false);
   assert.match(settingsPage, /CredentialsPanel/);
 });

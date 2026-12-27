@@ -7,6 +7,9 @@ test("retry classification keeps throttle, quota, auth, and unknown distinct", (
   assert.equal(classifyFailure({ message: "quota_exhausted", confirmedQuota: true, quotaResetAt: "2026-12-27T00:00:00Z" }).class, "quota_exhausted");
   assert.equal(classifyFailure({ message: "quota_exhausted", quotaResetAt: "2026-12-27T00:00:00Z" }).quotaResetAt, "2026-12-27T00:00:00.000Z");
   assert.equal(classifyFailure({ status: 401 }).class, "auth_failure");
+  assert.equal(classifyFailure({ message: "account_restriction" }).class, "account_restriction");
+  assert.equal(classifyFailure({ message: "billing_disabled" }).class, "billing_disabled");
+  assert.equal(classifyFailure({ message: "user_budget_stop" }).class, "user_budget_stop");
   assert.equal(classifyFailure({ message: "mystery" }).class, "unknown");
   assert.equal(classifyFailure({ message: "mystery" }).retryable, false);
   assert.equal(classifyFailure({ status: 503 }).class, "transient_transport");

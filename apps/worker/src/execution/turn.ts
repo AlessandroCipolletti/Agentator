@@ -1,5 +1,5 @@
 import type { WorkerJournal } from "../journal/sqlite.js";
-import { resolveDispatchProfile } from "../credentials/policy.js";
+import { childCannotChangeProfile, resolveDispatchProfile } from "../credentials/policy.js";
 import { validateLocalSelection } from "../provider/catalogue.js";
 import { GrokAcpAdapter } from "../provider/grok-adapter.js";
 import { nativeInteractionResult, validateWorkerAnswer } from "../provider/interaction.js";
@@ -67,6 +67,11 @@ export async function runProductionTurn(options: {
     model = choice.model;
     mode = choice.mode;
     const stats = options.journal.sessionDispatchStats(sessionId);
+    const budget = options.journal.loadBudget();
+    const sessionAlias = typeof options.payload.sessionProfileAlias === "string" && options.payload.sessionProfileAlias !== ""
+      ? options.payload.sessionProfileAlias
+      : (typeof options.payload.profileAlias === "string" && options.payload.profileAlias !== "" ? options.payload.profileAlias : "cached-login");
+    childCannotChangeProfile(sessionAlias, options.payload.profileAlias);
     const decision = resolveDispatchProfile({
       agentDataDir: options.agentDataDir,
       alias: options.payload.profileAlias,
@@ -75,8 +80,8 @@ export async function runProductionTurn(options: {
       speed: options.payload.speed,
       effort: options.payload.effort,
       catalogueRevision: options.payload.catalogueRevision,
-      budget: options.journal.loadBudget(),
-      billedClass: "unknown",
+      budget,
+      billedClass: budget?.billedClass ?? "unknown",
       sessionTurnCount: Math.max(0, stats.turnCount - 1),
       sessionAgeSeconds: stats.ageSeconds,
     });

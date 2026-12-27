@@ -51,6 +51,11 @@ final class TurnService
         if (CredentialService::textContainsSecret($text)) {
             throw new \InvalidArgumentException('secret_prompt');
         }
+        foreach (['projectId', 'rebind', 'folderId', 'scopeSnapshot'] as $scopeKey) {
+            if (array_key_exists($scopeKey, $input)) {
+                throw new \InvalidArgumentException('project_scope');
+            }
+        }
         $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
             ? trim($input['clientMessageId'])
             : '';

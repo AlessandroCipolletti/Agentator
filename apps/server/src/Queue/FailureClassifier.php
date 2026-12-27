@@ -23,6 +23,15 @@ final class FailureClassifier
         if (($result['failureClass'] ?? '') === 'rate_throttle' || str_contains($error, 'rate_throttle') || str_contains($error, '429')) {
             return ['class' => 'rate_throttle', 'retryable' => true, 'quotaResetAt' => null];
         }
+        if (($result['failureClass'] ?? '') === 'account_restriction' || str_contains($error, 'account_restriction') || str_contains($error, 'account restricted')) {
+            return ['class' => 'account_restriction', 'retryable' => false, 'quotaResetAt' => null];
+        }
+        if (($result['failureClass'] ?? '') === 'billing_disabled' || str_contains($error, 'billing_disabled') || str_contains($error, 'billing disabled')) {
+            return ['class' => 'billing_disabled', 'retryable' => false, 'quotaResetAt' => null];
+        }
+        if (($result['failureClass'] ?? '') === 'user_budget_stop' || str_contains($error, 'user_budget_stop') || str_contains($error, 'budget_dollar_cap') || str_contains($error, 'budget_data_unavailable')) {
+            return ['class' => 'user_budget_stop', 'retryable' => false, 'quotaResetAt' => null];
+        }
         if (($result['retryable'] ?? false) === true && (($result['failureClass'] ?? '') === 'transient_transport' || str_contains($error, 'fetch failed'))) {
             return ['class' => 'transient_transport', 'retryable' => true, 'quotaResetAt' => null];
         }

@@ -51,7 +51,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0019_credentials_usage', 'acceptance suite uses the credentials usage schema');
+expect($migrator->currentVersion() === '20261227_0020_credential_manage_requests', 'acceptance suite uses the credential manage schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Acceptance test worker', '0.0.0');
@@ -372,6 +372,10 @@ foreach ($inbox->list(['limit' => 100])['items'] as $item) {
     }
 }
 expect($completionInbox, 'inbox lists the completed long-run session');
+$openInteractions = (int) $pdo->query("SELECT COUNT(*) FROM interactions WHERE session_id = " . $pdo->quote($longSession['id']) . " AND state IN ('pending', 'answered', 'delivering')")->fetchColumn();
+expect($openInteractions === 0, 'completed long run has no pending interaction');
+$openCommands = (int) $pdo->query("SELECT COUNT(*) FROM commands c INNER JOIN turns t ON t.id = c.turn_id WHERE t.session_id = " . $pdo->quote($longSession['id']) . " AND c.status IN ('queued', 'claimed', 'running', 'recovering')")->fetchColumn();
+expect($openCommands === 0, 'completed long run has no pending command');
 $listed = $turns->messages($longSession['id'], ['limit' => 100]);
 expect(count($listed['items']) >= 51, 'message pagination can read the long transcript');
 

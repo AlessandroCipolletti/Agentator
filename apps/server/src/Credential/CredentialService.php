@@ -186,6 +186,7 @@ final class CredentialService
             'officialDashboardUrl' => self::DASHBOARD_URL,
             'localManage' => 'Add, replace, or remove secrets on the Mac with pnpm credentials:add, pnpm credentials:list, and pnpm credentials:remove. The remote Settings page never accepts a raw key.',
             'setupMode' => 'cli',
+            'manageRequests' => $this->pendingManageRequests($workerId),
             'schemaVersion' => 1,
         ];
     }
@@ -297,6 +298,14 @@ final class CredentialService
         $requirePrecise = array_key_exists('requirePreciseDollarCap', $input)
             ? (($input['requirePreciseDollarCap'] ?? false) === true)
             : ((int) $row['require_precise_dollar_cap'] === 1);
+        $spending = (string) $row['provider_spending_policy'];
+        if (array_key_exists('providerSpendingPolicy', $input)) {
+            $requested = is_string($input['providerSpendingPolicy']) ? $input['providerSpendingPolicy'] : '';
+            if (!in_array($requested, ['unverified', 'observed_usage_json', 'dashboard_confirmed'], true)) {
+                throw new \InvalidArgumentException('invalid_budget');
+            }
+            $spending = $requested;
+        }
         $this->pdo->beginTransaction();
         try {
             $revision = (int) $row['revision'] + 1;
@@ -304,6 +313,7 @@ final class CredentialService
                 'UPDATE owner_budget_settings
                  SET max_turns = :max_turns, time_cap_seconds = :time_cap_seconds, max_parallel_sessions = :max_parallel_sessions,
                      hard_dollar_cap = :hard_dollar_cap, require_precise_dollar_cap = :require_precise_dollar_cap,
+                     provider_spending_policy = :provider_spending_policy,
                      revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = 1 AND revision = :expected'
             );
@@ -313,6 +323,7 @@ final class CredentialService
                 'max_parallel_sessions' => $parallel,
                 'hard_dollar_cap' => $hardCap,
                 'require_precise_dollar_cap' => $requirePrecise ? 1 : 0,
+                'provider_spending_policy' => $spending,
                 'revision' => $revision,
                 'expected' => (int) $row['revision'],
             ]);
@@ -354,7 +365,7 @@ final class CredentialService
         if (in_array((string) $row['health'], ['auth_failed'], true)) {
             throw new \InvalidArgumentException('profile_auth_failed');
         }
-        if (in_array((string) $row['health'], ['unavailable', 'exhausted'], true)) {
+        if (in_array((string) $row['health'], ['unavailable', 'exhausted', 'throttled'], true)) {
             throw new \InvalidArgumentException('profile_unavailable');
         }
         return $alias;
@@ -431,7 +442,7 @@ final class CredentialService
         if ((string) $row['health'] === 'auth_failed') {
             throw new \InvalidArgumentException('profile_auth_failed');
         }
-        if (in_array((string) $row['health'], ['unavailable', 'exhausted'], true)) {
+        if (in_array((string) $row['health'], ['unavailable', 'exhausted', 'throttled'], true)) {
             throw new \InvalidArgumentException('profile_unavailable');
         }
         $permitted = json_decode((string) $row['permitted_models_json'], true);
@@ -474,7 +485,7 @@ final class CredentialService
         if (!$requirePrecise) {
             return;
         }
-        $unknown = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class = 'unknown'")->fetchColumn();
+        $unknown = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class IN ('unknown', 'pending')")->fetchColumn();
         $known = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class IN ('zero', 'reported')")->fetchColumn();
         if ($unknown > 0 || $known === 0) {
             throw new \InvalidArgumentException('budget_data_unavailable');
@@ -512,7 +523,9 @@ final class CredentialService
             $profile = is_array($found) ? $found : null;
         }
         $billed = is_array($usage) && array_key_exists('billedAmount', $usage) ? $usage['billedAmount'] : null;
-        $class = self::billedClass($billed);
+        $class = is_array($usage) && ($usage['billedClass'] ?? '') === 'pending' && ($billed === null || $billed === '')
+            ? 'pending'
+            : self::billedClass($billed);
         $reportKey = 'turn:' . $turnId . ':' . $source;
         $insert = $this->pdo->prepare(
             'INSERT INTO usage_records
@@ -589,6 +602,7 @@ final class CredentialService
             'providerSpendingPolicy' => (string) $row['provider_spending_policy'],
             'providerSpendingNotes' => $row['provider_spending_notes'],
             'officialDashboardUrl' => (string) $row['official_dashboard_url'],
+            'billedClass' => $this->aggregateBilledClass(),
             'revision' => (int) $row['revision'],
             'updatedAt' => gmdate('c', strtotime((string) $row['updated_at'] . ' UTC') ?: time()),
         ];
@@ -880,11 +894,126 @@ final class CredentialService
         return $items;
     }
 
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function queueManageRequest(?string $workerId, array $input): array
+    {
+        if (self::containsSecret($input)) {
+            throw new \InvalidArgumentException('secret_field');
+        }
+        if ($workerId === null || $workerId === '') {
+            throw new \InvalidArgumentException('missing');
+        }
+        $alias = isset($input['alias']) && is_string($input['alias']) ? trim($input['alias']) : '';
+        $action = isset($input['action']) && is_string($input['action']) ? $input['action'] : '';
+        if (preg_match('/^[a-z0-9][a-z0-9._-]{0,62}$/', $alias) !== 1 || !in_array($action, ['add', 'replace', 'remove'], true)) {
+            throw new \InvalidArgumentException('invalid_manage_request');
+        }
+        $id = Ids::uuid();
+        $this->pdo->beginTransaction();
+        try {
+            $insert = $this->pdo->prepare(
+                'INSERT INTO credential_manage_requests (id, worker_id, alias, action, status, created_at, updated_at)
+                 VALUES (:id, :worker_id, :alias, :action, :status, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insert->execute([
+                'id' => $id,
+                'worker_id' => $workerId,
+                'alias' => $alias,
+                'action' => $action,
+                'status' => 'pending',
+            ]);
+            $this->changes->append('credential_manage', $id, 1, 'queued');
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return [
+            'id' => $id,
+            'alias' => $alias,
+            'action' => $action,
+            'status' => 'pending',
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function pendingManageRequests(?string $workerId): array
+    {
+        if ($workerId === null || $workerId === '') {
+            return [];
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT id, alias, action, status, created_at FROM credential_manage_requests
+             WHERE worker_id = :worker_id AND status = :status ORDER BY created_at ASC LIMIT 20'
+        );
+        $statement->execute(['worker_id' => $workerId, 'status' => 'pending']);
+        $items = [];
+        foreach ($statement->fetchAll() ?: [] as $row) {
+            $items[] = [
+                'id' => $row['id'],
+                'alias' => $row['alias'],
+                'action' => $row['action'],
+                'status' => $row['status'],
+                'createdAt' => gmdate('c', strtotime((string) $row['created_at'] . ' UTC') ?: time()),
+            ];
+        }
+        return $items;
+    }
+
+    /** @param list<mixed> $ids */
+    public function ackManageRequests(string $workerId, array $ids): int
+    {
+        $acked = 0;
+        $this->pdo->beginTransaction();
+        try {
+            foreach ($ids as $id) {
+                if (!is_string($id) || preg_match('/^[0-9a-f-]{36}$/', $id) !== 1) {
+                    continue;
+                }
+                $update = $this->pdo->prepare(
+                    "UPDATE credential_manage_requests SET status = 'acked', updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND worker_id = :worker_id AND status = 'pending'"
+                );
+                $update->execute(['id' => $id, 'worker_id' => $workerId]);
+                if ($update->rowCount() === 1) {
+                    $acked++;
+                    $this->changes->append('credential_manage', $id, 2, 'acked');
+                }
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return $acked;
+    }
+
+    public function aggregateBilledClass(): string
+    {
+        $unknown = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class IN ('unknown', 'pending')")->fetchColumn();
+        if ($unknown > 0) {
+            return 'unknown';
+        }
+        $reported = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class = 'reported'")->fetchColumn();
+        if ($reported > 0) {
+            return 'reported';
+        }
+        $zero = (int) $this->pdo->query("SELECT COUNT(*) FROM usage_records WHERE billed_class = 'zero'")->fetchColumn();
+        return $zero > 0 ? 'zero' : 'unknown';
+    }
+
     /** @param list<array<string, mixed>> $items */
     private function blockedReason(array $items): ?string
     {
         foreach ($items as $item) {
-            if (($item['enabled'] ?? true) !== true || in_array($item['health'] ?? '', ['disabled', 'auth_failed', 'exhausted', 'unavailable'], true)) {
+            if (($item['enabled'] ?? true) !== true || in_array($item['health'] ?? '', ['disabled', 'auth_failed', 'exhausted', 'unavailable', 'throttled'], true)) {
                 return is_string($item['blockedReason'] ?? null) && $item['blockedReason'] !== ''
                     ? (string) $item['blockedReason']
                     : (string) ($item['health'] ?? 'unavailable');

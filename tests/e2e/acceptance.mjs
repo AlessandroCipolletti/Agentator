@@ -623,6 +623,7 @@ try {
       afterKill.session.payload.data.state === "recovering" || (afterKill.queue.payload.data.recovering ?? []).length > 0,
       "ambiguous kill leaves recovering visible",
     );
+    assert.ok((afterKill.queue.payload.data.recovering ?? []).length > 0 || afterKill.session.payload.data.recovery, "kill-after-dispatch keeps the original command recoverable");
   }
 
   const waitKill = await api("/api/v1/sessions", {
@@ -838,6 +839,52 @@ try {
     assert.equal(gitSettled.session.payload.data.recovery?.exactlyOnce, false, "uncertain Git recovery does not claim exactly-once");
   }
 
+  for (const window of ["before_dispatch", "after_dispatch", "before_ack"]) {
+    await stopWorker(owner.cookie);
+    workerProc = startWorker({ FIXTURE_CRASH_AT: window, FIXTURE_DELAY_MS: "30" });
+    await waitOnline(owner.cookie);
+    const crashSession = await api("/api/v1/sessions", {
+      method: "POST",
+      body: { title: `Crash ${window}` },
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+    });
+    await sendNative(owner, crashSession.payload.data.id, `crash ${window}`, `acc-crash-${window}`);
+    const crashed = await waitFor(async () => {
+      const session = await api(`/api/v1/sessions/${crashSession.payload.data.id}`, { cookie: owner.cookie });
+      return ["running", "queued", "recovering"].includes(session.payload.data.state) ? session : null;
+    }, 80, 250);
+    assert.ok(crashed, `${window} crash window starts the turn`);
+    await delay(500);
+    const beforeRestart = await allMessages(crashSession.payload.data.id, owner.cookie);
+    assert.ok(beforeRestart.filter((item) => item.role === "assistant").length <= 1, `${window} crash window does not duplicate the assistant message`);
+    await stopWorker(owner.cookie, "SIGKILL");
+    workerProc = startWorker({ FIXTURE_DELAY_MS: "30" });
+    await waitOnline(owner.cookie);
+    const recovered = await waitFor(async () => {
+      const session = await api(`/api/v1/sessions/${crashSession.payload.data.id}`, { cookie: owner.cookie });
+      const items = await allMessages(crashSession.payload.data.id, owner.cookie);
+      const assistants = items.filter((item) => item.role === "assistant");
+      const queue = await api(`/api/v1/sessions/${crashSession.payload.data.id}/queue`, { cookie: owner.cookie });
+      if (assistants.length > 1) return { duplicate: true, session, assistants, queue };
+      if (assistants.length === 1 || session.payload.data.state === "recovering" || (queue.payload.data.recovering ?? []).length > 0) {
+        return { duplicate: false, session, assistants, queue };
+      }
+      return null;
+    }, 120, 250);
+    assert.ok(recovered, `${window} crash recovers to one result or a visible recovering state`);
+    assert.equal(recovered.duplicate, false, `${window} recovery does not create a second assistant message`);
+    if (window === "before_dispatch") {
+      assert.ok(recovered.assistants.length <= 1, "before-dispatch recovery does not create a second command result");
+    }
+    if (window !== "before_dispatch" && recovered.assistants.length === 0) {
+      assert.ok(
+        recovered.session.payload.data.state === "recovering" || (recovered.queue.payload.data.recovering ?? []).length > 0,
+        `${window} ambiguous crash leaves recovering visible`,
+      );
+    }
+  }
+
   const loopDef = await publishWorkflow(owner, `ACC26 e2e loop ${Date.now()}`, [
     { id: "setItems", type: "set_variable", name: "items", value: { literal: ["a", "b"] } },
     {
@@ -861,7 +908,11 @@ try {
   }, 80, 250);
   assert.ok(loopDone, "loop run completes");
   const loopMessages = await allMessages(loopSession.payload.data.id, owner.cookie);
-  assert.equal(loopMessages.filter((item) => item.origin === "workflow").length, 2, "loop run has no hidden extra turns");
+  const loopWorkflow = loopMessages.filter((item) => item.origin === "workflow");
+  assert.equal(loopWorkflow.length, 2, "loop run has no hidden extra turns");
+  assert.equal(loopWorkflow[0]?.content.includes("Loop a"), true, "first loop message is Loop a");
+  assert.equal(loopWorkflow[1]?.content.includes("Loop b"), true, "second loop message is Loop b");
+  assert.equal(loopWorkflow.some((item) => item.content.includes("Loop c")), false, "loop run has no hidden extra turns");
 
   for (const definition of createdWorkflows) {
     const fresh = await api(`/api/v1/workflows/${definition.id}`, { cookie: owner.cookie });

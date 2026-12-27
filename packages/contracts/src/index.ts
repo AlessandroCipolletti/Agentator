@@ -636,6 +636,8 @@ export type InteractionRecord = {
   nativeSessionId: string;
   epoch: number;
   attempt: number;
+  commandId?: string | null;
+  fencingGeneration?: number | null;
   state: string;
   staleReason?: string | null;
   schema: InteractionSchema;
@@ -737,6 +739,7 @@ export type CredentialBudget = {
   providerSpendingPolicy: string;
   providerSpendingNotes: string | null;
   officialDashboardUrl: string;
+  billedClass?: string;
   revision: number;
 };
 
@@ -768,6 +771,13 @@ export type CredentialsData = {
   officialDashboardUrl: string;
   localManage: string;
   setupMode: string;
+  manageRequests?: Array<{
+    id: string;
+    alias: string;
+    action: string;
+    status: string;
+    createdAt: string;
+  }>;
 };
 
 export function isSessionRecord(value: unknown): value is SessionRecord {

@@ -27,6 +27,10 @@ export class ControlPlaneClient {
     return this.post("/api/v1/worker/credential-status", payload);
   }
 
+  async ackCredentialManage(ids: string[]): Promise<Record<string, unknown>> {
+    return this.post("/api/v1/worker/credential-manage-ack", { ids });
+  }
+
   async claim(epoch: number, limit: number): Promise<Record<string, unknown>> {
     return this.post("/api/v1/worker/claim", { epoch, limit });
   }

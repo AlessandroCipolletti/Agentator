@@ -100,6 +100,11 @@ final class WorkflowRunService
         if (CredentialService::textContainsSecret($text)) {
             throw new \InvalidArgumentException('secret_prompt');
         }
+        foreach (['projectId', 'rebind', 'folderId', 'scopeSnapshot'] as $scopeKey) {
+            if (array_key_exists($scopeKey, $input)) {
+                throw new \InvalidArgumentException('project_scope');
+            }
+        }
         $clientMessageId = isset($input['clientMessageId']) && is_string($input['clientMessageId'])
             ? trim($input['clientMessageId'])
             : '';
@@ -2568,7 +2573,24 @@ final class WorkflowRunService
             "SELECT 1 FROM workflow_block_runs WHERE run_id = :run_id AND status IN ('waiting', 'queued', 'running') LIMIT 1"
         );
         $statement->execute(['run_id' => $runId]);
-        return (bool) $statement->fetchColumn();
+        if ($statement->fetchColumn()) {
+            return true;
+        }
+        $interactions = $this->pdo->prepare(
+            "SELECT 1 FROM interactions WHERE run_id = :run_id AND state IN ('pending', 'answered', 'delivering') LIMIT 1"
+        );
+        $interactions->execute(['run_id' => $runId]);
+        if ($interactions->fetchColumn()) {
+            return true;
+        }
+        $commands = $this->pdo->prepare(
+            "SELECT 1 FROM commands c
+             INNER JOIN turns t ON t.id = c.turn_id
+             WHERE t.run_id = :run_id AND c.status IN ('queued', 'claimed', 'running', 'recovering')
+             LIMIT 1"
+        );
+        $commands->execute(['run_id' => $runId]);
+        return (bool) $commands->fetchColumn();
     }
 
     private function sessionHasActiveNativeTurn(string $sessionId): bool

@@ -659,6 +659,7 @@ export class WorkerJournal {
     maxParallelSessions: number;
     hardDollarCap: number | null;
     requirePreciseDollarCap: boolean;
+    billedClass: string;
   } | null {
     const row = this.db.prepare("SELECT budget_json FROM budget_hints WHERE id = 1").get() as { budget_json?: string } | undefined;
     if (!row?.budget_json) return null;
@@ -670,6 +671,9 @@ export class WorkerJournal {
         maxParallelSessions: typeof parsed.maxParallelSessions === "number" ? parsed.maxParallelSessions : 3,
         hardDollarCap: typeof parsed.hardDollarCap === "number" ? parsed.hardDollarCap : null,
         requirePreciseDollarCap: parsed.requirePreciseDollarCap === true,
+        billedClass: parsed.billedClass === "zero" || parsed.billedClass === "reported" || parsed.billedClass === "pending"
+          ? parsed.billedClass
+          : "unknown",
       };
     } catch {
       return null;

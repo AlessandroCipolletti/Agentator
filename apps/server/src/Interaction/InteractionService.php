@@ -415,8 +415,9 @@ final class InteractionService
         }
     }
 
-    public function staleOpenForTurn(string $turnId): void
+    public function staleOpenForTurn(string $turnId, string $reason = 'interaction_runtime_lost'): void
     {
+        $staleReason = in_array($reason, ['interaction_runtime_lost', 'provider_timeout'], true) ? $reason : 'interaction_runtime_lost';
         $statement = $this->pdo->prepare(
             "SELECT id, revision FROM interactions WHERE turn_id = :turn_id AND state IN ('pending', 'answered', 'delivering')"
         );
@@ -426,11 +427,11 @@ final class InteractionService
                 continue;
             }
             $update = $this->pdo->prepare(
-                "UPDATE interactions SET state = 'stale', stale_reason = 'interaction_runtime_lost',
+                "UPDATE interactions SET state = 'stale', stale_reason = :stale_reason,
                      revision = revision + 1, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND state IN ('pending', 'answered', 'delivering')"
             );
-            $update->execute(['id' => $row['id']]);
+            $update->execute(['id' => $row['id'], 'stale_reason' => $staleReason]);
             if ($update->rowCount() === 1) {
                 $this->changes->append('interaction', (string) $row['id'], (int) $row['revision'] + 1, 'stale');
             }
@@ -645,7 +646,8 @@ final class InteractionService
         if ($row === null) {
             return;
         }
-        $this->staleOpenForTurn((string) $row['turn_id']);
+        $reason = isset($event['staleReason']) && is_string($event['staleReason']) ? $event['staleReason'] : 'interaction_runtime_lost';
+        $this->staleOpenForTurn((string) $row['turn_id'], $reason);
         $this->markTurnNeedsRecovery((string) $row['turn_id'], (string) $row['session_id'], (string) $row['command_id']);
     }
 
@@ -837,6 +839,8 @@ final class InteractionService
             'nativeSessionId' => $row['native_session_id'],
             'epoch' => (int) $row['epoch'],
             'attempt' => (int) $row['attempt'],
+            'commandId' => $row['command_id'] ?? null,
+            'fencingGeneration' => isset($row['fencing_generation']) ? (int) $row['fencing_generation'] : null,
             'state' => $row['state'],
             'staleReason' => is_string($row['stale_reason'] ?? null) && $row['stale_reason'] !== '' ? $row['stale_reason'] : null,
             'schema' => self::publicSchema((string) $row['kind'], is_array($schema) ? $schema : []),

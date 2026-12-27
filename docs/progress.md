@@ -3616,3 +3616,100 @@ PHP `8200` and the fixture worker were stopped before the shared-database suite 
 
 Wait for the owner. Do not start Step 28 until the owner requests it.
 
+## Steps 24–27 control pass — Journal, waiting, acceptance, and credentials
+
+**Result: PASS**
+
+Date: 2026-12-27  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: combined control pass over Steps 24, 25, 26, and 27. Remaining MUST and quality gaps were closed without starting Step 28.  
+Out of scope and not started: Step 28 failover, admission across profiles, quota pause/reset retry, A18/A19, automatic native re-elicitation.
+
+PASS here means the Step 24–27 exit gates still hold after this control pass, with recorded limitations. Fixture runtime proves application plumbing only. Cached Grok Build login remains the live authorized credential.
+
+### What changed
+
+- Step 27 remote Settings can queue a local credential-management request that names only an alias and action. Migration `20261227_0020_credential_manage_requests` stores no secret columns. Heartbeat returns pending requests. The worker logs the alias and action, acknowledges the request, and the owner still completes add/replace/remove with the CLI.
+- Settings now shows allowance pools and unknown-identity aliases. Unknown identity is not treated as a fresh pool.
+- A child prompt cannot change the session credential or project scope. Local dispatch calls `childCannotChangeProfile`.
+- Failure classification now distinguishes account restriction, billing disabled, and user budget stop from auth failure and quota exhaustion. Those classes update local profile health without switching profiles.
+- Throttled profiles fail closed at PHP and local dispatch.
+- Heartbeat publishes aggregate billed class. Local dispatch uses that class instead of a hardcoded unknown. Pending billed class is recorded when the provider reports pending without an amount. A precise dollar cap still fails closed when billed usage is unknown or pending.
+- The owner can record `dashboard_confirmed` from Settings after checking the official dashboard. Worker-published dashboard confirmation is still stored as unverified.
+- Workflow completion now requires no pending interaction and no queued, claimed, running, or recovering command.
+- A pending interaction survives a backdated midnight timestamp and remains answerable.
+- Fixture `FIXTURE_TIMEOUT` and PHP `interaction_stale` with `staleReason=provider_timeout` mark the native request stale with a provider-timeout reason distinct from worker runtime loss.
+- Public interactions expose `commandId` and `fencingGeneration`.
+- Acceptance e2e injects `before_dispatch`, `after_dispatch`, and `before_ack` crash windows, tightens kill-after-dispatch recovery, and checks loop messages for hidden extra turns.
+
+### Commands
+
+```
+php -l apps/server/src/Credential/CredentialService.php
+php -l apps/server/src/Http/App.php
+php -l apps/server/src/Interaction/InteractionService.php
+php -l apps/server/src/Queue/FailureClassifier.php
+php -l apps/server/src/Session/TurnService.php
+php -l apps/server/src/Workflow/WorkflowRunService.php
+pnpm typecheck
+pnpm --filter @agentator/worker test
+pnpm --filter @agentator/web test
+pnpm --filter @agentator/contracts test
+php apps/server/bin/migrate.php
+php apps/server/bin/test.php
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+grok whoami --format json
+grok usage --json
+pnpm credentials:list
+```
+
+### Results
+
+- Schema is `20261227_0020_credential_manage_requests` (`schema_meta` 20). Auto Plan count is 0. `credentials_metadata` and `credential_manage_requests` have no secret columns.
+- Worker tests: 79 passed, including throttled fail-closed dispatch and child profile-scope rejection.
+- Web tests: 18 passed, including Settings allowance and local-request copy, and select chevron padding.
+- Contracts tests: 17 passed.
+- PHP suite passed, including midnight wait persistence, provider-timeout stale reason, interaction command/fence fields, long-run completion with no pending interaction or command, manage-request queue/ack, throttled refuse, and project-scope reject.
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0 in 539682 ms. Smoke, auth e2e, and secret-scan printed PASS. Worker, turns, waiting, and acceptance e2e scripts exited 0.
+- Live cached login: authenticated. Process env had `XAI_API_KEY`, `CURSOR_API_KEY`, and `GROK_BUILD_API_KEY` unset. `grok usage --json` reported plan Ultra, weekly period, `payAsYouGo.mode` unlimited, `usedCents` 0. Remaining quota stayed unknown. Billed amount stayed unknown.
+- Authenticated `GET /credentials` after restart returned alias `cached-login`, masked identifier `cached Grok login`, health `ready`, remaining quota `unknown`, setup `cli`, blocked reason none, dashboard URL present, max parallel 3, spending policy `unverified`, permitted models `grok-4.7` and `grok-4.6`, allowance summary present, manage-request list present, billed class `unknown`. The payload contained no `apiKey` field.
+- `pnpm credentials:list` against the fixture agent-data directory printed alias, method, masked identifier, health, and enabled state only.
+
+PHP `8200` and the fixture worker were stopped before the shared-database suite and started again afterward. The fixture worker restarted at epoch 63. Vite `5190` stayed up.
+
+### Provider-side spending policy
+
+- Status recorded in `owner_budget_settings`: `unverified`.
+- This pass observed `payAsYouGo.mode unlimited` and `usedCents 0` from `grok usage --json`.
+- Auto Top-up / no-overage dashboard confirmation was not run.
+- Application limits supplement provider-side controls. Zero overage is not promised.
+
+### Limitations
+
+- Fixture runtime is application plumbing only. It is not production Grok proof.
+- Automatic equivalent re-elicitation after provider timeout is not implemented. Explicit recovery remains required, as documented.
+- Literal overnight wait and physical iPhone checks were not run. Midnight persistence was proven by backdating `issued_at`.
+- `tests/e2e/grok-step11.mjs` stays outside `pnpm test`. Live Grok checks remain a separate authorized path.
+- Localhost setup view was not built. Secret add/replace/remove stay CLI-only.
+- Browser, viewport, screenshot, and click-through UI checks were not run. Settings completeness was verified by source inspection, unit tests, and authenticated `GET /credentials`.
+- Auto Top-up dashboard confirmation was not run. Provider-side spending policy remains `unverified`. Zero overage is not promised.
+- No real Grok Build user API key is present on this Mac. Live dispatch used cached login only.
+- Quota was not exhausted.
+- Dollar billed amount remains unknown.
+- Automatic failover and cross-profile admission remain Step 28.
+- Exactly-once native or Git side effects are not claimed.
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Physical iPhone UI
+- Literal overnight wait
+- Live dispatch with a Grok Build user API key
+- Auto Top-up dashboard confirmation
+- Paid quota exhaustion
+- `tests/e2e/grok-step11.mjs`
+
+### Next
+
+Wait for the owner. Do not start Step 28 until the owner requests it.
+
