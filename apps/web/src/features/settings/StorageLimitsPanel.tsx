@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { StorageLimits } from "@agentator/contracts";
-import { fetchStorageLimits, patchStorageLimits } from "../../api/client";
+import { deleteAttachment, fetchStorageLimits, patchStorageLimits } from "../../api/client";
 
 export function StorageLimitsPanel() {
   const [limits, setLimits] = useState<StorageLimits | null>(null);
@@ -27,6 +27,8 @@ export function StorageLimitsPanel() {
       </section>
     );
   }
+
+  const unused = limits.unusedAttachments ?? [];
 
   return (
     <section>
@@ -106,6 +108,28 @@ export function StorageLimitsPanel() {
       >
         Save storage limits
       </button>
+      <h3>Unused attachments</h3>
+      <p>Unused files are not referenced by queued work, messages, workflow runs, or running transcription. Active references stay.</p>
+      {unused.length === 0 ? <p>No unused attachments.</p> : null}
+      {unused.length > 0 ? (
+        <ul>
+          {unused.map((attachment) => (
+            <li key={attachment.id}>
+              {attachment.displayName} · {attachment.byteSize} bytes · {attachment.kind} · {attachment.retentionStatus}
+              <button
+                type="button"
+                onClick={() => {
+                  void deleteAttachment(attachment.id)
+                    .then(() => reload())
+                    .catch(() => setError("The unused attachment could not be deleted."));
+                }}
+              >
+                Delete unused {attachment.displayName}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </section>
   );

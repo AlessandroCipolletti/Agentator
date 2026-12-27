@@ -93,10 +93,10 @@ $sessions = new ConversationService($pdo, $changes, $projects, $inventory, $work
 $session = $sessions->create($workspaceId, $workerId, ['title' => 'Attachment session']);
 $turns = new TurnService($pdo, $changes);
 
-$login = (new AuthSessionService($pdo, $config))->create('Attachment HTTP', 'test', '127.0.0.1');
 $app = new App($config, $root . '/migrations');
 $origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
 $app->handle('GET', '/api/v1/health', []);
+$login = (new AuthSessionService($pdo, $config))->create('Attachment HTTP', 'test', '127.0.0.1');
 $cookie = [
     'Cookie' => Cookies::NAME . '=' . $login['token'],
     'Origin' => $origin,
@@ -477,6 +477,23 @@ expect($cancel3->status === 200 && ($cancel3->payload['data']['status'] ?? '') =
 $limits = $app->handle('GET', '/api/v1/storage-limits', ['Cookie' => Cookies::NAME . '=' . $login['token']]);
 expect($limits->status === 200 && isset($limits->payload['data']['maxAudioSeconds']), 'settings expose storage and transcription bounds');
 expect(isset($limits->payload['data']['hostUploadMaxBytes']) && isset($limits->payload['data']['attachmentCount']), 'settings expose a storage diagnostic summary');
+expect(is_array($limits->payload['data']['unusedAttachments'] ?? null), 'settings expose unused attachments for explicit deletion');
+$unusedUpload = $app->handle('POST', '/api/v1/attachments', $cookie + [
+    'Content-Type' => 'multipart/form-data; boundary=test',
+    'Idempotency-Key' => 'att-unused',
+], null, $uploadServer($session['id'], 'unused.md', "unused\n"));
+$unusedId = (string) ($unusedUpload->payload['data']['id'] ?? '');
+$unusedList = $app->handle('GET', '/api/v1/storage-limits', ['Cookie' => Cookies::NAME . '=' . $login['token']]);
+$unusedIds = array_map(static fn ($row) => is_array($row) ? (string) ($row['id'] ?? '') : '', $unusedList->payload['data']['unusedAttachments'] ?? []);
+expect($unusedUpload->status === 200 && in_array($unusedId, $unusedIds, true), 'an unreferenced upload appears in the unused attachment list');
+$unusedDelete = $app->handle('DELETE', '/api/v1/attachments/' . $unusedId, $cookie + [
+    'Idempotency-Key' => 'att-del-unused',
+    'Content-Type' => 'application/json',
+], '{}');
+expect($unusedDelete->status === 200 && ($unusedDelete->payload['data']['retentionStatus'] ?? '') === 'deleted', 'settings can explicitly delete an unused attachment');
+$afterUnused = $app->handle('GET', '/api/v1/storage-limits', ['Cookie' => Cookies::NAME . '=' . $login['token']]);
+$afterIds = array_map(static fn ($row) => is_array($row) ? (string) ($row['id'] ?? '') : '', $afterUnused->payload['data']['unusedAttachments'] ?? []);
+expect(!in_array($unusedId, $afterIds, true), 'a deleted unused attachment leaves the unused list');
 $patched = $app->handle('PATCH', '/api/v1/storage-limits', $cookie + [
     'Content-Type' => 'application/json',
     'Idempotency-Key' => 'att-limits',

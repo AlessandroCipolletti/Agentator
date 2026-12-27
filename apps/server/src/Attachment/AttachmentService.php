@@ -268,6 +268,31 @@ final class AttachmentService
         return $this->publicRow($this->row($id) ?? []);
     }
 
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listUnused(int $limit = 40): array
+    {
+        $bounded = max(1, min(40, $limit));
+        $statement = $this->pdo->query(
+            "SELECT * FROM attachments WHERE retention_status <> 'deleted' ORDER BY updated_at DESC LIMIT 80"
+        );
+        $unused = [];
+        foreach ($statement !== false ? $statement->fetchAll() : [] as $row) {
+            if (!is_array($row) || !is_string($row['id'] ?? null) || $this->isReferenced((string) $row['id'])) {
+                continue;
+            }
+            $public = $this->publicRow($row);
+            $public['preview'] = null;
+            $public['previewTruncated'] = false;
+            $unused[] = $public;
+            if (count($unused) >= $bounded) {
+                break;
+            }
+        }
+        return $unused;
+    }
+
     public function deleteUnused(string $id): array
     {
         $row = $this->row($id);
@@ -544,6 +569,12 @@ final class AttachmentService
         $messages = $this->pdo->query('SELECT attachment_refs FROM messages WHERE attachment_refs IS NOT NULL');
         foreach ($messages !== false ? $messages->fetchAll() : [] as $message) {
             if (is_array($message) && str_contains((string) ($message['attachment_refs'] ?? ''), $id)) {
+                return true;
+            }
+        }
+        $runs = $this->pdo->query('SELECT attachment_refs FROM workflow_runs WHERE attachment_refs IS NOT NULL');
+        foreach ($runs !== false ? $runs->fetchAll() : [] as $run) {
+            if (is_array($run) && str_contains((string) ($run['attachment_refs'] ?? ''), $id)) {
                 return true;
             }
         }

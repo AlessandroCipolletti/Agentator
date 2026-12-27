@@ -81,7 +81,7 @@ Step 28 extends credential metadata with failover policy, confirmed-reset retry,
 
 Created through Step 29: push_subscriptions and notification_preferences.
 
-Step 30 adds private authenticated uploads, worker-verified plan previews, and local Whisper dictation. Files stay under `PRIVATE_STORAGE_PATH` outside `public/`. PHP never globs the Mac filesystem. Audio is transcribed on the Mac and is not sent to the coding agent by default.
+Step 30 adds private authenticated uploads, worker-verified plan previews, and local Whisper dictation. Files stay under `PRIVATE_STORAGE_PATH` outside `public/`. PHP never globs the Mac filesystem. Audio is transcribed on the Mac and is not sent to the coding agent by default. Settings expose storage limits, a diagnostic summary, and explicit deletion of unused attachments.
 
 Step 31 is owner-excluded. Git-backed workspace/project memory, pinned master conversations, semantic search, and autonomous delegation are not installed. A new session still starts with a frozen project or workspace scope snapshot, no copied transcript, and no native handle. Native Plan mode writes `.plan.md` files under `plans/<project-name>/` in the approved working directory. Global sessions use `plans/workspace/`. Those files stay on disk as ordinary project files. Agentator does not commit them; the owner commits them by hand.
 

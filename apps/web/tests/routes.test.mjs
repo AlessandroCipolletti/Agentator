@@ -241,6 +241,9 @@ test("composer attachment, plan preview, and dictation controls exist without au
   assert.match(limits, /Max audio seconds/);
   assert.match(limits, /Retain recordings after transcription/);
   assert.match(limits, /Diagnostic summary/);
+  assert.match(limits, /Unused attachments/);
+  assert.match(limits, /Delete unused/);
+  assert.match(limits, /deleteAttachment/);
   assert.match(client, /\/api\/v1\/attachments/);
   assert.match(client, /FormData/);
   assert.match(client, /XMLHttpRequest/);

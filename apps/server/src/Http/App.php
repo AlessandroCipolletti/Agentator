@@ -1068,10 +1068,11 @@ final class App
         try {
             if ($method === 'GET' && $path === '/api/v1/storage-limits') {
                 $attachments->purgeExpiredUnused();
-                return new ApiResult(Envelope::success($limits->current(), $requestId), 200, $requestId);
+                return new ApiResult(Envelope::success($this->storageLimitsPayload($limits, $attachments), $requestId), 200, $requestId);
             }
             if ($method === 'PATCH' && $path === '/api/v1/storage-limits') {
-                return new ApiResult(Envelope::success($limits->patch($parsed), $requestId), 200, $requestId);
+                $limits->patch($parsed);
+                return new ApiResult(Envelope::success($this->storageLimitsPayload($limits, $attachments), $requestId), 200, $requestId);
             }
             if ($method === 'POST' && $path === '/api/v1/attachments') {
                 if ($upload === null) {
@@ -1753,6 +1754,16 @@ final class App
         ], $requestId);
 
         return new ApiResult($payload, $ok ? 200 : 503, $requestId);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function storageLimitsPayload(StorageLimits $limits, AttachmentService $attachments): array
+    {
+        $payload = $limits->current();
+        $payload['unusedAttachments'] = $attachments->listUnused();
+        return $payload;
     }
 
     private function isMutation(string $method): bool

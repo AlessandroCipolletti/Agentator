@@ -1103,6 +1103,7 @@ export type StorageLimits = {
   hostPostMaxBytes?: number;
   attachmentCount?: number;
   queuedTranscriptions?: number;
+  unusedAttachments?: AttachmentRecord[];
   schemaVersion: number;
 };
 

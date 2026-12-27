@@ -112,6 +112,7 @@ Backup guidance: dump MySQL/MariaDB and copy private attachments before schema c
 - The Mac worker needs `/opt/homebrew/bin/ffmpeg` and `/opt/homebrew/bin/whisper`. The default local model is `tiny`. The first transcription may download that model into `~/.cache/whisper` with owner awareness. Do not configure a paid external speech API.
 - Apple Silicon is the supported local transcription host. Italian, English, and automatic language detection are supported.
 - `Permissions-Policy` allows `microphone=(self)` so MediaRecorder can capture while the page is active.
+- Settings lists unused attachments and can delete a file only when it is not referenced by queued work, messages, workflow runs, or running transcription.
 
 ## Push references rechecked
 
