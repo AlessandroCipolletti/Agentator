@@ -45,6 +45,10 @@ test("clarification cards submit option ids and keep accepted distinct from ackn
   assert.match(cards, /Question id: \{question.id\}/);
   assert.match(cards, /Question batch:/);
   assert.match(cards, /Custom text allowed/);
+  assert.match(cards, /Awaiting you/);
+  assert.match(cards, /Submit answer/);
+  assert.match(cards, /Other — provide a custom answer/);
+  assert.match(cards, /Additional context \(optional\)/);
   assert.match(validate, /invalid_cardinality/);
   assert.match(validate, /allowCustom/);
   assert.match(validate, /multiSelect/);
@@ -57,6 +61,10 @@ test("permission cards stay distinct and never offer always-approve", async () =
   const validate = await readFile(resolve(root, "src/features/interactions/validate.ts"), "utf8");
   assert.match(cards, /card-permission/);
   assert.match(cards, /card-question/);
+  assert.match(cards, /Confirm decision/);
+  assert.match(cards, /Allow once/);
+  assert.match(cards, /The default action is deny/);
+  assert.match(cards, /sensitive \? \(deny\?\.optionId \?\? "deny"\)/);
   assert.match(validate, /always/);
   assert.match(validate, /git push --force/);
   assert.equal(cards.includes("always-approve control"), false);
@@ -123,6 +131,9 @@ test("plan review cards show native preview and keep cancel distinct from approv
   assert.match(cards, /Request changes/);
   assert.match(cards, /Cancel plan/);
   assert.match(cards, /plan-preview/);
+  assert.match(cards, /plan-file-row/);
+  assert.match(cards, /plan-preview-\$\{item.id\}/);
+  assert.match(cards, /\n            Open\n/);
   assert.match(cards, /plan-actions/);
   assert.match(cards, /Supported decisions: approve, request changes with notes, or cancel/);
   assert.match(cards, /Opening this page does not approve the plan/);

@@ -30,6 +30,7 @@ import {
   fetchWorkflowVersion,
   fetchWorkflows,
   fetchWorkspace,
+  approveDirtyBaseline,
   patchSession,
   pauseSession,
   recoverSession,
@@ -71,6 +72,7 @@ export function SessionPage() {
   const [draft, setDraft] = useState("");
   const [draftRevision, setDraftRevision] = useState(0);
   const [attachmentId, setAttachmentId] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const [modelId, setModelId] = useState("grok-4.7");
@@ -259,6 +261,8 @@ export function SessionPage() {
     setQueuePage(0);
     setSequencePage(0);
     setLoadingSession(true);
+    setAttachmentId(null);
+    setRecording(false);
     setDraft(readDraft(sessionId));
   }, [sessionId]);
 
@@ -581,7 +585,9 @@ export function SessionPage() {
       setError(
         reason === "unsupported_capability" || reason === "stale_catalogue"
           ? `The selected model or mode is not available (${reason}).`
-          : requestError(caught, "Send failed. Retry uses the same idempotency key"),
+          : reason === "attachment_unsupported" || reason === "attachments_unsupported"
+            ? "Native transport attaches one file. Extra required attachments cannot be sent (attachment_unsupported)."
+            : requestError(caught, "Send failed. Retry uses the same idempotency key"),
       );
       if (!sessionId) navigate(`/conversation/${current.id}`);
     } finally {
@@ -792,6 +798,76 @@ export function SessionPage() {
                 </button>
               </div>
             ) : null}
+            {session?.state === "quota_blocked" ? (
+              <div className="recovery-banner" role="status">
+                <p>
+                  The selected credential reached its available quota.
+                  {session.rehydrationRequired
+                    ? " Explicit rehydration is required before another authorized profile can continue."
+                    : " No eligible backup is assumed. The next prompt stays saved until a credential becomes available."}
+                  {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
+                </p>
+                <div className="row">
+                  <Link to="/settings" className="btn-secondary">
+                    Manage credentials
+                  </Link>
+                  {session.rehydrationRequired ? (
+                    <button type="button" onClick={() => setDetailsOpen(true)}>
+                      Rehydrate explicitly
+                    </button>
+                  ) : (
+                    <button type="button" onClick={() => void mutateControl("resume")}>
+                      Retry
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : null}
+            {session?.state === "paused" ? (
+              <div className="notice warn" role="status">
+                <p>The session is paused by the owner. Resume continues the retained queue.</p>
+                {session.rehydrationRequired ? (
+                  <button type="button" onClick={() => setDetailsOpen(true)}>
+                    Rehydrate explicitly
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => void mutateControl("resume")}>
+                    Resume
+                  </button>
+                )}
+              </div>
+            ) : null}
+            {session?.blockedReason === "dirty_baseline" ? (
+              <div className="notice warn" role="status">
+                <p>Unrelated dirty files are present. Approve a safe separation strategy before mutating work continues. Existing changes are never stashed, reset, or cleaned automatically.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void approveDirtyBaseline(session.id, session.revision)
+                      .then((updated) => {
+                        setSession(updated);
+                        setError(null);
+                      })
+                      .catch((caught) => setError(requestError(caught, "Dirty baseline approval was rejected")));
+                  }}
+                >
+                  Approve dirty baseline
+                </button>
+              </div>
+            ) : null}
+            {session?.state === "offline" || session?.blockedReason === "worker_offline" ? (
+              <div className="notice warn" role="status">
+                The worker is offline. Queued jobs are retained. This is not a user pause or a quota pause.
+              </div>
+            ) : null}
+            {session?.blockedReason === "severe_error" || session?.workflowRun?.cursor?.reason === "severe_error" ? (
+              <div className="recovery-banner" role="status">
+                <p>A severe error paused the remaining workflow. Resume retries only a verified never-started dispatch. Skip with audit does not count as success. Cancel stops the run.</p>
+                <button type="button" onClick={() => setDetailsOpen(true)}>
+                  Open recovery actions
+                </button>
+              </div>
+            ) : null}
             <ConversationTranscript
               messages={messages}
               emptyTitle={emptyTitle}
@@ -801,6 +877,7 @@ export function SessionPage() {
               workspaceScope={workspaceScope}
               copied={copied}
               copyFallback={copyFallback}
+              recording={recording}
               onCopy={(id, content) => void copyText(id, content)}
               onOpenPlan={(next) => void openPlanPreview(next)}
             />
@@ -871,6 +948,8 @@ export function SessionPage() {
             onSend={(nextModel, nextMode) => void send(nextModel, nextMode)}
             onStartWorkflow={() => void startWorkflow()}
             onAttachmentChange={setAttachmentId}
+            attachmentId={attachmentId}
+            onRecordingChange={setRecording}
             onNeedSession={() => {
               void ensureSession().then((created) => {
                 if (created && !sessionId) navigate(`/conversation/${created.id}`);

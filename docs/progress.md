@@ -5543,3 +5543,89 @@ This pass rechecked R01 through R04 against the plans, mockups, and current sour
 
 Wait for the owner. Do not start R05 until asked. Auto Plan was not seeded.
 
+## Redesign R05 — Interactions, dictation, and attachments
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R05 restyled in-conversation questions, permissions, plan review, quota recovery, dictation, and attachments inside the R04 conversation layout. Recovery, dirty-baseline, rebind, git, and workflow-run controls remain reachable.
+
+### What landed
+
+- Clarifying questions and multi-select questions are amber “Awaiting you” cards with option rows, Other/custom text when the native request allows it, and Submit answer disabled until the draft is valid.
+- Opening or focusing a card still never submits it. `?interaction=` still focuses the matching card.
+- Permission cards show sanitized command context, Allow once, extra native options, Deny, and Confirm decision. Always-approve stays hidden. Sensitive allow still requires explicit confirm.
+- Plan review shows the plan file, bounded preview, outline when the native plan has one, Approve plan, Request changes, and Cancel plan. Request-changes notes remain required. Agent follow-up stays blocked while plan review is pending.
+- Quota pause shows a red banner with Manage credentials and Retry. User pause, worker offline, dirty baseline, severe error, and uncertainty keep distinct copy.
+- Retry, reconcile, cancel, skip, fresh-session handoff, Approve dirty baseline, and explicit rehydration remain available.
+- Dictation uses a recording timer, Cancel recording, and Stop & transcribe. Attachments appear as chips. Upload, local worker file attach, language, retry, cancel, and transcript-insert conflict handling remain.
+- Native transport still attaches one file. A second attach and `attachment_unsupported` fail visibly.
+- Workflow pause, resume, skip, insert-while-paused, cancel variants, discovered files, and application approval remain in conversation details.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Inbox restyle remains for R06
+- Dedicated workflow run-details remains in conversation details until R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R06 until asked. Auto Plan was not seeded.
+
+## Redesign R05 control pass — Interactions, dictation, and attachments
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The R05 control pass rechecked the plan, mockups 09–14 and 31, and the current source. Remaining gaps were closed without starting R06.
+
+### What improved
+
+- Sensitive permission cards now default to Deny. Non-sensitive cards still default to Allow once. Confirm decision remains the only submit action. Always-approve stays hidden.
+- Question cards use the question as the title, keep Other/custom text, and show multi-select additional context. Request ids stay in details.
+- Plan review has a file row with Open, a bounded preview, Request changes, Approve plan, and Cancel plan. Request-changes notes stay required and appear when Request changes is chosen.
+- Quota Retry is shown only when resume is currently valid. When rehydration is required, the banner opens explicit rehydration instead.
+- Attachment chips clear after send and when switching sessions. A second attach still fails visibly. Extra attach, local file, language, retry, cancel, and transcript-insert conflict controls remain reachable.
+- User pause, quota pause, worker offline, dirty baseline, severe error, and uncertainty keep distinct copy. Workflow-run controls remain in conversation details.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Inbox restyle remains for R06
+- Dedicated workflow run-details remains in conversation details until R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- R05 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R06 until asked. Auto Plan was not seeded.
+

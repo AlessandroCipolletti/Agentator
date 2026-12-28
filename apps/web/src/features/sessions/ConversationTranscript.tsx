@@ -1,4 +1,4 @@
-import { FileText, Sparkles, User } from "lucide-react";
+import { FileText, Mic, Sparkles, User } from "lucide-react";
 import type { TranscriptMessage } from "@agentator/contracts";
 import { formatClock } from "./conversationHelpers";
 
@@ -11,6 +11,7 @@ export function ConversationTranscript({
   workspaceScope,
   copied,
   copyFallback,
+  recording,
   onCopy,
   onOpenPlan,
 }: {
@@ -22,6 +23,7 @@ export function ConversationTranscript({
   workspaceScope: boolean;
   copied: string | null;
   copyFallback: string | null;
+  recording?: boolean;
   onCopy: (id: string, content: string) => void;
   onOpenPlan: (next: { path: string; size?: number; hash?: string; rootId?: string }) => void;
 }) {
@@ -29,10 +31,10 @@ export function ConversationTranscript({
     return (
       <div className="conversation-empty">
         <span className="conversation-empty-icon" aria-hidden="true">
-          <Sparkles />
+          {recording ? <Mic /> : <Sparkles />}
         </span>
-        <h2>{emptyTitle}</h2>
-        <p>{emptyBody}</p>
+        <h2>{recording ? "Describe your idea" : emptyTitle}</h2>
+        <p>{recording ? "Recording is transcribed into the message composer." : emptyBody}</p>
         {showEmptyScope && workspaceScope ? <p>Workspace scope uses the workspace root, not project roots.</p> : null}
         {showEmptyScope && scopeChips.length > 0 ? (
           <div className="scope-chip-row">

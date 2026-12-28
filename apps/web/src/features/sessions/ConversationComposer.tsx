@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, Paperclip, Sparkles } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Mic, Paperclip, Sparkles } from "lucide-react";
 import {
   decodeComposerSelection,
   encodeComposerSelection,
@@ -8,7 +8,7 @@ import {
   type WorkflowDefinition,
   type WorkflowInput,
 } from "@agentator/contracts";
-import { ComposerAttach } from "./ComposerAttach";
+import { ComposerAttach, type ComposerAttachHandle } from "./ComposerAttach";
 import { catalogueModels, catalogueModes, composerModeLabel, draftKey, nativeModeLabel } from "./conversationHelpers";
 
 export function ConversationComposer({
@@ -38,7 +38,9 @@ export function ConversationComposer({
   onSend,
   onStartWorkflow,
   onAttachmentChange,
+  attachmentId,
   onNeedSession,
+  onRecordingChange,
 }: {
   session: SessionRecord | null;
   draft: string;
@@ -66,12 +68,16 @@ export function ConversationComposer({
   onSend: (modelId: string, mode: string) => void;
   onStartWorkflow: () => void;
   onAttachmentChange: (id: string | null) => void;
+  attachmentId: string | null;
   onNeedSession: () => void;
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
   const modeRef = useRef<HTMLDivElement | null>(null);
   const modelRef = useRef<HTMLDivElement | null>(null);
+  const attachRef = useRef<ComposerAttachHandle | null>(null);
   const models = catalogueModels(catalogue);
   const modes = catalogueModes(catalogue);
   const selected = decodeComposerSelection(modeChoice);
@@ -122,30 +128,67 @@ export function ConversationComposer({
 
   return (
     <form className="composer conversation-composer" onSubmit={submit}>
+      {session ? (
+        <ComposerAttach
+          ref={attachRef}
+          session={session}
+          draft={draft}
+          setDraft={(value) => {
+            onDraftChange(value);
+            localStorage.setItem(draftKey(session.id), value);
+          }}
+          draftRevision={draftRevision}
+          bumpDraftRevision={onBumpDraft}
+          textareaRef={textareaRef}
+          disabled={archived}
+          attachmentId={attachmentId}
+          onAttachmentChange={onAttachmentChange}
+          onRecordingChange={(next) => {
+            setRecording(next);
+            onRecordingChange?.(next);
+          }}
+        />
+      ) : null}
       <label className="sr-only" htmlFor="conversation-prompt">
         Prompt
       </label>
-      <textarea
-        id="conversation-prompt"
-        ref={textareaRef}
-        value={draft}
-        placeholder="Message the agent…"
-        disabled={archived || createBlocked}
-        onChange={(event) => onDraftChange(event.target.value)}
-        onKeyDown={onComposerKey}
-      />
+      {recording ? null : (
+        <textarea
+          id="conversation-prompt"
+          ref={textareaRef}
+          value={draft}
+          placeholder="Message the agent…"
+          disabled={archived || createBlocked}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={onComposerKey}
+        />
+      )}
       <div className="composer-toolbar">
         <div className="composer-tools">
-          {session ? null : (
-            <>
-              <button type="button" className="icon-button" aria-label="Attach" disabled={archived || createBlocked} onClick={onNeedSession}>
-                <Paperclip aria-hidden="true" />
-              </button>
-              <button type="button" className="icon-button" aria-label="Dictate" disabled={archived || createBlocked} onClick={onNeedSession}>
-                Dictate
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Attach"
+            disabled={archived || createBlocked}
+            onClick={() => {
+              if (!session) onNeedSession();
+              else attachRef.current?.attach();
+            }}
+          >
+            <Paperclip aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Dictate"
+            disabled={archived || createBlocked || recording}
+            onClick={() => {
+              if (!session) onNeedSession();
+              else attachRef.current?.dictate();
+            }}
+          >
+            <Mic aria-hidden="true" />
+          </button>
           <div className="picker" ref={modeRef}>
             <button
               type="button"
@@ -303,21 +346,6 @@ export function ConversationComposer({
           <ArrowUp aria-hidden="true" />
         </button>
       </div>
-      {session ? (
-        <ComposerAttach
-          session={session}
-          draft={draft}
-          setDraft={(value) => {
-            onDraftChange(value);
-            localStorage.setItem(draftKey(session.id), value);
-          }}
-          draftRevision={draftRevision}
-          bumpDraftRevision={onBumpDraft}
-          textareaRef={textareaRef}
-          disabled={archived}
-          onAttachmentChange={onAttachmentChange}
-        />
-      ) : null}
       {workflowSelected && selectedWorkflow ? (
         <section className="stack workflow-composer-inputs">
           <p>

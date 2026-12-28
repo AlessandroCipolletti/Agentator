@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import { FileText, X } from "lucide-react";
 import {
   insertTranscriptAtCursor,
   type AttachmentListing,
@@ -36,25 +37,35 @@ function extensionFor(mime: string): string {
   return "webm";
 }
 
-export function ComposerAttach({
-  session,
-  draft,
-  setDraft,
-  draftRevision,
-  bumpDraftRevision,
-  textareaRef,
-  disabled,
-  onAttachmentChange,
-}: {
-  session: SessionRecord;
-  draft: string;
-  setDraft: (value: string) => void;
-  draftRevision: number;
-  bumpDraftRevision: () => void;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
-  disabled: boolean;
-  onAttachmentChange: (id: string | null) => void;
-}) {
+function formatTimer(total: number): string {
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+export type ComposerAttachHandle = {
+  attach: () => void;
+  dictate: () => void;
+};
+
+export const ComposerAttach = forwardRef<
+  ComposerAttachHandle,
+  {
+    session: SessionRecord;
+    draft: string;
+    setDraft: (value: string) => void;
+    draftRevision: number;
+    bumpDraftRevision: () => void;
+    textareaRef: RefObject<HTMLTextAreaElement | null>;
+    disabled: boolean;
+    attachmentId: string | null;
+    onAttachmentChange: (id: string | null) => void;
+    onRecordingChange?: (recording: boolean) => void;
+  }
+>(function ComposerAttach(
+  { session, draft, setDraft, draftRevision, bumpDraftRevision, textareaRef, disabled, attachmentId, onAttachmentChange, onRecordingChange },
+  ref,
+) {
   const [attachment, setAttachment] = useState<AttachmentRecord | null>(null);
   const [listing, setListing] = useState<AttachmentListing | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -72,6 +83,37 @@ export function ComposerAttach({
   const cursorRef = useRef({ start: 0, end: 0, revision: 0 });
   const timerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const onAttachmentChangeRef = useRef(onAttachmentChange);
+  onAttachmentChangeRef.current = onAttachmentChange;
+
+  useEffect(() => {
+    onRecordingChange?.(recording);
+  }, [onRecordingChange, recording]);
+
+  useEffect(() => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    recorderRef.current?.stop();
+    recorderRef.current = null;
+    setRecording(false);
+    setSeconds(0);
+    setAttachment(null);
+    setListing(null);
+    setStatus(null);
+    setError(null);
+    setPendingJob(null);
+    setConflict(null);
+    setOfflineHint(false);
+    setProgress(null);
+    setRetryJob(null);
+    onAttachmentChangeRef.current(null);
+  }, [session.id]);
+
+  useEffect(() => {
+    if (attachmentId === null) setAttachment(null);
+  }, [attachmentId]);
 
   useEffect(() => {
     return () => {
@@ -131,7 +173,14 @@ export function ComposerAttach({
     return () => window.clearInterval(timer);
   }, [pendingJob, session.id, draft, draftRevision, setDraft, bumpDraftRevision]);
 
+  function refuseSecondFile(): boolean {
+    if (!attachment) return false;
+    setError("Native transport attaches one file. Remove the current attachment before adding another.");
+    return true;
+  }
+
   async function onUpload(file: File) {
+    if (refuseSecondFile()) return;
     setError(null);
     setProgress(0);
     setStatus("Uploading…");
@@ -149,6 +198,7 @@ export function ComposerAttach({
   }
 
   async function openPicker() {
+    if (refuseSecondFile()) return;
     setError(null);
     try {
       await requestLocalFileList(session.id);
@@ -167,6 +217,7 @@ export function ComposerAttach({
   }
 
   async function chooseLocal(file: AttachmentListing["files"][number]) {
+    if (refuseSecondFile()) return;
     try {
       const stored = await attachLocalFile({
         sessionId: session.id,
@@ -314,8 +365,20 @@ export function ComposerAttach({
     setStatus("Transcript inserted. Review and edit it before sending.");
   }
 
+  useImperativeHandle(ref, () => ({
+    attach: () => {
+      if (disabled) return;
+      if (refuseSecondFile()) return;
+      fileRef.current?.click();
+    },
+    dictate: () => {
+      if (disabled || recording) return;
+      void startDictation();
+    },
+  }));
+
   return (
-    <div className="stack">
+    <div className="composer-extras">
       <input
         ref={fileRef}
         type="file"
@@ -326,8 +389,64 @@ export function ComposerAttach({
           event.target.value = "";
         }}
       />
-      <div className="row">
-        <button type="button" disabled={disabled} onClick={() => fileRef.current?.click()}>
+      {attachment ? (
+        <div className="attachment-chip-row">
+          <span className="attachment-chip">
+            <FileText aria-hidden="true" />
+            {attachment.displayName}
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`Remove ${attachment.displayName}`}
+              onClick={() => {
+                void deleteAttachment(attachment.id).then(() => {
+                  setAttachment(null);
+                  onAttachmentChange(null);
+                  setStatus(null);
+                });
+              }}
+            >
+              <X aria-hidden="true" />
+            </button>
+          </span>
+          <span className="muted-copy">
+            Attached {attachment.displayName} · {attachment.byteSize} bytes · {attachment.retentionStatus}
+            {attachment.relativePath ? ` · ${attachment.relativePath}` : ""}
+          </span>
+          {attachment.displayName.endsWith(".plan.md") || attachment.kind === "plan_artifact" ? (
+            <button type="button" onClick={() => void previewPlan()}>
+              Preview plan
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {recording ? (
+        <div className="dictation-bar" role="status">
+          <span className="dictation-live">
+            <span className="dictation-dot" aria-hidden="true" />
+            Recording {formatTimer(seconds)}
+          </span>
+          <div className="row">
+            <button type="button" onClick={() => void stopDictation(true)}>
+              Cancel recording
+            </button>
+            <button type="button" className="btn-primary" onClick={() => void stopDictation(false)}>
+              Stop & transcribe
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <details className="composer-extra-actions">
+        <summary>More attach and dictation options</summary>
+        <div className="row">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            if (refuseSecondFile()) return;
+            fileRef.current?.click();
+          }}
+        >
           Attach
         </button>
         <button type="button" disabled={disabled} onClick={() => void openPicker()}>
@@ -385,36 +504,14 @@ export function ComposerAttach({
             Retry transcription
           </button>
         ) : null}
-      </div>
+        </div>
+      </details>
       {progress !== null ? <p>Upload progress: {Math.round(progress * 100)}%</p> : null}
-      {attachment ? (
-        <p>
-          Attached {attachment.displayName} · {attachment.byteSize} bytes · {attachment.retentionStatus}
-          {attachment.relativePath ? ` · ${attachment.relativePath}` : ""}
-          <button
-            type="button"
-            onClick={() => {
-              void deleteAttachment(attachment.id).then(() => {
-                setAttachment(null);
-                onAttachmentChange(null);
-                setStatus(null);
-              });
-            }}
-          >
-            Remove
-          </button>
-          {attachment.displayName.endsWith(".plan.md") || attachment.kind === "plan_artifact" ? (
-            <button type="button" onClick={() => void previewPlan()}>
-              Preview plan
-            </button>
-          ) : null}
-        </p>
-      ) : null}
       {attachment?.preview ? (
         <pre aria-label="Plan preview">{attachment.preview}</pre>
       ) : null}
       {listing ? (
-        <ul>
+        <ul className="local-file-list">
           {listing.files.map((file) => (
             <li key={`${file.rootId}:${file.relativePath}`}>
               <button type="button" onClick={() => void chooseLocal(file)}>
@@ -440,7 +537,7 @@ export function ComposerAttach({
       {error ? <p role="alert">{error}</p> : null}
     </div>
   );
-}
+});
 
 export function attachedId(attachment: AttachmentRecord | null): string[] {
   return attachment ? [attachment.id] : [];

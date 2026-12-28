@@ -15,6 +15,7 @@ async function readSessionSources() {
     "src/features/sessions/PromptQueue.tsx",
     "src/features/sessions/SessionDetails.tsx",
     "src/features/sessions/conversationHelpers.ts",
+    "src/features/sessions/ComposerAttach.tsx",
   ];
   const parts = await Promise.all(files.map((file) => readFile(resolve(root, file), "utf8")));
   return parts.join("\n");
@@ -148,10 +149,16 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.equal(session.includes("Cards and inbox arrive in a later step"), false);
   assert.match(session, /InteractionCards/);
   assert.match(session, /Composer text is a follow-up/);
+  assert.match(session, /Manage credentials/);
+  assert.match(session, /session.rehydrationRequired \?/);
+  assert.match(session, /Rehydrate explicitly/);
+  assert.match(session, /Approve dirty baseline/);
   const cards = await readFile(resolve(root, "src/features/interactions/InteractionCards.tsx"), "utf8");
   const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
   const app = await readFile(resolve(root, "src/app/App.tsx"), "utf8");
   assert.match(cards, /Submit answer/);
+  assert.match(cards, /Awaiting you/);
+  assert.match(cards, /Confirm decision/);
   assert.match(cards, /Allow/);
   assert.match(cards, /Deny/);
   assert.match(cards, /Accepted/);
@@ -338,6 +345,10 @@ test("composer attachment, plan preview, and dictation controls exist without au
   assert.match(attach, /isTypeSupported/);
   assert.match(attach, /getUserMedia/);
   assert.match(attach, /Cancel recording/);
+  assert.match(attach, /Stop & transcribe/);
+  assert.match(attach, /attachment-chip/);
+  assert.match(attach, /if \(attachmentId === null\) setAttachment\(null\)/);
+  assert.match(attach, /Native transport attaches one file/);
   assert.match(attach, /iPhone may suspend recording/);
   assert.match(attach, /Keyboard dictation is available/);
   assert.match(attach, /insertTranscriptAtCursor/);
