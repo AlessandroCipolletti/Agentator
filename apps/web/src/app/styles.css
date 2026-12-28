@@ -1805,6 +1805,7 @@ a.btn-secondary svg,
   select,
   textarea,
   .nav-link,
+  .settings-subnav-link,
   .icon-button,
   .mac-chip {
     min-height: var(--tap);
@@ -1862,6 +1863,7 @@ a.btn-secondary svg,
   .interaction-stack,
   .login-stack,
   .settings-stack,
+  .settings-page,
   .workflow-stack,
   .workflow-editor,
   .workflows-page,
@@ -1870,6 +1872,33 @@ a.btn-secondary svg,
   .workflow-history-page,
   .workflow-run-page {
     max-width: 100%;
+  }
+
+  button,
+  input,
+  select,
+  textarea,
+  .nav-link,
+  .settings-subnav-link,
+  .icon-button,
+  .mac-chip {
+    min-height: var(--tap);
+  }
+
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-subnav {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .settings-row,
+  .settings-toggle,
+  .settings-section-head {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .workflow-builder-layout,
@@ -1918,7 +1947,8 @@ a.btn-secondary svg,
     max-width: 100%;
   }
 
-  .composer {
+  .composer,
+  .conversation-composer {
     position: sticky;
     bottom: 0;
     width: 100%;
@@ -2515,6 +2545,156 @@ a.btn-secondary svg,
 
 .app-frame {
   position: relative;
+}
+
+.settings-page {
+  display: grid;
+  gap: 20px;
+}
+
+.settings-hero h1 {
+  margin: 0 0 6px;
+}
+
+.settings-hero p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.settings-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.settings-subnav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--control);
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.settings-subnav-link svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.settings-subnav-link.active {
+  background: #232a2e;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.settings-subnav-link.active svg {
+  color: var(--accent);
+}
+
+.settings-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-section-head h2,
+.settings-card h3 {
+  margin: 0;
+}
+
+.settings-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.settings-row,
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-row p,
+.settings-toggle em {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.settings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-list li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-summary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-toggle span {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-card summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.settings-card details,
+details.settings-card {
+  display: grid;
+  gap: 12px;
+}
+
+.error-page {
+  display: grid;
+  place-items: center;
+  min-height: 50vh;
+}
+
+.error-card {
+  width: min(480px, 100%);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.error-card h1 {
+  margin-top: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

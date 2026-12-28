@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { WorkspaceData } from "@agentator/contracts";
-import { fetchWorkspace } from "../../api/client";
+import type { CredentialsData, DiagnosticsData, WorkspaceData } from "@agentator/contracts";
+import { fetchCredentials, fetchDiagnostics, fetchWorkspace } from "../../api/client";
 
 function formatWhen(value: string | null | undefined): string {
   if (!value) return "never";
@@ -8,14 +8,29 @@ function formatWhen(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toISOString();
 }
 
+function reachabilityClass(value: string): string {
+  if (value === "online") return "pill ok";
+  if (value === "stale") return "pill warn";
+  return "pill err";
+}
+
 export function WorkerStatusPanel() {
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsData | null>(null);
+  const [credentials, setCredentials] = useState<CredentialsData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
-      setWorkspace(await fetchWorkspace());
+      const [nextWorkspace, nextDiagnostics, nextCredentials] = await Promise.all([
+        fetchWorkspace(),
+        fetchDiagnostics().catch(() => null),
+        fetchCredentials().catch(() => null),
+      ]);
+      setWorkspace(nextWorkspace);
+      setDiagnostics(nextDiagnostics);
+      setCredentials(nextCredentials);
       setError(null);
     } catch {
       setError("Worker status is unavailable.");
@@ -41,12 +56,14 @@ export function WorkerStatusPanel() {
 
   const worker = workspace?.worker;
   const reachability = worker?.reachability ?? "offline";
+  const workerVersion = worker?.version ?? (typeof diagnostics?.worker?.version === "string" ? diagnostics.worker.version : null);
+  const concurrency = credentials?.budget.maxParallelSessions;
 
   return (
-    <section className="stack">
-      <h2>Worker setup</h2>
-      <p>Start the Mac worker with <code>pnpm worker:start</code>. Stop it with Ctrl+C. The worker only connects outbound.</p>
-      <p>Enroll once with <code>pnpm worker:enroll</code>, then put the printed worker id and secret reference in the private env file.</p>
+    <section className="stack settings-stack">
+      <div className="settings-section-head">
+        <h2>Local worker</h2>
+      </div>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
@@ -55,13 +72,62 @@ export function WorkerStatusPanel() {
       {loading ? <p>Loading worker status…</p> : null}
       {loading ? null : (
         <>
-          <p>
-            Reachability: <strong>{reachability}</strong>
-          </p>
-          <p>Last heartbeat: {formatWhen(worker?.lastHeartbeatAt)}</p>
-          <p>Epoch: {worker?.epoch ?? "none"}</p>
-          {reachability === "stale" ? <p>The last heartbeat is stale. Queued commands stay queued until the worker is online again.</p> : null}
-          {reachability === "offline" ? <p>The worker is offline. Queued commands stay queued until a heartbeat returns.</p> : null}
+          <div className="settings-card">
+            <h3>Connection</h3>
+            <div className="settings-row">
+              <div>
+                <strong>{worker?.approvedName || "Local Mac"}</strong>
+                <p className="muted-copy">Last heartbeat {formatWhen(worker?.lastHeartbeatAt)}</p>
+                <p className="muted-copy">
+                  Reachability: <strong>{reachability}</strong>
+                </p>
+                <p className="muted-copy">Last heartbeat: {formatWhen(worker?.lastHeartbeatAt)}</p>
+                <p className="muted-copy">Epoch: {worker?.epoch ?? "none"}</p>
+              </div>
+              <span className={reachabilityClass(reachability)}>{reachability}</span>
+            </div>
+            {reachability === "stale" ? <p>The last heartbeat is stale. Queued commands stay queued until the worker is online again.</p> : null}
+            {reachability === "offline" ? <p>The worker is offline. Queued commands stay queued until a heartbeat returns.</p> : null}
+          </div>
+          <div className="settings-card">
+            <h3>Workspace root</h3>
+            <div className="settings-row">
+              <div>
+                <strong>{workspace?.workspace?.displayLabel || "Approved workspace"}</strong>
+                <p className="muted-copy">{workspace?.workspace?.rootRef || "Root reference is published by the Mac worker."}</p>
+              </div>
+            </div>
+            <p className="muted-copy">The workspace root is configured on the Mac. This page does not change it.</p>
+          </div>
+          <div className="settings-card">
+            <h3>Worker version</h3>
+            <div className="settings-row">
+              <div>
+                <strong>{workerVersion ?? "missing"}</strong>
+                <p className="muted-copy">Provider version: {diagnostics?.providerVersion ?? "missing"}</p>
+              </div>
+              <button type="button" onClick={() => void reload()}>
+                Check connection
+              </button>
+            </div>
+          </div>
+          <div className="settings-card">
+            <h3>Execution</h3>
+            <div className="settings-row">
+              <div>
+                <strong>Maximum concurrent sessions</strong>
+                <p className="muted-copy">Independent conversations may run in parallel up to the saved budget.</p>
+              </div>
+              <span className="pill">{concurrency ?? "unknown"}</span>
+            </div>
+            <p className="muted-copy">Reconnect and sleep controls stay on the Mac. Keep the Mac awake with <code>caffeinate</code> during long runs.</p>
+          </div>
+          <div className="settings-card">
+            <h3>Setup</h3>
+            <p>Start the Mac worker with <code>pnpm worker:start</code>. Stop it with Ctrl+C. The worker only connects outbound.</p>
+            <p>Enroll once with <code>pnpm worker:enroll</code>, then put the printed worker id and secret reference in the private env file.</p>
+            <p className="muted-copy">Pairing uses the enrolled worker secret, not the browser password.</p>
+          </div>
         </>
       )}
     </section>

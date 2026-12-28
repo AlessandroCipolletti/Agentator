@@ -1,16 +1,15 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "./Shell";
-import { PlaceholderPage } from "./PlaceholderPage";
 import { ErrorPage } from "./ErrorPage";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { HealthProvider } from "./HealthStatus";
-import { PLACEHOLDER_ROUTES } from "./routes";
 import { AuthProvider, LoginPage, useAuth } from "../features/auth";
 import { WorkspacePage } from "../features/workspace";
 import { ProjectPage } from "../features/projects";
 import { SessionPage } from "../features/sessions";
 import { InboxPage } from "../features/inbox";
 import { WorkflowEditorPage, WorkflowHistoryPage, WorkflowPreviewPage, WorkflowRunDetailsPage, WorkflowsPage } from "../features/workflows";
+import { SettingsPage } from "../features/settings";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -136,17 +135,62 @@ export function App() {
                   </RequireAuth>
                 }
               />
-              {PLACEHOLDER_ROUTES.filter((route) => !["/login", "/workspace", "/project", "/conversation", "/inbox", "/workflows"].includes(route.path)).map((route) => (
-                <Route
-                  key={route.path}
-                  path={route.path}
-                  element={
-                    <RequireAuth>
-                      <PlaceholderPage title={route.label} summary={route.summary} />
-                    </RequireAuth>
-                  }
-                />
-              ))}
+              <Route
+                path="/settings"
+                element={
+                  <RequireAuth>
+                    <Navigate to="/settings/worker" replace />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/worker"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="worker" />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/credentials"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="credentials" />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/notifications"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="notifications" />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/security"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="security" />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/storage"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="storage" />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/settings/*"
+                element={
+                  <RequireAuth>
+                    <SettingsPage section="missing" />
+                  </RequireAuth>
+                }
+              />
               <Route
                 path="*"
                 element={

@@ -6035,3 +6035,98 @@ This pass rechecked R09 against the plan and mockups 18, 19, and 33. Remaining p
 
 Wait for the owner. Do not start R10 until asked. Auto Plan was not seeded.
 
+## Redesign R10 — Settings, mobile adaptation, and closeout
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R10 split Settings into five subpages, adapted the desktop redesign for mobile and PWA, restyled the leftover error and crash pages, and kept current extras reachable. Mockup-only controls were not added. Auto Plan was not seeded.
+
+### What changed
+
+- `/settings` redirects to `/settings/worker`. The other subpages are `/settings/credentials`, `/settings/notifications`, `/settings/security`, and `/settings/storage`. Login `?next=` already allowed `/settings/...` paths.
+- Local worker shows reachability, last heartbeat, epoch, workspace root, version, concurrency from the saved budget, and enroll/start instructions. The worker still starts on the Mac and connects outbound.
+- Credentials show alias, health, and real usage or quota status. Sample percentages were not copied. Add local profile is a modal that queues a Mac request and never collects a secret. Failover, catalogue default model, Fast-mode cost warning, paid-usage budgets, and dashboard no-overage confirmation remain.
+- Notifications list registered devices, enable this browser, send a test, and keep preference toggles plus Home Screen instructions. `phoneDeliveryClaimed` stays false unless a real device proof exists. Inbox remains authoritative.
+- Security shows the server-configured password, 14-day trusted devices, active sessions, revoke one, revoke all, and log out. Worker pairing uses a separate credential. No in-app password change was added.
+- Storage shows attachment counts and editable limits, unused-attachment deletion, and authenticated diagnostics. Database size is not reported by the storage API, so the page says so. Workspace-memory configure and conversation export were not added.
+- Mobile layout keeps the collapsible sidebar, stacked conversation and queue, 44px taps, and a reachable composer. The service worker still caches only the public shell and skips `/api/`. Logout still clears private caches.
+- Conversation “Manage credentials” now opens `/settings/credentials`.
+- Error and crash pages use the dark panel layout.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm test` exit 0
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated diagnostics, credentials, storage, devices, workspace, and push returned 401; login succeeded; diagnostics `status` ok, `phoneDeliveryClaimed` false, models `grok-4.7` and `grok-4.6`; credentials alias `cached-login` health `ready` quota `unknown` with no percent usage; storage attachment count and retention hours present, no database byte field; devices listed the current session; workspace reachability `stale`, root `local-workspace`; push VAPID configured; capabilities default model `grok-4.7`; logout succeeded
+
+### Limitations
+
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI and iPhone checks were not run by the agent
+- Desktop mockups do not replace owner-run iPhone checks
+- Database storage size is not exposed by the current storage API
+- Live worker reachability was `stale` during the API check because the Mac worker was not running
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+- R10 work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Owner-run iPhone Home Screen, microphone, Plan, archive, and real push checks
+- Production HTTPS host checks
+
+### Next
+
+Wait for the owner. The redesign steps are implemented. Do not start a later step until asked. Auto Plan was not seeded.
+
+## Redesign R10 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+This pass rechecked R10 against the plan and mockups 20 through 24 and 29. Remaining settings, leftover-layout, and closeout gaps were closed. No later step was started.
+
+### Gaps closed
+
+- Local worker, notifications, security, and storage pages now follow the quieter card layout. Extra enroll, replace/remove, budget, install, unsubscribe, and unused-attachment controls stay reachable.
+- Credentials keep the alias table and allocation section first. Allowances, token totals, queue replace/remove, and budget caps stay in a details section. Automatic switching is a real per-profile failover control. Usage still shows health and quota status, not sample percentages.
+- The add-profile modal rejects an invalid alias, queues the Mac request, and applies the chosen priority after the worker publishes that alias.
+- Unknown `/settings/...` paths stay inside the settings subnav instead of dropping to a generic not-found page.
+- Diagnostics keep every authenticated check and also show PHP relay, local worker, and agent adapter rows from live data.
+- Earlier redesigned screens still use the dark shell, conversation layout, inbox, and workflow routes. Mockup-only controls were not added.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm test` exit 0 on the second full run. The first full run failed in acceptance with `fixture commit lands before the dropped acknowledgement`; a leftover worker process was present during that failure and was gone before the passing re-run
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated diagnostics, credentials, storage, devices, workspace, and push returned 401; login succeeded; diagnostics `status` ok, `phoneDeliveryClaimed` false, models `grok-4.7` and `grok-4.6`; credentials alias `cached-login` health `ready` quota `unknown` priority 10 failover false with no percent usage; storage attachment count and retention hours present, no database byte field; devices listed the current session; workspace reachability `stale`, root `local-workspace`; push VAPID configured and `phoneDeliveryClaimed` false; capabilities default model `grok-4.7`; logout succeeded
+
+### Limitations
+
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI and iPhone checks were not run by the agent
+- Desktop mockups do not replace owner-run iPhone checks
+- Database storage size is not exposed by the current storage API
+- Live worker reachability was `stale` during the API check because the Mac worker was not running
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+- R10 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Owner-run iPhone Home Screen, microphone, Plan, archive, and real push checks
+- Production HTTPS host checks
+
+### Next
+
+Wait for the owner. The redesign steps are implemented. Do not start a later step until asked. Auto Plan was not seeded.
+

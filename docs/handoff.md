@@ -70,6 +70,8 @@ Step receipts: `docs/progress.md`.
 
 Not run: browser UI, physical iPhone, production HTTPS host, paid quota exhaustion, exhaustive 38-turn paid workflow.
 
+The redesign mockups are desktop-only. Agent sessions do not run browser click-through. Owner-run iPhone checks remain required.
+
 ## Worker commands
 
 | Action | Command |
@@ -102,6 +104,7 @@ The worker connects outbound only. Restart it manually after sleep, crash, or Ct
 - Serve the built SPA, `manifest.webmanifest`, `/sw.js`, and icons from the HTTPS origin.
 - iPhone delivery needs iOS 16.4 or later, a Home Screen install, and explicit permission.
 - Regular Safari remains usable without push. The inbox stays authoritative.
+- Settings is split into Local worker, Credentials & budgets, Notifications, Security, and Storage & diagnostics. `/settings` opens the worker page. Unknown `/settings/...` paths stay inside the settings subnav.
 - Settings can register, test, unsubscribe, and inspect preferences.
 - A provider accept is not phone delivery. A24 remains owner-run.
 - If push is disabled, use Inbox.

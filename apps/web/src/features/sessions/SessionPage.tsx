@@ -837,7 +837,7 @@ export function SessionPage() {
                   {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
                 </p>
                 <div className="row">
-                  <Link to="/settings" className="btn-secondary">
+                  <Link to="/settings/credentials" className="btn-secondary">
                     Manage credentials
                   </Link>
                   {session.rehydrationRequired ? (

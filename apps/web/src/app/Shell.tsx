@@ -23,6 +23,12 @@ function breadcrumbFor(pathname: string, search: string): string {
   if (/^\/workflows\/[^/]+\/history(\/|$)/.test(pathname)) return "Workflows / History";
   if (/^\/workflows\/[^/]+\/runs\//.test(pathname)) return "Workflows / Run details";
   if (/^\/workflows\/[^/]+$/.test(pathname)) return "Workflows / Editor";
+  if (pathname === "/settings" || pathname === "/settings/worker") return "Settings / Local worker";
+  if (pathname === "/settings/credentials") return "Settings / Credentials & budgets";
+  if (pathname === "/settings/notifications") return "Settings / Notifications";
+  if (pathname === "/settings/security") return "Settings / Security";
+  if (pathname === "/settings/storage") return "Settings / Storage & diagnostics";
+  if (pathname.startsWith("/settings/")) return "Settings";
   const route = PLACEHOLDER_ROUTES.find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
   return route?.label ?? "Agentator";
 }
@@ -57,7 +63,11 @@ export function Shell({ children }: { children: ReactNode }) {
     const main = document.getElementById("main");
     main?.focus();
     const route = PLACEHOLDER_ROUTES.find((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`));
-    document.title = route ? `${route.label} · Agentator` : "Agentator";
+    document.title = location.pathname.startsWith("/settings")
+      ? `${breadcrumbFor(location.pathname, location.search)} · Agentator`
+      : route
+        ? `${route.label} · Agentator`
+        : "Agentator";
     setMenuOpen(false);
   }, [location.pathname]);
 
