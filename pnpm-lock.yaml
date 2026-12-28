@@ -6,7 +6,11 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      basic-ftp:
+        specifier: ^6.2.8
+        version: 6.2.8
 
   apps/web:
     dependencies:
@@ -496,6 +500,10 @@ packages:
     resolution: {integrity: sha512-Jk24mGVzPSBapc3c6BQYCfVl0utM/TSF2m45rv7N751py9N6Xyfu+gDyAXEUxxREstjLmpCgHq4ucYuQaP9BQQ==}
     engines: {node: '>=6.0.0'}
     hasBin: true
+
+  basic-ftp@6.2.8:
+    resolution: {integrity: sha512-LSrBgbjPkOP/C3UxYDFajpp9SI3A2TdXIl7LpUDDvHXwo6BCXLWBYQijkOKKLDdBFZxGSsxf+x+lD05/9MrL+w==}
+    engines: {node: '>=10.0.0'}
 
   browserslist@4.30.0:
     resolution: {integrity: sha512-t4ozzUM4hG9tl8A7aKwCVFmXBSbKDkYeduivsnuYQ50ZremInN4uYkxAq4AnwqLxOp03cC4cMf3Dl2VkCxOUEQ==}
@@ -1054,6 +1062,8 @@ snapshots:
       - supports-color
 
   baseline-browser-mapping@2.11.46: {}
+
+  basic-ftp@6.2.8: {}
 
   browserslist@4.30.0:
     dependencies:

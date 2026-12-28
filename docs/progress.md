@@ -6180,3 +6180,40 @@ Standing rules still hold: product name Agentator, catalogue `grok-4.7` / `grok-
 
 Wait for the owner. The redesign closeout is complete. Do not start a later step until asked. Auto Plan was not seeded.
 
+## FTP deploy script
+
+**Result: script ready. Live FTP upload not run.**
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: owner-requested `pnpm bad` FTP deploy, matching the local Drawing.Me-TS flow. Public files go to `public_html/workspace/Agentator`. Private PHP files go to `agentator-private`. The SPA, API, service worker, and worker URLs work under that subdirectory.  
+Out of scope: live FTP upload, production MySQL setup, production HTTPS proof, iPhone checks, commit, and push.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm test` exit 0
+- `pnpm build` exit 0
+- `AGENTATOR_BASE=/workspace/Agentator/ pnpm build:web` wrote `/workspace/Agentator/` asset URLs
+- `node scripts/deploy.js` without FTP settings exited 1 and did not upload
+
+### Limitations
+
+- Live FTP upload was not run
+- Production MySQL, private server `.env`, migrations, and HTTPS remain owner/host setup
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- iPhone checks were not run
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+- Deploy work is uncommitted
+
+### Tests not run
+
+- Live FTP upload
+- Production HTTPS host checks
+- Owner-run iPhone checks
+
+### Next
+
+Wait for the owner. Run `pnpm bad` only when a live upload is wanted. Do not start a later step until asked. Auto Plan was not seeded.
+

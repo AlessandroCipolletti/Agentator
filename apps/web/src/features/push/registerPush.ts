@@ -12,7 +12,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   if (!("serviceWorker" in navigator)) {
     return null;
   }
-  return navigator.serviceWorker.register("/sw.js");
+  return navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
 }
 
 export async function clearServiceWorkerCaches(): Promise<void> {

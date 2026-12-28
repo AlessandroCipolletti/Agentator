@@ -9,7 +9,8 @@ use Agentator\Server\Persistence\Migrator;
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
 
-$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+$envPath = is_readable($root . '/.env') ? $root . '/.env' : dirname($root, 2) . '/.env';
+$config = Config::fromEnvFile($envPath);
 if (!$config->isValid()) {
     $missing = $config->missingRequired();
     fwrite(STDERR, "Config invalid" . ($missing === [] ? '' : ': ' . implode(', ', $missing)) . PHP_EOL);

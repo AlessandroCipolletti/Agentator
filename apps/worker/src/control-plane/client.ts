@@ -8,6 +8,11 @@ export type WorkerClientOptions = {
   version: string;
 };
 
+function controlPlaneUrl(baseUrl: string, path: string): URL {
+  const base = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return new URL(path.replace(/^\//, ""), base);
+}
+
 export class ControlPlaneClient {
   constructor(private readonly options: WorkerClientOptions) {}
 
@@ -56,7 +61,7 @@ export class ControlPlaneClient {
   }
 
   async downloadAttachment(id: string): Promise<{ bytes: Buffer; hash: string; size: number }> {
-    const response = await fetch(new URL(`/api/v1/worker/attachments/${id}`, this.options.baseUrl), {
+    const response = await fetch(controlPlaneUrl(this.options.baseUrl, `/api/v1/worker/attachments/${id}`), {
       headers: this.headers(false),
       signal: AbortSignal.timeout(20000),
     });
@@ -94,14 +99,14 @@ export class ControlPlaneClient {
   }
 
   private async get(path: string, retrySafe = false): Promise<Record<string, unknown>> {
-    return this.request(() => fetch(new URL(path, this.options.baseUrl), {
+    return this.request(() => fetch(controlPlaneUrl(this.options.baseUrl, path), {
       headers: this.headers(false),
       signal: AbortSignal.timeout(8000),
     }), retrySafe);
   }
 
   private async post(path: string, body: Record<string, unknown>, retrySafe = false): Promise<Record<string, unknown>> {
-    return this.request(() => fetch(new URL(path, this.options.baseUrl), {
+    return this.request(() => fetch(controlPlaneUrl(this.options.baseUrl, path), {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify(body),

@@ -1,12 +1,15 @@
 {
   "name": "agentator",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@10.32.1",
   "engines": {
     "node": ">=22.13"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   },
   "scripts": {
     "dev:web": "pnpm --filter @agentator/web dev",
@@ -34,6 +37,10 @@
     "test": "pnpm --filter @agentator/contracts test && pnpm --filter @agentator/web test && pnpm --filter @agentator/worker test && php apps/server/bin/test.php && node tests/e2e/smoke.mjs && node tests/e2e/auth.mjs && node tests/e2e/worker.mjs && node tests/e2e/turns.mjs && node tests/e2e/waiting.mjs && node tests/e2e/acceptance.mjs && node tests/e2e/security-host.mjs && node tests/e2e/secret-scan.mjs",
     "test:server": "php apps/server/bin/test.php",
     "ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "build": "pnpm build:web && pnpm --filter @agentator/worker build && pnpm --filter @agentator/contracts build"
+    "build": "pnpm build:web && pnpm --filter @agentator/worker build && pnpm --filter @agentator/contracts build",
+    "bad": "pnpm run ci && node scripts/deploy.js"
+  },
+  "devDependencies": {
+    "basic-ftp": "^6.2.8"
   }
 }

@@ -39,12 +39,13 @@ Versioned migrations live in `apps/server/migrations`. Current schema is `202612
 
 Production upload, when you authorize it:
 
-1. Build the SPA with `pnpm build:web`.
-2. Upload `apps/web/dist` as static files.
-3. Upload `apps/server` with a locally built `vendor/` if the host has no Composer.
-4. Point the document root at `apps/server/public` plus rewrite routing.
-5. Keep `.env`, private storage, logs, source, and backups outside the document root.
+1. Copy `.env.deploy.example` to `.env.deploy` and fill in the FTP login.
+2. Put production PHP settings in `.env.production`, or create `agentator-private/.env` on the server.
+3. Run `pnpm bad`. It runs CI, builds the SPA for the public subdirectory, and uploads public web files plus private PHP files over FTP.
+4. Keep `.env`, private storage, logs, source, and backups outside the document root.
+5. Apply migrations from the private folder after a backup: `php agentator-private/bin/migrate.php`.
 6. Confirm HTTPS and that `/.env`, `/logs`, `/backups`, and `/storage` return 404.
+7. Point the Mac worker `CONTROL_PLANE_URL` at the public HTTPS URL, including the subdirectory.
 
 Production host access was not available. Do not treat local checks as production proof. Details: `docs/deployment.md`.
 

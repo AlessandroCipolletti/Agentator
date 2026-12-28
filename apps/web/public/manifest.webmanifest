@@ -2,20 +2,20 @@
   "name": "Agentator",
   "short_name": "Agentator",
   "description": "Private owner control plane",
-  "start_url": "/workspace",
-  "scope": "/",
+  "start_url": "./workspace",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#111316",
   "theme_color": "#111316",
   "icons": [
     {
-      "src": "/icons/icon-192.png",
+      "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

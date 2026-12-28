@@ -5,6 +5,9 @@ vendor/
 .DS_Store
 .env
 .env.local
+.env.deploy
+.env.production
+.deploy-stage/
 *.log
 .phpunit.result.cache
 scripts/provider-smoke/evidence/*.json

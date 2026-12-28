@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 const roots = ["apps/web/dist", "apps/server/public", "apps/worker/dist", "packages/contracts/dist"];
 const forbidden = [];
 const skipFiles = new Set(["tests/e2e/secret-scan.mjs"]);
-const localSecretFiles = [".env", ".env.local", "tests/fixtures/.auth-local"];
+const localSecretFiles = [".env", ".env.local", ".env.deploy", ".env.production", "tests/fixtures/.auth-local"];
 const DUMMY_HASH = "$2y$12$iseFBVgSzXQSFXzWTLwDXeC9fEwaI/A0lgmaIlqBWPFyLb57PGXuq";
 
 function looksSecret(text, path) {

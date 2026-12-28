@@ -154,13 +154,15 @@ Logs:
 
 Production upload:
 
-- Build the SPA with `pnpm build:web` on a machine that has Node
-- Upload `apps/web/dist` as static files
-- Upload `apps/server` PHP, `vendor/`, and migrations outside or beside the public document root according to the host layout
-- Point the document root at `apps/server/public` or copy that public tree
-- Keep `.env`, private storage, logs, and backups outside the document root
-- Apply migrations only after a backup
+- Copy `.env.deploy.example` to `.env.deploy`. That file stays local and is not committed.
+- Copy `.env.production.example` to `.env.production` for the first upload, or create `.env` in the private server folder.
+- Run `pnpm bad` on a machine that has Node, Composer, and the FTP login. It runs CI, builds the SPA for the public path, and uploads over FTP.
+- Public files go to `FTP_REMOTE_DIR`, for example `public_html/workspace/Agentator`.
+- Private PHP, `vendor/`, migrations, `.env`, and storage go to `FTP_PRIVATE_DIR`, default `agentator-private`, outside `public_html`.
+- Keep `.env`, private storage, logs, and backups outside the document root. Later deploys keep the existing private `.env`, storage, logs, and backups.
+- Apply migrations only after a backup: `php agentator-private/bin/migrate.php`
 - Confirm HTTPS, rewrite routing, and that `/.env`, `/logs`, `/backups`, and `/storage` return 404
+- Point the Mac worker `CONTROL_PLANE_URL` at the public HTTPS URL, including the subdirectory
 - Docker is not required on the production host
 - Do not deploy without owner authorization
 

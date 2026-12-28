@@ -1,5 +1,6 @@
+const BASE = new URL("./", self.location.href).pathname;
 const SHELL_CACHE = "agentator-shell-v1";
-const SHELL = ["/", "/index.html", "/workspace", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+const SHELL = [BASE, `${BASE}index.html`, `${BASE}workspace`, `${BASE}manifest.webmanifest`, `${BASE}icons/icon-192.png`, `${BASE}icons/icon-512.png`];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -22,10 +23,10 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) {
     return;
   }
-  if (url.pathname.startsWith("/api/")) {
+  if (url.pathname.includes("/api/")) {
     return;
   }
-  if (SHELL.includes(url.pathname) || url.pathname.startsWith("/icons/")) {
+  if (SHELL.includes(url.pathname) || url.pathname.startsWith(`${BASE}icons/`)) {
     event.respondWith(
       caches.match(request).then((cached) => cached || fetch(request)),
     );
@@ -39,7 +40,7 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let payload = { title: "Agentator", body: "A request is waiting", href: "/inbox" };
+  let payload = { title: "Agentator", body: "A request is waiting", href: `${BASE}inbox` };
   try {
     const parsed = event.data ? event.data.json() : null;
     if (parsed && typeof parsed === "object") {
@@ -50,7 +51,7 @@ self.addEventListener("push", (event) => {
       };
     }
   } catch {
-    payload = { title: "Agentator", body: "A request is waiting", href: "/inbox" };
+    payload = { title: "Agentator", body: "A request is waiting", href: `${BASE}inbox` };
   }
   event.waitUntil(
     self.registration.showNotification(payload.title, {
@@ -77,7 +78,10 @@ self.addEventListener("notificationclick", (event) => {
 
 function safeHref(value) {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("://")) {
-    return "/inbox";
+    return `${BASE}inbox`;
   }
-  return value;
+  if (value.startsWith(BASE)) {
+    return value;
+  }
+  return `${BASE.replace(/\/$/, "")}${value}`;
 }

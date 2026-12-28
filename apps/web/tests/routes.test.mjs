@@ -303,7 +303,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(html, /#111316/);
   assert.match(manifest, /standalone/);
   assert.match(manifest, /#111316/);
-  assert.match(sw, /\/api\//);
+  assert.match(sw, /api\//);
   assert.match(sw, /CLEAR_PRIVATE/);
   assert.match(sw, /client\.navigate/);
   assert.match(sw, /openWindow/);
@@ -449,6 +449,6 @@ test("settings subpages keep current extras and omit mockup-only controls", asyn
   assert.match(css, /settings-subnav/);
   assert.match(css, /min-height:\s*var\(--tap\)/);
   assert.match(css, /grid-template-columns:\s*1fr/);
-  assert.match(sw, /url\.pathname\.startsWith\("\/api\/"\)/);
+  assert.match(sw, /url\.pathname\.includes\("\/api\/"\)/);
   assert.equal(sw.includes("cache.put"), false);
 });

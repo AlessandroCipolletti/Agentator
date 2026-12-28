@@ -11,7 +11,8 @@ use Agentator\Server\Storage\PrivateStorage;
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
 
-$config = Config::fromEnvFile(dirname($root, 2) . '/.env');
+$envPath = is_readable($root . '/.env') ? $root . '/.env' : dirname($root, 2) . '/.env';
+$config = Config::fromEnvFile($envPath);
 if (!$config->isValid()) {
     fwrite(STDERR, "Config invalid\n");
     exit(1);

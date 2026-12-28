@@ -91,6 +91,12 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+export function apiUrl(path: string): string {
+  const base = import.meta.env.BASE_URL || "/";
+  const prefix = base.endsWith("/") ? base : `${base}/`;
+  return `${prefix}${path.replace(/^\//, "")}`;
+}
+
 async function parseEnvelope<T>(response: Response, guard: (value: unknown) => value is T): Promise<T> {
   const payload: unknown = await response.json();
   if (!isApiEnvelope(payload)) {
@@ -119,24 +125,24 @@ async function parseEnvelope<T>(response: Response, guard: (value: unknown) => v
 }
 
 export async function fetchHealth(): Promise<HealthData> {
-  const response = await fetch("/api/v1/health", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/health"), { credentials: "include" });
   return parseEnvelope(response, isHealthData);
 }
 
 export async function fetchDiagnostics(): Promise<DiagnosticsData> {
-  const response = await fetch("/api/v1/diagnostics", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/diagnostics"), { credentials: "include" });
   return parseEnvelope(response, isDiagnosticsData);
 }
 
 export async function fetchSession(): Promise<AuthSessionData> {
-  const response = await fetch("/api/v1/auth/session", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/auth/session"), { credentials: "include" });
   const data = await parseEnvelope(response, isAuthSessionData);
   setCsrfToken(data.csrfToken ?? null);
   return data;
 }
 
 export async function login(password: string, deviceAlias: string): Promise<AuthSessionData> {
-  const response = await fetch("/api/v1/auth/login", {
+  const response = await fetch(apiUrl("/api/v1/auth/login"), {
     method: "POST",
     credentials: "include",
     headers: {
@@ -156,7 +162,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function fetchDevices(): Promise<AuthDevicesData> {
-  const response = await fetch("/api/v1/auth/devices", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/auth/devices"), { credentials: "include" });
   return parseEnvelope(response, isAuthDevicesData);
 }
 
@@ -170,12 +176,12 @@ export async function revokeAllDevices(): Promise<void> {
 }
 
 export async function fetchCapabilities(): Promise<CapabilityCatalogue> {
-  const response = await fetch("/api/v1/capabilities", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/capabilities"), { credentials: "include" });
   return parseEnvelope(response, isCapabilityCatalogue);
 }
 
 export async function fetchCredentials(): Promise<CredentialsData> {
-  const response = await fetch("/api/v1/credentials", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/credentials"), { credentials: "include" });
   return parseEnvelope(response, isCredentialsData);
 }
 
@@ -198,7 +204,7 @@ function isCredentialManageRequest(value: unknown): value is { id: string; alias
 }
 
 export async function fetchWorkspace(): Promise<WorkspaceData> {
-  const response = await fetch("/api/v1/workspace", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/workspace"), { credentials: "include" });
   return parseEnvelope(response, isWorkspaceData);
 }
 
@@ -207,7 +213,7 @@ export async function fetchFolders(): Promise<FolderInventoryItem[]> {
   let after: string | null = null;
   for (let page = 0; page < 20; page += 1) {
     const query = after ? `?after=${encodeURIComponent(after)}&limit=100` : "?limit=100";
-    const response = await fetch(`/api/v1/workspace/folders${query}`, { credentials: "include" });
+    const response = await fetch(apiUrl(`/api/v1/workspace/folders${query}`), { credentials: "include" });
     const result = await parseEnvelope(response, isFolderPage);
     items.push(...result.items);
     if (!result.nextCursor) break;
@@ -221,14 +227,14 @@ export async function refreshWorkspace(expectedRevision?: number): Promise<void>
 }
 
 export async function fetchChanges(after: number): Promise<ChangesData> {
-  const response = await fetch(`/api/v1/changes?after=${after}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/changes?after=${after}`), { credentials: "include" });
   return parseEnvelope(response, isChangesData);
 }
 
 export async function fetchProjectPage(archive = "active", after?: string | null): Promise<CursorPage<ProjectRecord>> {
   const query = new URLSearchParams({ archive, limit: "20" });
   if (after) query.set("after", after);
-  const response = await fetch(`/api/v1/projects?${query.toString()}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/projects?${query.toString()}`), { credentials: "include" });
   return parseEnvelope(response, isProjectPage);
 }
 
@@ -245,7 +251,7 @@ export async function fetchProjects(archive = "active"): Promise<ProjectRecord[]
 }
 
 export async function fetchProject(id: string): Promise<ProjectRecord> {
-  const response = await fetch(`/api/v1/projects/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/projects/${id}`), { credentials: "include" });
   return parseEnvelope(response, isProjectRecord);
 }
 
@@ -258,7 +264,7 @@ export async function patchProject(id: string, body: Record<string, unknown>): P
 }
 
 export async function fetchSessionPage(query: string): Promise<CursorPage<SessionRecord>> {
-  const response = await fetch(`/api/v1/sessions?${query}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/sessions?${query}`), { credentials: "include" });
   return parseEnvelope(response, isSessionPage);
 }
 
@@ -278,7 +284,7 @@ export async function fetchSessions(query: string): Promise<SessionRecord[]> {
 }
 
 export async function fetchConversation(id: string): Promise<SessionRecord> {
-  const response = await fetch(`/api/v1/sessions/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/sessions/${id}`), { credentials: "include" });
   return parseEnvelope(response, isSessionRecord);
 }
 
@@ -293,7 +299,7 @@ export async function patchSession(id: string, body: Record<string, unknown>): P
 export async function fetchMessages(sessionId: string, after?: string | null): Promise<CursorPage<TranscriptMessage>> {
   const params = new URLSearchParams({ limit: "50" });
   if (after) params.set("after", after);
-  const response = await fetch(`/api/v1/sessions/${sessionId}/messages?${params}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/sessions/${sessionId}/messages?${params}`), { credentials: "include" });
   return parseEnvelope(response, isTranscriptPage);
 }
 
@@ -310,7 +316,7 @@ export async function fetchAllMessages(sessionId: string): Promise<TranscriptMes
 }
 
 export async function fetchQueue(sessionId: string): Promise<SessionQueue> {
-  const response = await fetch(`/api/v1/sessions/${sessionId}/queue`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/sessions/${sessionId}/queue`), { credentials: "include" });
   return parseEnvelope(response, isSessionQueue);
 }
 
@@ -351,7 +357,7 @@ export async function queueWorkspaceMutation(kind: "create-folder" | "clone", bo
 }
 
 export async function fetchInteractions(query: string): Promise<CursorPage<InteractionRecord>> {
-  const response = await fetch(`/api/v1/interactions?${query}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/interactions?${query}`), { credentials: "include" });
   return parseEnvelope(response, isInteractionPage);
 }
 
@@ -380,7 +386,7 @@ export async function answerInteraction(
 export async function fetchInboxPage(after?: string | null): Promise<CursorPage<InboxItem>> {
   const params = new URLSearchParams({ limit: "50" });
   if (after) params.set("after", after);
-  const response = await fetch(`/api/v1/inbox?${params}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/inbox?${params}`), { credentials: "include" });
   return parseEnvelope(response, isInboxPage);
 }
 
@@ -403,7 +409,7 @@ export async function fetchNotifications(unread = false): Promise<NotificationRe
     const params = new URLSearchParams({ limit: "50" });
     if (unread) params.set("unread", "1");
     if (after) params.set("after", after);
-    const response = await fetch(`/api/v1/notifications?${params}`, { credentials: "include" });
+    const response = await fetch(apiUrl(`/api/v1/notifications?${params}`), { credentials: "include" });
     const result = await parseEnvelope(response, isNotificationPage);
     items.push(...result.items);
     if (!result.nextCursor) break;
@@ -417,7 +423,7 @@ export async function markNotificationRead(id: string): Promise<NotificationReco
 }
 
 export async function fetchPushStatus(): Promise<PushStatus> {
-  const response = await fetch("/api/v1/push", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/push"), { credentials: "include" });
   return parseEnvelope(response, isPushStatus);
 }
 
@@ -442,7 +448,7 @@ export async function patchPushPreferences(body: Record<string, unknown>): Promi
 }
 
 export async function fetchWorkflowPage(query: string): Promise<CursorPage<WorkflowDefinition>> {
-  const response = await fetch(`/api/v1/workflows?${query}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflows?${query}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowPage);
 }
 
@@ -462,7 +468,7 @@ export async function fetchWorkflows(query: string): Promise<WorkflowDefinition[
 }
 
 export async function fetchWorkflow(id: string): Promise<WorkflowDefinition> {
-  const response = await fetch(`/api/v1/workflows/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflows/${id}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowDefinition);
 }
 
@@ -483,14 +489,14 @@ export async function deleteWorkflow(id: string): Promise<{ deleted: true; id: s
 }
 
 export async function fetchWorkflowVersion(id: string, version: number): Promise<WorkflowVersionRecord> {
-  const response = await fetch(`/api/v1/workflows/${id}/versions/${version}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflows/${id}/versions/${version}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowVersionRecord);
 }
 
 export async function exportWorkflow(id: string, source: "draft" | "version" = "draft", version?: number): Promise<WorkflowExport> {
   const params = new URLSearchParams({ source });
   if (version !== undefined) params.set("version", String(version));
-  const response = await fetch(`/api/v1/workflows/${id}/export?${params}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflows/${id}/export?${params}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowExport);
 }
 
@@ -503,14 +509,14 @@ export async function validateWorkflow(body: Record<string, unknown>): Promise<W
 }
 
 export async function fetchWorkflowRun(id: string): Promise<WorkflowRunRecord> {
-  const response = await fetch(`/api/v1/workflow-runs/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflow-runs/${id}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowRunRecord);
 }
 
 export async function fetchWorkflowRunPage(definitionId: string, after?: string | null): Promise<CursorPage<WorkflowRunRecord>> {
   const params = new URLSearchParams({ limit: "100" });
   if (after) params.set("after", after);
-  const response = await fetch(`/api/v1/workflows/${definitionId}/runs?${params}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/workflows/${definitionId}/runs?${params}`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowRunPage);
 }
 
@@ -578,7 +584,7 @@ export async function uploadAttachment(
   if (csrfToken) headers[CSRF_HEADER] = csrfToken;
   const payload = await new Promise<unknown>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", "/api/v1/attachments");
+    request.open("POST", apiUrl("/api/v1/attachments"));
     request.withCredentials = true;
     for (const [name, value] of Object.entries(headers)) {
       request.setRequestHeader(name, value);
@@ -604,7 +610,7 @@ export async function uploadAttachment(
 }
 
 export async function fetchAttachment(id: string): Promise<AttachmentRecord> {
-  const response = await fetch(`/api/v1/attachments/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/attachments/${id}`), { credentials: "include" });
   return parseEnvelope(response, isAttachmentRecord);
 }
 
@@ -621,7 +627,7 @@ export async function requestLocalFileList(sessionId: string): Promise<Record<st
 }
 
 export async function fetchLocalFileList(sessionId: string): Promise<AttachmentListing> {
-  const response = await fetch(`/api/v1/attachments/local-list?sessionId=${encodeURIComponent(sessionId)}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/attachments/local-list?sessionId=${encodeURIComponent(sessionId)}`), { credentials: "include" });
   return parseEnvelope(response, isAttachmentListing);
 }
 
@@ -634,7 +640,7 @@ export async function createTranscription(body: Record<string, unknown>): Promis
 }
 
 export async function fetchTranscription(id: string): Promise<TranscriptionJob> {
-  const response = await fetch(`/api/v1/transcriptions/${id}`, { credentials: "include" });
+  const response = await fetch(apiUrl(`/api/v1/transcriptions/${id}`), { credentials: "include" });
   return parseEnvelope(response, isTranscriptionJob);
 }
 
@@ -647,7 +653,7 @@ export async function retryTranscription(id: string): Promise<TranscriptionJob> 
 }
 
 export async function fetchStorageLimits(): Promise<StorageLimits> {
-  const response = await fetch("/api/v1/storage-limits", { credentials: "include" });
+  const response = await fetch(apiUrl("/api/v1/storage-limits"), { credentials: "include" });
   return parseEnvelope(response, isStorageLimits);
 }
 
@@ -673,7 +679,7 @@ async function mutateJson<T>(
   if (csrfToken) {
     headers[CSRF_HEADER] = csrfToken;
   }
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     credentials: "include",
     headers,

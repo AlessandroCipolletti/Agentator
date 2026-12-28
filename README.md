@@ -53,13 +53,14 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 
 ## Production upload
 
-1. Build the SPA locally with `pnpm build:web`.
-2. Upload `apps/web/dist` as static assets.
-3. Upload `apps/server` with `vendor/` built locally if the host has no Composer.
-4. Point the document root at `apps/server/public` plus the static assets, or serve the SPA from the same public root with rewrite routing.
-5. Keep `.env`, private storage, logs, source, and DB backups outside the public document root.
-6. Back up MySQL and private storage before migrations.
-7. Do not deploy automatically. Production host checks remain blocked until access exists.
+1. Copy `.env.deploy.example` to `.env.deploy` and fill in the FTP login. That file stays local.
+2. Put production PHP settings in a local `.env.production` for the first upload, or create `.env` yourself in the private server folder.
+3. Run `pnpm bad`. It runs CI, builds the SPA, and uploads the public web files plus the private PHP files over FTP.
+4. Keep `.env`, private storage, logs, source, and DB backups outside the public document root.
+5. Back up MySQL and private storage before migrations.
+6. Point the Mac worker `CONTROL_PLANE_URL` at the public HTTPS URL, including the subdirectory if the app is not at the domain root.
+
+The public folder can be a subdirectory such as `public_html/workspace/Agentator`. Private PHP files go to `agentator-private`, outside `public_html`.
 
 ## Non-goals
 
