@@ -5,17 +5,12 @@ import {
   WORKFLOW_MAX_INPUTS,
   WORKFLOW_MAX_NAME,
   countWorkflowBlocks,
-  previewWorkflowProgram,
-  validateSampleInputs,
   validateWorkflowProgram,
   type CapabilityCatalogue,
   type WorkflowDefinition,
   type WorkflowInput,
   type WorkflowIssue,
-  type WorkflowPreview,
-  type WorkflowPreviewStep,
   type WorkflowProgram,
-  type WorkflowRunRecord,
   type WorkflowVersionRecord,
 } from "@agentator/contracts";
 import {
@@ -25,10 +20,8 @@ import {
   fetchCapabilities,
   fetchChanges,
   fetchWorkflow,
-  fetchWorkflowRuns,
   fetchWorkflowVersion,
   patchWorkflow,
-  validateWorkflow,
 } from "../../api/client";
 import { BlockEditor } from "./BlockEditor";
 import { asProgram, programWithMeta } from "./program";
@@ -48,22 +41,6 @@ function downloadJson(filename: string, value: unknown) {
   URL.revokeObjectURL(url);
 }
 
-function PreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
-  return (
-    <ol>
-      {steps.map((step) => (
-        <li key={step.path}>
-          {step.type} · {step.label}
-          {step.estimate ? " · estimate" : ""}
-          {step.iterations != null ? ` · ${step.iterations} items` : ""}
-          {step.note ? ` · ${step.note}` : ""}
-          {step.children && step.children.length > 0 ? <PreviewSteps steps={step.children} /> : null}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 export function WorkflowEditorPage() {
   const { workflowId } = useParams();
   const navigate = useNavigate();
@@ -73,17 +50,12 @@ export function WorkflowEditorPage() {
   const [program, setProgram] = useState<WorkflowProgram>(asProgram(null, "Untitled workflow"));
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
   const [versions, setVersions] = useState<WorkflowVersionRecord[]>([]);
-  const [viewing, setViewing] = useState<WorkflowVersionRecord | null>(null);
   const [jsonText, setJsonText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [serverErrors, setServerErrors] = useState<WorkflowIssue[]>([]);
-  const [sampleText, setSampleText] = useState("{}");
-  const [sampleResultText, setSampleResultText] = useState("{}");
-  const [preview, setPreview] = useState<WorkflowPreview | null>(null);
   const [exportVersion, setExportVersion] = useState(1);
-  const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
   const dirtyRef = useRef(false);
   const jsonDirtyRef = useRef(false);
   const cursorRef = useRef(0);
@@ -136,7 +108,6 @@ export function WorkflowEditorPage() {
     }
     setVersions(history);
     if (loaded.currentVersion > 0) setExportVersion(loaded.currentVersion);
-    setRuns(await fetchWorkflowRuns(id).catch(() => []));
   }
 
   useEffect(() => {
@@ -212,44 +183,6 @@ export function WorkflowEditorPage() {
     }
   }
 
-  function parsedObject(text: string): Record<string, unknown> | null {
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-      return parsed as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  }
-
-  async function runValidate(publish = false) {
-    const samples = parsedObject(sampleText);
-    const results = parsedObject(sampleResultText);
-    if (samples === null) {
-      setError("Sample inputs must be a JSON object.");
-      return;
-    }
-    if (results === null) {
-      setError("Sample results must be a JSON object.");
-      return;
-    }
-    const sampleErrors = validateSampleInputs(draft, samples);
-    try {
-      const report = await validateWorkflow({
-        program: cleanProgram(draft),
-        publish,
-        sampleInputs: samples,
-        sampleResults: results,
-      });
-      setServerErrors(report.errors);
-      setPreview(report.preview ?? previewWorkflowProgram(draft, samples, results));
-      setError(report.valid && sampleErrors.length === 0 ? null : "Server validation found errors.");
-      setNotice(report.valid ? "Server validation passed. Preview is not a run." : null);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Validation failed.");
-    }
-  }
-
   async function patchFlags(body: Record<string, unknown>) {
     if (!definition || busy || saving) return;
     setBusy(true);
@@ -308,13 +241,24 @@ export function WorkflowEditorPage() {
           </p>
         </div>
         <div className="row">
-          <button
-            type="button"
+          <Link
+            to={`/workflows/${definition.id}/preview`}
             className="btn-secondary"
-            onClick={() => document.getElementById("workflow-preview")?.scrollIntoView({ block: "start" })}
+            onClick={(event) => {
+              if (!confirmLeave()) event.preventDefault();
+            }}
           >
             Preview
-          </button>
+          </Link>
+          <Link
+            to={`/workflows/${definition.id}/history`}
+            className="btn-secondary"
+            onClick={(event) => {
+              if (!confirmLeave()) event.preventDefault();
+            }}
+          >
+            History
+          </Link>
           <button type="button" className="btn-primary" onClick={() => void save(false)} disabled={saving || busy}>
             Save draft
           </button>
@@ -411,37 +355,26 @@ export function WorkflowEditorPage() {
       ) : (
         <p>Draft structure is valid.</p>
       )}
-      <section className="stack" id="workflow-preview">
-        <h2>Dry-run preview</h2>
-        <p>Preview walks the static block tree. Unknown loop totals are labeled estimates. It does not start a run, call the native agent, or invent a progress percentage.</p>
-        <label>
-          Sample inputs JSON
-          <textarea value={sampleText} onChange={(event) => setSampleText(event.target.value)} />
-        </label>
-        <label>
-          Sample results JSON
-          <textarea value={sampleResultText} onChange={(event) => setSampleResultText(event.target.value)} />
-        </label>
-        <div className="row">
-          <button type="button" onClick={() => void runValidate(false)}>
-            Validate draft
-          </button>
-          <button type="button" onClick={() => void runValidate(true)}>
-            Validate for publish
-          </button>
-        </div>
-        {preview ? (
-          <div>
-            <p>
-              {preview.blockCount} blocks.{" "}
-              {preview.estimate
-                ? (preview.estimateLabel ?? "Dynamic totals are estimates until loop lengths are known.")
-                : `Prompt total: ${preview.promptCount ?? 0}.`}
-            </p>
-            <PreviewSteps steps={preview.steps} />
-          </div>
-        ) : null}
-      </section>
+      <p>
+        Preview and history open on their own screens. Preview uses the saved draft. Unknown loop totals stay unknown.{" "}
+        <Link
+          to={`/workflows/${definition.id}/preview`}
+          onClick={(event) => {
+            if (!confirmLeave()) event.preventDefault();
+          }}
+        >
+          Open preview
+        </Link>
+        {" · "}
+        <Link
+          to={`/workflows/${definition.id}/history`}
+          onClick={(event) => {
+            if (!confirmLeave()) event.preventDefault();
+          }}
+        >
+          Open history
+        </Link>
+      </p>
       <details className="workflow-settings">
         <summary>More actions</summary>
         <div className="row">
@@ -487,54 +420,6 @@ export function WorkflowEditorPage() {
           )}
         </div>
       </details>
-      <section>
-        <h2>Run history</h2>
-        <p>Historical runs keep the pinned published version. Editing or publishing a later version does not rewrite an existing run.</p>
-        {runs.length === 0 ? <p>No runs yet.</p> : null}
-        <ul className="device-list">
-          {runs.map((item) => (
-            <li key={item.id}>
-              <p>
-                {item.status} · pinned version {item.version} · {item.createdAt}
-              </p>
-              <Link to={`/conversation/${item.sessionId}`}>Open conversation</Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h2>Version history</h2>
-        {versions.length === 0 ? <p>No published versions yet.</p> : null}
-        <ul className="device-list">
-          {versions.map((item) => (
-            <li key={item.version}>
-              <p>
-                Version {item.version} · {item.createdAt}
-              </p>
-              <button type="button" onClick={() => setViewing(item)}>
-                Open read-only version {item.version}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {viewing ? (
-          <div className="stack">
-            <h3>Read-only version {viewing.version}</h3>
-            <p>Published program. This view cannot be edited.</p>
-            <BlockEditor
-              blocks={asBlocks(viewing.program.blocks)}
-              program={viewing.program}
-              catalogue={catalogue}
-              readOnly
-              onBlocks={() => undefined}
-            />
-            <details>
-              <summary>Published JSON</summary>
-              <pre className="plan-preview">{JSON.stringify(viewing.program, null, 2)}</pre>
-            </details>
-          </div>
-        ) : null}
-      </section>
       <details>
         <summary>Advanced JSON</summary>
         <label>

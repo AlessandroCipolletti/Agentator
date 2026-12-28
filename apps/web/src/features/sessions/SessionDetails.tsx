@@ -366,6 +366,8 @@ export function SessionDetails({
           <p>
             <Link to={`/workflows/${session.workflowRun.definitionId}`}>Open workflow definition</Link>
             {" · "}
+            <Link to={`/workflows/${session.workflowRun.definitionId}/runs/${session.workflowRun.id}`}>Open run details</Link>
+            {" · "}
             <a href="#workflow-run">Associated run {session.workflowRun.id}</a>
           </p>
           <p>

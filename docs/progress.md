@@ -5944,3 +5944,94 @@ This pass rechecked R05 through R08 against the plans, mockups 09–17, 28, and 
 
 Wait for the owner. Do not start R09 until asked. Auto Plan was not seeded.
 
+## Redesign R09 — Workflow preview, history, and run details
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R09 added dedicated preview, history, version, and run-details screens over the existing validate, history, and run APIs. The builder still links to those screens. PHP remains the interpreter. The browser does not advance runs.
+
+### What changed
+
+- Preview lives at `/workflows/:workflowId/preview`. It validates the saved draft, shows the execution table, sample inputs, and Publish version only after publish validation succeeds.
+- Unknown loop totals stay labeled unknown. A known preview total is shown only when the current preview reports it. No sample “32 estimated prompts” and no invented percentage.
+- History lives at `/workflows/:workflowId/history` with Versions and Run history tabs. Current version is marked. View opens a read-only published program at `/workflows/:workflowId/history/:version`.
+- Run history shows session, pinned version, known completed/total or unknown, status, Open, and Open conversation. A later publish does not rewrite a pinned run.
+- Run details live at `/workflows/:workflowId/runs/:runId` with status, completed prompts, current step, and prompt execution history. View and Open conversation return to the live session.
+- Live pause, resume, insert, and cancel stay in the conversation queue. Conversation details now also link to run details.
+- Login `?next=` already allowed `/workflows/...` paths. Route tests now cover the new preview, history, and run-details paths.
+- Auto Plan was not seeded. Mockup sample rows and invented change summaries were not copied.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 23 passed
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated workflows 401, generated loop draft created, validate without samples left `promptCount` null and `estimate` true, publish validate with two sample items reported prompt total 2, generated draft had no runs, published version GET 200, live run detail GET returned `progressPercent` null, generated draft deleted
+
+### Limitations
+
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Live publish of a generated workflow draft was not executed
+- Sequence started/finished times stay blank when the run projection does not report them
+- Settings restyle remains for R10
+- R09 work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live publish of a generated workflow draft
+
+### Next
+
+Wait for the owner. Do not start R10 until asked. Auto Plan was not seeded.
+
+## Redesign R09 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+This pass rechecked R09 against the plan and mockups 18, 19, and 33. Remaining preview, history, and run-details gaps were closed. R10 was not started.
+
+### Gaps closed
+
+- Preview loop rows stay grouped, matching the execution table. Nested loop children no longer reuse the grouped order range.
+- Preview reloads the saved draft after another client changes the workflow, revalidates publish immediately before publishing, and keeps array or object sample inputs in a textarea.
+- History now shows published versions and recent runs together, matching the history screen. Tabs still jump to each section. Version and run lists reload after live changes, and a missing version stays an error.
+- Run details reject a run that does not belong to the workflow in the URL. Prompt rows are numbered. Started and finished times come from the conversation transcript or queue when those records exist, otherwise they stay blank.
+- The workflow library More menu now links to Preview and History.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 23 passed
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated workflows 401, generated loop draft created, validate without samples left `promptCount` null and `estimate` true, publish validate with two sample items reported prompt total 2, generated draft had no runs, published version GET 200, live run detail GET returned `progressPercent` null, generated draft deleted
+
+### Limitations
+
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Live publish of a generated workflow draft was not executed
+- Sequence finished times stay blank when neither the run projection nor the conversation queue reports them
+- Settings restyle remains for R10
+- R09 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live publish of a generated workflow draft
+
+### Next
+
+Wait for the owner. Do not start R10 until asked. Auto Plan was not seeded.
+

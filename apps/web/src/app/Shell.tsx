@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Settings, Workflow } from "lucide-react";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
-import { fetchConversation, fetchInbox, fetchProject, fetchWorkspace } from "../api/client";
+import { fetchConversation, fetchInbox, fetchProject, fetchWorkflow, fetchWorkspace } from "../api/client";
 import { SidebarTree } from "./SidebarTree";
 
 const PRIMARY_NAV = [
@@ -19,6 +19,10 @@ function breadcrumbFor(pathname: string, search: string): string {
   if (pathname.startsWith("/project")) return "Projects / Project";
   if (pathname === "/conversation") return search.includes("projectId=") ? "Projects / New conversation" : "Workspace / New conversation";
   if (pathname.startsWith("/conversation")) return "Conversation";
+  if (/^\/workflows\/[^/]+\/preview$/.test(pathname)) return "Workflows / Preview";
+  if (/^\/workflows\/[^/]+\/history(\/|$)/.test(pathname)) return "Workflows / History";
+  if (/^\/workflows\/[^/]+\/runs\//.test(pathname)) return "Workflows / Run details";
+  if (/^\/workflows\/[^/]+$/.test(pathname)) return "Workflows / Editor";
   const route = PLACEHOLDER_ROUTES.find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
   return route?.label ?? "Agentator";
 }
@@ -115,6 +119,16 @@ export function Shell({ children }: { children: ReactNode }) {
             const project = await fetchProject(projectId);
             if (!cancelled) setCrumb(`${project.name} / New conversation`);
           }
+          return;
+        }
+        const workflowMatch = location.pathname.match(/^\/workflows\/([^/]+)(?:\/(preview|history|runs)(?:\/([^/]+))?)?$/);
+        if (workflowMatch?.[1]) {
+          const workflow = await fetchWorkflow(workflowMatch[1]);
+          if (cancelled) return;
+          const section = workflowMatch[2];
+          const suffix = section === "preview" ? "Preview" : section === "history" ? "History" : section === "runs" ? "Run details" : "Editor";
+          setCrumb(`Workflows / ${workflow.name} / ${suffix}`);
+          document.title = `${workflow.name} · ${suffix} · Agentator`;
           return;
         }
         const sessionMatch = location.pathname.match(/^\/conversation\/([^/]+)/);

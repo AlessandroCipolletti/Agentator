@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { safeReturnPath } from "../src/features/push/registerPush.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -294,6 +295,13 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.equal(sw.includes("cache.put") && sw.includes("/api/"), false);
   assert.match(login, /safeReturnPath/);
   assert.match(app, /login\?next=/);
+  assert.match(app, /\/workflows\/:workflowId\/preview/);
+  assert.match(app, /\/workflows\/:workflowId\/history/);
+  assert.match(app, /\/workflows\/:workflowId\/runs\/:runId/);
+  assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview");
+  assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history/2"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history/2");
+  assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
+  assert.equal(safeReturnPath("/workflow-runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff"), "/workspace");
   assert.match(settings, /NotificationsPanel/);
   assert.match(panel, /Add to Home Screen/);
   assert.match(panel, /never approves/);

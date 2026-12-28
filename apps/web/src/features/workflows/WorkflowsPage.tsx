@@ -426,6 +426,8 @@ export function WorkflowsPage() {
                       <details className="workflow-more">
                         <summary aria-label={`More actions for ${item.name}`}>More</summary>
                         <div className="workflow-more-menu">
+                          <Link to={`/workflows/${item.id}/preview`}>Preview</Link>
+                          <Link to={`/workflows/${item.id}/history`}>History</Link>
                           <button type="button" disabled={busyId === item.id} onClick={() => void duplicate(item)}>
                             Duplicate
                           </button>

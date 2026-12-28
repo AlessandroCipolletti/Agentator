@@ -10,7 +10,7 @@ import { WorkspacePage } from "../features/workspace";
 import { ProjectPage } from "../features/projects";
 import { SessionPage } from "../features/sessions";
 import { InboxPage } from "../features/inbox";
-import { WorkflowEditorPage, WorkflowsPage } from "../features/workflows";
+import { WorkflowEditorPage, WorkflowHistoryPage, WorkflowPreviewPage, WorkflowRunDetailsPage, WorkflowsPage } from "../features/workflows";
 import type { ReactNode } from "react";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -93,6 +93,38 @@ export function App() {
                 element={
                   <RequireAuth>
                     <WorkflowsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/workflows/:workflowId/preview"
+                element={
+                  <RequireAuth>
+                    <WorkflowPreviewPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/workflows/:workflowId/history/:version"
+                element={
+                  <RequireAuth>
+                    <WorkflowHistoryPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/workflows/:workflowId/history"
+                element={
+                  <RequireAuth>
+                    <WorkflowHistoryPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/workflows/:workflowId/runs/:runId"
+                element={
+                  <RequireAuth>
+                    <WorkflowRunDetailsPage />
                   </RequireAuth>
                 }
               />

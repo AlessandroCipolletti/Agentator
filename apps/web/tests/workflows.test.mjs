@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { decodeComposerSelection, encodeComposerSelection, validateWorkflowProgram } from "../../../packages/contracts/dist/index.js";
+import { decodeComposerSelection, encodeComposerSelection, previewWorkflowProgram, validateWorkflowProgram } from "../../../packages/contracts/dist/index.js";
 import { defaultParamValues, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../src/features/workflows/params.ts";
 import { asProgram } from "../src/features/workflows/program.ts";
+import { previewTableRows, previewTotalLabel, runProgressLabel } from "../src/features/workflows/previewRows.ts";
 import { allocateBlockId, blockIdForIssuePath, defaultBlock, deleteBlock, findBlockPath, insertBlock, issuesForBlock, moveBlock, updateBlock, validationPathForBlock, variablesAt } from "../src/features/workflows/tree.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -143,6 +144,44 @@ test("nested canvas paths resolve loop and condition children", () => {
   assert.equal(blockIdForIssuePath(nestedLoop, "blocks[0].blocks[0].then[0].template"), "p3");
 });
 
+test("preview totals stay unknown until loop lengths are known", () => {
+  const program = asProgram(
+    {
+      schemaVersion: 1,
+      name: "Loop preview",
+      inputs: [{ name: "subplans", type: "array", required: false }],
+      blocks: [
+        {
+          id: "l1",
+          type: "for_each",
+          label: "For each plan",
+          items: { var: "subplans" },
+          itemVar: "plan",
+          blocks: [{ ...defaultBlock("prompt", "p1"), label: "Review plan", nativeMode: "agent" }],
+        },
+      ],
+    },
+    "Loop preview",
+  );
+  const unknown = previewWorkflowProgram(program);
+  assert.equal(unknown.estimate, true);
+  assert.equal(unknown.promptCount, null);
+  assert.equal(previewTotalLabel(unknown), "Estimated prompts: unknown");
+  const unknownRows = previewTableRows(unknown, program, true);
+  assert.equal(unknownRows[0]?.prompt, "For each plan × unknown");
+  assert.equal(unknownRows[0]?.status, "Dynamic");
+  const known = previewWorkflowProgram(program, { subplans: ["a", "b"] });
+  assert.equal(known.estimate, false);
+  assert.equal(known.promptCount, 2);
+  assert.equal(previewTotalLabel(known), "Prompt total: 2");
+  const knownRows = previewTableRows(known, program, true);
+  assert.equal(knownRows[0]?.prompt, "For each plan × 2");
+  assert.equal(knownRows[0]?.order, "1–2");
+  assert.equal(knownRows.length, 1);
+  assert.equal(runProgressLabel({ completedPromptCount: 1, knownPromptCount: null, promptCountKnown: false }), "1 / unknown");
+  assert.equal(runProgressLabel({ completedPromptCount: 2, knownPromptCount: 2, promptCountKnown: true }), "2 / 2");
+});
+
 test("insert before places a block at the chosen index", () => {
   let blocks = [defaultBlock("prompt", "p1"), defaultBlock("prompt", "p2")];
   blocks = insertBlock(blocks, [], 1, defaultBlock("approval", "a1"));
@@ -155,6 +194,10 @@ test("insert before places a block at the chosen index", () => {
 test("workflow screens and composer expose authoring without simulated execution", async () => {
   const list = await readFile(resolve(root, "src/features/workflows/WorkflowsPage.tsx"), "utf8");
   const editor = await readFile(resolve(root, "src/features/workflows/WorkflowEditorPage.tsx"), "utf8");
+  const preview = await readFile(resolve(root, "src/features/workflows/WorkflowPreviewPage.tsx"), "utf8");
+  const history = await readFile(resolve(root, "src/features/workflows/WorkflowHistoryPage.tsx"), "utf8");
+  const runDetails = await readFile(resolve(root, "src/features/workflows/WorkflowRunDetailsPage.tsx"), "utf8");
+  const push = await readFile(resolve(root, "src/features/push/registerPush.ts"), "utf8");
   const blocks = (
     await Promise.all(
       ["src/features/workflows/BlockEditor.tsx", "src/features/workflows/BuilderCanvas.tsx"].map((file) => readFile(resolve(root, file), "utf8")),
@@ -214,10 +257,10 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(blocks, /validationPathForBlock/);
   assert.match(blocks, /No then steps/);
   assert.match(blocks, /No loop steps yet/);
-  assert.match(editor, /Version history/);
+  assert.match(editor, /Open history/);
   assert.match(editor, /Draft summary/);
-  assert.match(editor, /Read-only version/);
-  assert.match(editor, /readOnly/);
+  assert.match(history, /Read-only version/);
+  assert.match(history, /readOnly/);
   assert.match(editor, /Duplicate/);
   assert.match(editor, /Disable/);
   assert.match(editor, /Archive/);
@@ -262,7 +305,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /generated · \{String\(item\.label \?\? item\.blockId\)\}/);
   assert.match(session, /Completed workflow/);
   assert.match(session, /No invented percentage/);
-  assert.match(editor, /Run history/);
+  assert.match(history, /Run history/);
   assert.match(client, /\/runs/);
   assert.match(session, /disabled=\{!\["queued", "running", "waiting_interaction"\]\.includes\(session\.workflowRun\.status\)\}/);
   assert.match(session, /disabled=\{session\.workflowRun\.status !== "paused_user"\}/);
@@ -279,6 +322,13 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.equal(session.includes("unavailable until the interpreter exists"), false);
   assert.match(app, /WorkflowsPage/);
   assert.match(app, /WorkflowEditorPage/);
+  assert.match(app, /WorkflowPreviewPage/);
+  assert.match(app, /WorkflowHistoryPage/);
+  assert.match(app, /WorkflowRunDetailsPage/);
+  assert.match(app, /\/workflows\/:workflowId\/preview/);
+  assert.match(app, /\/workflows\/:workflowId\/history/);
+  assert.match(app, /\/workflows\/:workflowId\/runs\/:runId/);
+  assert.match(push, /workflows/);
   assert.match(client, /\/api\/v1\/workflows/);
   assert.match(client, /IDEMPOTENCY_HEADER/);
   assert.match(client, /createWorkflow/);
@@ -286,13 +336,52 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(client, /\/api\/v1\/workflows\/validate/);
   assert.match(list, /Review import/);
   assert.match(list, /Write reviewed draft/);
-  assert.match(editor, /Dry-run preview/);
-  assert.match(editor, /estimates/);
+  assert.match(editor, /Open preview/);
+  assert.match(editor, /\/preview/);
+  assert.match(editor, /\/history/);
+  assert.match(preview, /Preview workflow/);
+  assert.match(preview, /Execution preview/);
+  assert.match(preview, /Sample inputs/);
+  assert.match(preview, /Validate for publish/);
+  assert.match(preview, /Sample results JSON/);
+  assert.match(preview, /Publish version/);
+  assert.match(preview, /publishReady/);
+  assert.match(preview, /Preview is not a run/);
+  assert.match(preview, /Estimated prompts: unknown|previewTotalLabel/);
+  assert.match(preview, /Unknown loop totals stay unknown/);
+  assert.match(preview, /cursorReadyRef/);
+  assert.match(preview, /loadGenRef/);
+  assert.match(preview, /\/history/);
+  assert.equal(preview.includes("32 estimated"), false);
+  assert.equal(preview.includes("Estimated prompts 32"), false);
+  assert.match(history, /Versions/);
+  assert.match(history, /Published versions/);
+  assert.match(history, /Current/);
+  assert.match(history, /Open conversation/);
+  assert.match(history, /does not rewrite an existing run/);
+  assert.match(history, /cursorReadyRef/);
+  assert.match(history, /loadGenRef/);
+  assert.match(history, /published-versions/);
+  assert.match(history, /recent-runs/);
+  assert.match(runDetails, /Completed prompts/);
+  assert.match(runDetails, /Current step/);
+  assert.match(runDetails, /Prompt execution history/);
+  assert.match(runDetails, /Open conversation/);
+  assert.match(runDetails, /Unknown totals stay unknown/);
+  assert.match(runDetails, /No invented percentage is shown/);
+  assert.match(runDetails, /Live pause, resume, insert, and cancel stay in the conversation queue/);
+  assert.match(runDetails, /does not belong to this workflow/);
+  assert.match(runDetails, /fetchAllMessages/);
+  assert.match(runDetails, /loadGenRef/);
+  assert.equal(runDetails.includes("pauseWorkflowRun"), false);
+  assert.equal(runDetails.includes("resumeWorkflowRun"), false);
+  assert.equal(runDetails.includes("cancelWorkflowRun"), false);
+  assert.match(session, /Open run details/);
   assert.match(editor, /Export published version/);
-  assert.match(editor, /Validate for publish/);
-  assert.match(editor, /Sample results JSON/);
   assert.match(editor, /downloadJson/);
   assert.match(list, /Preview is not a run/);
+  assert.match(list, /\/preview/);
+  assert.match(list, /\/history/);
   assert.match(list, /ImportPreviewSteps/);
   assert.match(blocks, /In-scope variables/);
   assert.match(blocks, /Conditions must be boolean/);
