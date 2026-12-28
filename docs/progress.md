@@ -5716,3 +5716,88 @@ The R06 control pass rechecked the plan, mockup 15, and the current source. Rema
 
 Wait for the owner. Do not start R07 until asked. Auto Plan was not seeded.
 
+## Redesign R07 — Workflow library
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The workflow library now matches screens 16 and 28. Create writes a draft and opens the editor. Import still reviews before writing a draft. The editor was not rebuilt.
+
+### What landed
+
+- The library has the title, subtitle, search, Import, New workflow, archive filter, and a table with workflow, version, status, runs, and Edit.
+- Enabled and Disabled are labeled pills. Run counts come from the existing runs API. Unknown counts show as an em dash. Incomplete paging shows a plus suffix.
+- Create workflow is a centered modal with name, description, and default native mode limited to Agent or Plan. The program schema has no default-mode key, so create stores the choice on a starter prompt `nativeMode` and still writes a draft.
+- Import stays a review step: validate, show errors and nested preview, then write a draft only. The library does not publish.
+- Duplicate, enable/disable, archive/unarchive, and delete unused draft remain reachable from More. The same actions also remain on the editor.
+- Empty, loading, and search-empty states remain. Auto Plan and the mockup sample rows were not seeded.
+- Workflow list paging now continues through 50 pages of 100. Run history paging is used for library counts and editor run history.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+- Authenticated workflow checks on PHP `8200`: unauthenticated list 401, list 30 definitions, search miss 0, create draft version 0 with `nativeMode` `plan`, runs 0, disable 200, duplicate 200, unused-draft delete 200, empty name 400, nested import validate with one child step, invalid import rejected, import wrote version 0 and the generated draft was deleted
+
+### Limitations
+
+- Workflow builder restyle remains for R08
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- R07 work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R08 until asked. Auto Plan was not seeded.
+
+## Redesign R07 control pass — Workflow library
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The R07 control pass rechecked the plan, screens 16 and 28, and the current source. Remaining gaps were closed without starting R08.
+
+### What improved
+
+- Search now matches workflow name and description after the full archive list is loaded.
+- Empty archive and search states are distinct. Active empty still uses the original no-definitions copy.
+- Delete unused draft asks for confirmation. Duplicate, enable, archive, import review, and draft write ignore repeat clicks while a request is in flight.
+- Create and import modals stay open while a write is running. Import resets when opened again.
+- The change cursor is initialized before polling. Run counts keep the previous value while a refresh is in flight.
+- The table scrolls horizontally on narrow widths. Name and description fields respect the API length limits.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+- Authenticated workflow checks on PHP `8200`: unauthenticated list 401, active 22, archived 8, all 30, no sample seed names, create drafts with `nativeMode` `agent` and `plan`, archive patch 200, nested import validate with one child step, generated drafts deleted
+
+### Limitations
+
+- Workflow builder restyle remains for R08
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- R07 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R08 until asked. Auto Plan was not seeded.
+

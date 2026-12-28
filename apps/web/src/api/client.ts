@@ -450,8 +450,8 @@ export async function fetchWorkflows(query: string): Promise<WorkflowDefinition[
   const items: WorkflowDefinition[] = [];
   let after: string | null = null;
   const params = new URLSearchParams(query);
-  if (!params.has("limit")) params.set("limit", "50");
-  for (let page = 0; page < 20; page += 1) {
+  if (!params.has("limit")) params.set("limit", "100");
+  for (let page = 0; page < 50; page += 1) {
     if (after) params.set("after", after);
     const result = await fetchWorkflowPage(params.toString());
     items.push(...result.items);
@@ -507,10 +507,23 @@ export async function fetchWorkflowRun(id: string): Promise<WorkflowRunRecord> {
   return parseEnvelope(response, isWorkflowRunRecord);
 }
 
+export async function fetchWorkflowRunPage(definitionId: string, after?: string | null): Promise<CursorPage<WorkflowRunRecord>> {
+  const params = new URLSearchParams({ limit: "100" });
+  if (after) params.set("after", after);
+  const response = await fetch(`/api/v1/workflows/${definitionId}/runs?${params}`, { credentials: "include" });
+  return parseEnvelope(response, isWorkflowRunPage);
+}
+
 export async function fetchWorkflowRuns(definitionId: string): Promise<WorkflowRunRecord[]> {
-  const response = await fetch(`/api/v1/workflows/${definitionId}/runs`, { credentials: "include" });
-  const page = await parseEnvelope(response, isWorkflowRunPage);
-  return page.items;
+  const items: WorkflowRunRecord[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 50; page += 1) {
+    const result = await fetchWorkflowRunPage(definitionId, after);
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    after = result.nextCursor;
+  }
+  return items;
 }
 
 export async function pauseWorkflowRun(id: string, expectedRevision: number): Promise<WorkflowRunRecord> {
