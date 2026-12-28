@@ -149,6 +149,8 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.equal(session.includes("Approvals arrive with the interaction bridge"), false);
   assert.equal(session.includes("Cards and inbox arrive in a later step"), false);
   assert.match(session, /InteractionCards/);
+  assert.match(session, /search.get\("block"\)/);
+  assert.match(session, /focusBlockId/);
   assert.match(session, /Composer text is a follow-up/);
   assert.match(session, /Manage credentials/);
   assert.match(session, /session.rehydrationRequired \?/);
@@ -198,7 +200,9 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(tree, /fetchProjects/);
   assert.match(tree, /fetchSessions/);
   assert.match(workspace, /archive=active/);
-  assert.match(workspace, /Inventory/);
+  assert.match(workspace, /Inventory time/);
+  assert.match(workspace, /commandResultSummary/);
+  assert.equal(workspace.includes("JSON.stringify(command.result)"), false);
   assert.match(tree, /New session/);
   assert.match(settings, /pnpm worker:start/);
   assert.match(settings, /online|stale|offline|Reachability/);
@@ -316,6 +320,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(app, /\/settings\/storage/);
   assert.match(app, /\/settings\/\*/);
   assert.match(app, /Navigate to="\/settings\/worker"/);
+  assert.equal(safeReturnPath("/conversation/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1"), "/conversation/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1");
   assert.equal(safeReturnPath("/settings/credentials"), "/settings/credentials");
   assert.equal(safeReturnPath("/settings/security"), "/settings/security");
   assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview");

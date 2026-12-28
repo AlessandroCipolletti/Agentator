@@ -38,7 +38,6 @@ import {
   sendMessage,
   previewWorkflowRun,
 } from "../../api/client";
-import { InteractionCards } from "../interactions";
 import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../workflows";
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationHeader } from "./ConversationHeader";
@@ -327,13 +326,22 @@ export function SessionPage() {
   useLayoutEffect(() => {
     const pane = transcriptRef.current;
     if (!pane) return;
+    if (search.get("block") || search.get("interaction")) return;
     if (stickToBottomRef.current) {
       pane.scrollTop = pane.scrollHeight;
       scrollTopRef.current = pane.scrollTop;
       return;
     }
     pane.scrollTop = scrollTopRef.current;
-  }, [messages, queue, runDetail, interactions]);
+  }, [messages, queue, runDetail, interactions, search]);
+
+  useEffect(() => {
+    const blockId = search.get("block");
+    if (!blockId) return;
+    setQueueOpen(true);
+    const node = document.getElementById(`block-${blockId}`) ?? document.getElementById(`queue-block-${blockId}`);
+    node?.scrollIntoView({ block: "center" });
+  }, [search, messages, queue, runDetail]);
 
   useEffect(() => {
     if (sessionId) return;
@@ -782,6 +790,7 @@ export function SessionPage() {
       <div className={session && queueOpen ? "conversation-body" : "conversation-body queue-collapsed"}>
         <div className="conversation-main">
           <div className="conversation-transcript" ref={transcriptRef}>
+            <div className="conversation-status-stack">
             {offline && (session || showNewConversation) ? (
               <div className="notice warn conversation-offline" role="status">
                 The local worker is offline. Your prompt is saved and will be dispatched when the Mac reconnects.
@@ -897,6 +906,7 @@ export function SessionPage() {
                 </button>
               </div>
             ) : null}
+            </div>
             <ConversationTranscript
               messages={messages}
               emptyTitle={emptyTitle}
@@ -907,19 +917,16 @@ export function SessionPage() {
               copied={copied}
               copyFallback={copyFallback}
               recording={recording}
+              interactions={session ? interactions : []}
+              workerOnline={reachability === "online"}
+              focusId={search.get("interaction")}
+              focusBlockId={search.get("block")}
               onCopy={(id, content) => void copyText(id, content)}
               onOpenPlan={(next) => void openPlanPreview(next)}
+              onInteractionChanged={async () => {
+                if (sessionId) await loadSession(sessionId);
+              }}
             />
-            {session ? (
-              <InteractionCards
-                interactions={interactions}
-                workerOnline={reachability === "online"}
-                focusId={search.get("interaction")}
-                onChanged={async () => {
-                  if (sessionId) await loadSession(sessionId);
-                }}
-              />
-            ) : null}
           </div>
           {showNewConversation ? (
             <div className="conversation-create-bar">
@@ -996,6 +1003,7 @@ export function SessionPage() {
             reachability={reachability}
             queuePage={queuePage}
             sequencePageSize={sequencePageSize}
+            focusBlockId={search.get("block")}
             onToggle={() => setQueueOpen((open) => !open)}
             onQueuePage={setQueuePage}
             onPause={() => void mutateControl("pause")}

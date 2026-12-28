@@ -363,9 +363,11 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(history, /loadGenRef/);
   assert.match(history, /published-versions/);
   assert.match(history, /recent-runs/);
+  assert.match(history, /tab === "versions"/);
   assert.match(runDetails, /Completed prompts/);
   assert.match(runDetails, /Current step/);
   assert.match(runDetails, /Prompt execution history/);
+  assert.match(runDetails, /\?block=/);
   assert.match(runDetails, /Open conversation/);
   assert.match(runDetails, /Unknown totals stay unknown/);
   assert.match(runDetails, /No invented percentage is shown/);

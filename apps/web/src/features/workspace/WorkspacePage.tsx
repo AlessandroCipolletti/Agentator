@@ -70,6 +70,21 @@ function inboxAttentionCount(items: { unread: boolean; kind: string }[]): number
   return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
 }
 
+function commandResultSummary(result: Record<string, unknown> | null): string | null {
+  if (!result) return null;
+  const preferred = ["status", "message", "error", "code", "ok", "count", "path", "relativePath"];
+  const parts: string[] = [];
+  for (const key of preferred) {
+    const value = result[key];
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      parts.push(`${key}: ${String(value)}`);
+    }
+  }
+  if (parts.length > 0) return parts.join(" · ");
+  const keys = Object.keys(result);
+  return keys.length > 0 ? `Result fields: ${keys.slice(0, 6).join(", ")}` : null;
+}
+
 export function WorkspacePage() {
   const { clearPrivateState } = useAuth();
   const cached = readCache();
@@ -272,7 +287,7 @@ export function WorkspacePage() {
                   <th>Repository</th>
                   <th>Local path</th>
                   <th>Branch</th>
-                  <th>Inventory</th>
+                  <th>Inventory time</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -354,14 +369,17 @@ export function WorkspacePage() {
           <h2>Recent commands</h2>
           {commands.length === 0 ? <p>No recent commands.</p> : null}
           <ul className="device-list">
-            {commands.map((command: QueueCommand) => (
-              <li key={command.id}>
-                <p>
-                  {command.type}: {command.status}
-                </p>
-                {command.result ? <p>{JSON.stringify(command.result)}</p> : null}
-              </li>
-            ))}
+            {commands.map((command: QueueCommand) => {
+              const resultSummary = commandResultSummary(command.result);
+              return (
+                <li key={command.id}>
+                  <p>
+                    {command.type}: {command.status}
+                  </p>
+                  {resultSummary ? <p className="muted-copy">{resultSummary}</p> : null}
+                </li>
+              );
+            })}
           </ul>
           <h2>Projects</h2>
           <Link to="/project">Create project</Link>

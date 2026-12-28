@@ -1,6 +1,15 @@
 import { FileText, Mic, Sparkles, User } from "lucide-react";
-import type { TranscriptMessage } from "@agentator/contracts";
+import type { InteractionRecord, TranscriptMessage } from "@agentator/contracts";
+import { InteractionCards } from "../interactions";
 import { formatClock } from "./conversationHelpers";
+
+const VISIBLE_INTERACTION_STATES = ["pending", "answered", "delivering", "acknowledged", "stale", "cancelled"];
+
+function timeValue(value: string | null | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
 
 export function ConversationTranscript({
   messages,
@@ -12,8 +21,13 @@ export function ConversationTranscript({
   copied,
   copyFallback,
   recording,
+  interactions = [],
+  workerOnline = false,
+  focusId = null,
+  focusBlockId = null,
   onCopy,
   onOpenPlan,
+  onInteractionChanged,
 }: {
   messages: TranscriptMessage[];
   emptyTitle: string;
@@ -24,9 +38,16 @@ export function ConversationTranscript({
   copied: string | null;
   copyFallback: string | null;
   recording?: boolean;
+  interactions?: InteractionRecord[];
+  workerOnline?: boolean;
+  focusId?: string | null;
+  focusBlockId?: string | null;
   onCopy: (id: string, content: string) => void;
   onOpenPlan: (next: { path: string; size?: number; hash?: string; rootId?: string }) => void;
+  onInteractionChanged?: () => Promise<void>;
 }) {
+  const visibleInteractions = interactions.filter((item) => VISIBLE_INTERACTION_STATES.includes(item.state));
+
   if (messages.length === 0) {
     return (
       <div className="conversation-empty">
@@ -48,17 +69,57 @@ export function ConversationTranscript({
         {showEmptyScope ? (
           <p className="muted-copy">This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
         ) : null}
+        {visibleInteractions.length > 0 && onInteractionChanged ? (
+          <InteractionCards
+            interactions={visibleInteractions}
+            workerOnline={workerOnline}
+            focusId={focusId}
+            onChanged={onInteractionChanged}
+          />
+        ) : null}
       </div>
     );
   }
 
+  const timeline = [
+    ...messages.map((message, index) => ({ kind: "message" as const, at: timeValue(message.createdAt), order: index, message })),
+    ...visibleInteractions.map((interaction, index) => ({
+      kind: "interaction" as const,
+      at: timeValue(interaction.issuedAt),
+      order: messages.length + index,
+      interaction,
+    })),
+  ].sort((left, right) => left.at - right.at || left.order - right.order);
+
+  let hintShown = false;
+
   return (
     <div className="transcript-list">
       <p className="muted-copy">This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
-      {messages.map((message) => {
+      {timeline.map((entry) => {
+        if (entry.kind === "interaction") {
+          const showHint = !hintShown;
+          hintShown = true;
+          return onInteractionChanged ? (
+            <InteractionCards
+              key={entry.interaction.id}
+              interactions={[entry.interaction]}
+              workerOnline={workerOnline}
+              focusId={focusId}
+              showHint={showHint}
+              onChanged={onInteractionChanged}
+            />
+          ) : null;
+        }
+        const message = entry.message;
         const owner = message.role === "owner";
+        const focusedBlock = Boolean(focusBlockId && message.blockId === focusBlockId);
         return (
-          <article key={message.id} className={owner ? "transcript-message owner" : "transcript-message assistant"}>
+          <article
+            key={message.id}
+            id={message.blockId ? `block-${message.blockId}` : undefined}
+            className={`${owner ? "transcript-message owner" : "transcript-message assistant"}${focusedBlock ? " focused-block" : ""}`}
+          >
             <header>
               <span className="transcript-avatar" aria-hidden="true">
                 {owner ? <User /> : <Sparkles />}

@@ -215,7 +215,14 @@ export function WorkflowRunDetailsPage() {
                       <td>{sequenceTime(started)}</td>
                       <td>{sequenceTime(finished)}</td>
                       <td>
-                        <Link to={`/conversation/${run.sessionId}`} className="btn-secondary">
+                        <Link
+                          to={
+                            typeof item.blockId === "string" && item.blockId !== ""
+                              ? `/conversation/${run.sessionId}?block=${encodeURIComponent(item.blockId)}`
+                              : `/conversation/${run.sessionId}`
+                          }
+                          className="btn-secondary"
+                        >
                           View
                         </Link>
                       </td>

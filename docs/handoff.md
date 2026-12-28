@@ -105,6 +105,7 @@ The worker connects outbound only. Restart it manually after sleep, crash, or Ct
 - iPhone delivery needs iOS 16.4 or later, a Home Screen install, and explicit permission.
 - Regular Safari remains usable without push. The inbox stays authoritative.
 - Settings is split into Local worker, Credentials & budgets, Notifications, Security, and Storage & diagnostics. `/settings` opens the worker page. Unknown `/settings/...` paths stay inside the settings subnav.
+- Inbox Needs attention still lists unread completions. Conversation request cards appear in transcript order. Workflow history tabs switch between versions and runs. Run-details View can open `/conversation/:id?block=`.
 - Settings can register, test, unsubscribe, and inspect preferences.
 - A provider accept is not phone delivery. A24 remains owner-run.
 - If push is disabled, use Inbox.

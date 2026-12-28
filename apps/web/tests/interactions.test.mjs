@@ -164,6 +164,7 @@ test("inbox lists application approvals without submitting them", async () => {
   assert.match(inbox, /Paused & failed/);
   assert.match(inbox, /Recent completions/);
   assert.match(inbox, /Needs attention/);
+  assert.match(inbox, /grouped.completion.filter\(\(item\) => item.unread\)/);
   assert.match(inbox, /Open request/);
   assert.match(inbox, /View session/);
   assert.match(inbox, /View summary/);

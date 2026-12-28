@@ -6130,3 +6130,53 @@ This pass rechecked R10 against the plan and mockups 20 through 24 and 29. Remai
 
 Wait for the owner. The redesign steps are implemented. Do not start a later step until asked. Auto Plan was not seeded.
 
+## Redesign R01–R10 combined closeout
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+This pass rechecked the redesign index, all ten plans, the design zip, and the current source. Remaining gaps that could be closed without mockup-only APIs were completed. No later step was started. Plan files were not edited. Auto Plan was not seeded.
+
+### Gaps closed
+
+- Inbox Needs attention now keeps unread completions visible. Application approvals, blocked runs, and unread completions stay listed.
+- Native question, permission, and plan-review cards now sit in the transcript timeline instead of after the whole transcript.
+- Recovery, quota, pause, dirty-baseline, offline, and severe-error banners stay reachable and are grouped in one status stack.
+- Workflow history tabs now show Versions or Run history one at a time.
+- Run-details View opens `/conversation/:id?block=` when a prompt block id is present, and the conversation focuses that block.
+- Workspace recent commands show structured result fields instead of a raw JSON dump. The folder table labels the shared inventory timestamp as Inventory time.
+- Auth loading and the leftover placeholder helper use the dark panel layout.
+
+Standing rules still hold: product name Agentator, catalogue `grok-4.7` / `grok-4.6`, speed standard, reduced transcript, styled native selects, no workspace memory, conversation export, workspace-root change, worker pairing UI, or sleep/reconnect toggles, and no invented workflow percentages.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm test` exit 0
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated diagnostics, credentials, storage, devices, workspace, push, inbox, workflows, and capabilities returned 401; login succeeded; diagnostics `status` ok, `phoneDeliveryClaimed` false, models `grok-4.7` and `grok-4.6`; credentials alias `cached-login` health `ready` remaining quota `unknown` with no percent usage; storage attachment count and retention hours present, no database size field; devices listed the current session; workspace reachability `offline`, root `local-workspace`; push VAPID configured and `phoneDeliveryClaimed` false; inbox returned items; workflows listed 30 definitions and Auto Plan count 0; capabilities default model `grok-4.7`; logout succeeded
+
+### Limitations
+
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI and iPhone checks were not run by the agent
+- Desktop mockups do not replace owner-run iPhone checks
+- Database storage size is not exposed by the current storage API
+- Live worker reachability was `offline` during the API check because the Mac worker was not running
+- Mockup sample data such as Orchestrator branding, Auto Plan seed, Composer 2.5, Fast routing, invented percentages, and tool logs were not copied
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+- Combined closeout work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Owner-run iPhone Home Screen, microphone, Plan, archive, and real push checks
+- Production HTTPS host checks
+
+### Next
+
+Wait for the owner. The redesign closeout is complete. Do not start a later step until asked. Auto Plan was not seeded.
+

@@ -146,7 +146,7 @@ export function InboxPage() {
   const visible = {
     response: filter === "completed" ? [] : grouped.response,
     failure: filter === "completed" ? [] : grouped.failure,
-    completion: filter === "attention" ? [] : grouped.completion,
+    completion: filter === "attention" ? grouped.completion.filter((item) => item.unread) : grouped.completion,
   };
   const visibleCount = visible.response.length + visible.failure.length + visible.completion.length;
   const unreadNotificationIds = items.filter((item) => item.unread && item.notificationId).map((item) => item.notificationId as string);

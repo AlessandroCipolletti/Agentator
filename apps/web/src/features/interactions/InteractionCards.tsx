@@ -51,7 +51,7 @@ function cardTitle(item: InteractionRecord): string {
   return "Clarification";
 }
 
-export function InteractionCards({ interactions, workerOnline, focusId, onChanged }: Props) {
+export function InteractionCards({ interactions, workerOnline, focusId, onChanged, showHint = true }: Props & { showHint?: boolean }) {
   const visible = interactions.filter((item) =>
     ["pending", "answered", "delivering", "acknowledged", "stale", "cancelled"].includes(item.state),
   );
@@ -60,7 +60,7 @@ export function InteractionCards({ interactions, workerOnline, focusId, onChange
   }
   return (
     <div className="stack interaction-stack">
-      <p className="muted-copy">These cards answer the native request. Composer text is a follow-up, not an answer.</p>
+      {showHint ? <p className="muted-copy">These cards answer the native request. Composer text is a follow-up, not an answer.</p> : null}
       {visible.map((item) => (
         <InteractionCard
           key={item.id}

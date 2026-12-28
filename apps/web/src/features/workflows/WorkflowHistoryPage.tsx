@@ -168,7 +168,6 @@ export function WorkflowHistoryPage() {
           className={tab === "versions" ? "inbox-filter selected" : "inbox-filter"}
           onClick={() => {
             setSearch({});
-            document.getElementById("published-versions")?.scrollIntoView({ block: "start" });
           }}
         >
           Versions
@@ -180,12 +179,12 @@ export function WorkflowHistoryPage() {
           className={tab === "runs" ? "inbox-filter selected" : "inbox-filter"}
           onClick={() => {
             setSearch({ tab: "runs" });
-            document.getElementById("recent-runs")?.scrollIntoView({ block: "start" });
           }}
         >
           Run history
         </button>
       </div>
+        {tab === "versions" ? (
         <section id="published-versions">
           <h2>Published versions</h2>
           {versionRows.length === 0 ? <p>No published versions yet.</p> : null}
@@ -217,6 +216,7 @@ export function WorkflowHistoryPage() {
             </div>
           ) : null}
         </section>
+        ) : (
         <section id="recent-runs">
           <h2>Recent runs</h2>
           <p>Historical runs keep the pinned published version. Editing or publishing a later version does not rewrite an existing run.</p>
@@ -259,6 +259,7 @@ export function WorkflowHistoryPage() {
             </div>
           ) : null}
         </section>
+        )}
       {viewing ? (
         <section className="stack">
           <h2>Read-only version {viewing.version}</h2>

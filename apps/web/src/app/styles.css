@@ -486,6 +486,21 @@ textarea:focus-visible,
   border-radius: 8px;
 }
 
+.conversation-status-stack {
+  display: grid;
+  gap: 10px;
+}
+
+.conversation-status-stack .notice,
+.conversation-status-stack .recovery-banner {
+  margin-bottom: 0;
+}
+
+.focused-block {
+  outline: 1px solid var(--mint, #99e5cc);
+  outline-offset: 2px;
+}
+
 .notice.warn {
   border-color: #51412b;
   background: #2c2520;

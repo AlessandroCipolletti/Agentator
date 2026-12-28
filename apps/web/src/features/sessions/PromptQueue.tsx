@@ -25,6 +25,7 @@ export function PromptQueue({
   reachability,
   queuePage,
   sequencePageSize,
+  focusBlockId = null,
   onToggle,
   onQueuePage,
   onPause,
@@ -40,6 +41,7 @@ export function PromptQueue({
   reachability: string;
   queuePage: number;
   sequencePageSize: number;
+  focusBlockId?: string | null;
   onToggle: () => void;
   onQueuePage: (page: number) => void;
   onPause: () => void;
@@ -143,8 +145,14 @@ export function PromptQueue({
             const done = isDone(itemStatus);
             const active = isActive(itemStatus);
             const absoluteIndex = queuePage * sequencePageSize + index;
+            const blockId = String(item.blockId ?? "");
+            const focused = Boolean(focusBlockId && blockId === focusBlockId);
             return (
-              <li key={`${String(item.frame ?? "")}:${String(item.blockId)}:${absoluteIndex}`} className={active ? "queue-step active" : "queue-step"}>
+              <li
+                key={`${String(item.frame ?? "")}:${String(item.blockId)}:${absoluteIndex}`}
+                id={blockId ? `queue-block-${blockId}` : undefined}
+                className={`${active ? "queue-step active" : "queue-step"}${focused ? " focused-block" : ""}`}
+              >
                 <span className="queue-step-index">{String(absoluteIndex + 1).padStart(2, "0")}</span>
                 <span className="queue-step-icon" aria-hidden="true">
                   {done ? <Check /> : <Circle />}
@@ -163,8 +171,13 @@ export function PromptQueue({
             {pendingRows.slice(queuePage * sequencePageSize, (queuePage + 1) * sequencePageSize).map((row, index) => {
               if (row.kind === "pending") {
                 const item = row.item;
+                const focused = Boolean(focusBlockId && item.blockId === focusBlockId);
                 return (
-                  <li key={item.id} className="queue-step">
+                  <li
+                    key={item.id}
+                    id={item.blockId ? `queue-block-${item.blockId}` : undefined}
+                    className={focused ? "queue-step focused-block" : "queue-step"}
+                  >
                     <span className="queue-step-index">{String(queuePage * sequencePageSize + index + 1).padStart(2, "0")}</span>
                     <span className="queue-step-icon" aria-hidden="true">
                       <Circle />
@@ -183,8 +196,14 @@ export function PromptQueue({
                 );
               }
               const item = row.item;
+              const blockId = String(item.blockId ?? "");
+              const focused = Boolean(focusBlockId && blockId === focusBlockId);
               return (
-                <li key={`generated-${String(item.frame ?? "")}-${String(item.blockId)}`} className="queue-step">
+                <li
+                  key={`generated-${String(item.frame ?? "")}-${String(item.blockId)}`}
+                  id={blockId ? `queue-block-${blockId}` : undefined}
+                  className={focused ? "queue-step focused-block" : "queue-step"}
+                >
                   <span className="queue-step-index">{String(queuePage * sequencePageSize + index + 1).padStart(2, "0")}</span>
                   <span className="queue-step-icon" aria-hidden="true">
                     <Circle />

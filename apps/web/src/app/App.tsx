@@ -17,9 +17,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (loading) {
     return (
-      <section aria-busy="true" aria-live="polite">
-        <h1>Agentator</h1>
-        <p>Checking session…</p>
+      <section className="error-page" aria-busy="true" aria-live="polite">
+        <div className="error-card">
+          <h1>Agentator</h1>
+          <p>Checking session…</p>
+        </div>
       </section>
     );
   }
