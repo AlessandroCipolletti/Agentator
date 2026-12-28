@@ -57,7 +57,7 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 2. Put production PHP settings in a local `.env.production` for the first upload, or create `.env` yourself in the private server folder.
 3. Run `pnpm bad`. It runs CI, builds the SPA, and uploads the public web files plus the private PHP files over FTP.
 4. Keep `.env`, private storage, logs, source, and DB backups outside the public document root.
-5. Back up MySQL and private storage before migrations.
+5. After the first request, the PHP API applies pending migrations automatically. Keep a MySQL backup before a deploy that adds schema files.
 6. Point the Mac worker `CONTROL_PLANE_URL` at the public HTTPS URL, including the subdirectory if the app is not at the domain root.
 
 The public folder can be a subdirectory such as `public_html/workspace/Agentator`. Private PHP files go to `agentator-private`, outside `public_html`.

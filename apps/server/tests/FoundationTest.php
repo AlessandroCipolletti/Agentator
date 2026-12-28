@@ -101,6 +101,47 @@ if ($config->isValid()) {
         'Idempotency-Key' => 'idemp_test',
     ], str_repeat('a', $config->jsonBodyMaxBytes() + 1));
     expect($oversized->status === 400, 'oversized JSON is rejected');
+    expect($migrator->pending() === [], 'current schema has no pending migrations');
+
+    $emptyName = 'agentator_automigrate_test';
+    $compose = (string) file_get_contents(dirname($root, 2) . '/compose.yaml');
+    $rootPassword = '';
+    if (preg_match('/MARIADB_ROOT_PASSWORD:\s*(\S+)/', $compose, $match) === 1) {
+        $rootPassword = $match[1];
+    }
+    $admin = null;
+    $created = false;
+    try {
+        $admin = new \PDO(
+            'mysql:host=127.0.0.1;port=13370;charset=utf8mb4',
+            'root',
+            $rootPassword,
+            [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION],
+        );
+        $admin->exec('DROP DATABASE IF EXISTS `' . $emptyName . '`');
+        $admin->exec('CREATE DATABASE `' . $emptyName . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+        $admin->exec('GRANT ALL PRIVILEGES ON `' . $emptyName . '`.* TO `agentator`@`%`');
+        $admin->exec('FLUSH PRIVILEGES');
+        $created = true;
+    } catch (Throwable) {
+        $created = false;
+    }
+    expect($created, 'throwaway empty database can be created for automatic migration');
+    if ($created && $admin instanceof \PDO) {
+        try {
+            $emptyConfig = $config->with('DB_NAME', $emptyName);
+            $emptyApp = new App($emptyConfig, $root . '/migrations');
+            $emptyHealth = $emptyApp->handle('GET', '/api/v1/health');
+            $emptyMigrator = new Migrator(Database::connect($emptyConfig), $root . '/migrations');
+            expect($emptyHealth->status === 200 && ($emptyHealth->payload['data']['status'] ?? '') === 'ok', 'health applies pending migrations on an empty database');
+            expect($emptyMigrator->currentVersion() === '20261227_0024_reliability_indexes', 'automatic migration reaches the current schema');
+            expect($emptyMigrator->pending() === [], 'automatic migration leaves no pending files');
+            $again = $emptyApp->handle('GET', '/api/v1/sessions');
+            expect($again->status === 401, 'automatic migration does not open browser routes without login');
+        } finally {
+            $admin->exec('DROP DATABASE IF EXISTS `' . $emptyName . '`');
+        }
+    }
 }
 
 if (!defined('AGENTATOR_TEST_CONTINUE')) {

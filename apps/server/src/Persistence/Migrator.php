@@ -12,6 +12,11 @@ final class Migrator
     {
     }
 
+    public function migrateLocked(int $timeoutSeconds = 30): array
+    {
+        return $this->withLock($timeoutSeconds, fn (): array => $this->migrate());
+    }
+
     public function migrate(): array
     {
         $this->ensureTable();
@@ -44,6 +49,11 @@ final class Migrator
             }
         }
         return $applied;
+    }
+
+    public function rollbackLastLocked(int $timeoutSeconds = 30): ?string
+    {
+        return $this->withLock($timeoutSeconds, fn (): ?string => $this->rollbackLast());
     }
 
     public function rollbackLast(): ?string
@@ -85,6 +95,45 @@ final class Migrator
         $version = $this->pdo->query('SELECT version FROM schema_migrations ORDER BY applied_at DESC, version DESC LIMIT 1')
             ->fetchColumn();
         return is_string($version) && $version !== '' ? $version : null;
+    }
+
+    /** @return list<string> */
+    public function pending(): array
+    {
+        $this->ensureTable();
+        $applied = [];
+        foreach ($this->pdo->query('SELECT version FROM schema_migrations') ?: [] as $row) {
+            if (is_array($row) && isset($row['version']) && is_string($row['version'])) {
+                $applied[$row['version']] = true;
+            }
+        }
+        $pending = [];
+        foreach ($this->migrationFiles() as $file) {
+            $version = basename($file, '.sql');
+            if (!isset($applied[$version])) {
+                $pending[] = $version;
+            }
+        }
+        return $pending;
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    private function withLock(int $timeoutSeconds, callable $callback): mixed
+    {
+        $timeout = max(1, $timeoutSeconds);
+        $locked = $this->pdo->query("SELECT GET_LOCK('agentator_schema_migrate', {$timeout})")->fetchColumn();
+        if ((int) $locked !== 1) {
+            throw new \RuntimeException('Unable to lock schema migrations');
+        }
+        try {
+            return $callback();
+        } finally {
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_schema_migrate')");
+        }
     }
 
     private function ensureTable(): void

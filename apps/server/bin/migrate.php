@@ -21,10 +21,10 @@ $migrator = new Migrator(Database::connect($config), $root . '/migrations');
 $rollback = in_array('--rollback', $argv, true);
 
 if ($rollback) {
-    $version = $migrator->rollbackLast();
+    $version = $migrator->rollbackLastLocked();
     echo $version === null ? "No migrations to roll back\n" : "Rolled back {$version}\n";
     exit(0);
 }
 
-$applied = $migrator->migrate();
+$applied = $migrator->migrateLocked();
 echo $applied === [] ? "No pending migrations\n" : 'Applied: ' . implode(', ', $applied) . PHP_EOL;

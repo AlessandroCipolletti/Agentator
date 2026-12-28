@@ -6217,3 +6217,38 @@ Out of scope: live FTP upload, production MySQL setup, production HTTPS proof, i
 
 Wait for the owner. Run `pnpm bad` only when a live upload is wanted. Do not start a later step until asked. Auto Plan was not seeded.
 
+## Automatic production migrations
+
+**Result: PASS for local automatic migration. Live production host not run.**
+
+Date: 2026-12-29  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: after deploy, the first valid API or health request applies pending migrations under a database lock and fails closed if the schema is still incomplete.  
+Out of scope: live FTP upload, production MySQL backup, worker enrollment without a host shell, iPhone checks, and push.
+
+### Commands
+
+- `php apps/server/bin/test.php` exit 0
+- `php apps/server/bin/migrate.php` reported no pending migrations
+- `node tests/e2e/smoke.mjs` exit 0
+- `pnpm test` exit 0
+- Empty throwaway database `agentator_automigrate_test` reached schema `20261227_0024_reliability_indexes` from `/api/v1/health`
+
+### Limitations
+
+- Automatic migration does not create a MySQL backup
+- Worker enrollment still needs a database write; the current enroll CLI uses the local `.env` database
+- Production HTTPS host checks were not run
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+
+### Tests not run
+
+- Live production migration on the FTP host
+- Production HTTPS host checks
+- Owner-run iPhone checks
+
+### Next
+
+Wait for the owner. After `pnpm bad`, open the site or `/api/v1/health` so the hosted API can apply pending migrations. Do not start a later step until asked. Auto Plan was not seeded.
+

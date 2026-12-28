@@ -109,12 +109,14 @@ final class App
 
         try {
             $pdo = Database::connect($this->config);
-            $migrator = new Migrator($pdo, $this->migrationsDir);
-            if ($migrator->currentVersion() === null) {
-                return Envelope::failure('temporary', 'Database schema is unavailable', true, $requestId);
-            }
         } catch (\Throwable) {
             return Envelope::failure('temporary', 'Database is unavailable', true, $requestId);
+        }
+
+        try {
+            $migrator = $this->ensureSchema($pdo);
+        } catch (\Throwable) {
+            return Envelope::failure('temporary', 'Database schema is unavailable', true, $requestId);
         }
 
         $sessions = new SessionService($pdo, $this->config);
@@ -1748,6 +1750,18 @@ final class App
         return $query;
     }
 
+    private function ensureSchema(\PDO $pdo): Migrator
+    {
+        $migrator = new Migrator($pdo, $this->migrationsDir);
+        if ($migrator->pending() !== []) {
+            $migrator->migrateLocked();
+        }
+        if ($migrator->currentVersion() === null || $migrator->pending() !== []) {
+            throw new \RuntimeException('Database schema is unavailable');
+        }
+        return $migrator;
+    }
+
     private function health(string $requestId): ApiResult
     {
         $configOk = $this->config->isValid();
@@ -1757,10 +1771,7 @@ final class App
 
         if ($databaseOk) {
             try {
-                $migrator = new Migrator(Database::connect($this->config), $this->migrationsDir);
-                if ($migrator->currentVersion() === null) {
-                    $databaseOk = false;
-                }
+                $this->ensureSchema(Database::connect($this->config));
             } catch (\Throwable) {
                 $databaseOk = false;
             }
