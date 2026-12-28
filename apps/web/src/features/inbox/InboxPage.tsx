@@ -88,10 +88,15 @@ export function InboxPage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [markingAll, setMarkingAll] = useState(false);
+  const [markingId, setMarkingId] = useState<string | null>(null);
   const cursorRef = useRef(0);
+  const cursorReadyRef = useRef(false);
+  const loadGenRef = useRef(0);
 
   async function load() {
+    const gen = ++loadGenRef.current;
     const next = await fetchInbox();
+    if (gen !== loadGenRef.current) return;
     setItems(next);
     setLoading(false);
   }
@@ -101,8 +106,14 @@ export function InboxPage() {
       setError("Inbox could not be loaded.");
       setLoading(false);
     });
+    void fetchChanges(0)
+      .then((changes) => {
+        cursorRef.current = changes.nextCursor;
+        cursorReadyRef.current = true;
+      })
+      .catch(() => undefined);
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || !cursorReadyRef.current) return;
       void fetchChanges(cursorRef.current)
         .then((changes) => {
           cursorRef.current = changes.nextCursor;
@@ -141,11 +152,18 @@ export function InboxPage() {
   const unreadNotificationIds = items.filter((item) => item.unread && item.notificationId).map((item) => item.notificationId as string);
 
   async function markRead(notificationId: string) {
-    await markNotificationRead(notificationId);
-    await load();
+    if (markingAll || markingId) return;
+    setMarkingId(notificationId);
+    try {
+      await markNotificationRead(notificationId);
+      await load();
+    } finally {
+      setMarkingId(null);
+    }
   }
 
   async function markAllRead() {
+    if (markingAll || markingId) return;
     setMarkingAll(true);
     try {
       const unread = await fetchNotifications(true);
@@ -209,6 +227,7 @@ export function InboxPage() {
                 {item.notificationId ? (
                   <button
                     type="button"
+                    disabled={markingAll || markingId === item.notificationId}
                     onClick={() => {
                       void markRead(item.notificationId as string).catch(() => setError("The notification could not be marked read."));
                     }}

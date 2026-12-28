@@ -173,6 +173,8 @@ test("inbox lists application approvals without submitting them", async () => {
   assert.match(inbox, /markNotificationRead/);
   assert.match(inbox, /inbox-copy-link/);
   assert.match(inbox, /Item details/);
+  assert.match(inbox, /cursorReadyRef/);
+  assert.match(inbox, /loadGenRef/);
   assert.equal(inbox.includes("answerInteraction"), false);
 });
 

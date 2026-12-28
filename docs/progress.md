@@ -5801,3 +5801,146 @@ The R07 control pass rechecked the plan, screens 16 and 28, and the current sour
 
 Wait for the owner. Do not start R08 until asked. Auto Plan was not seeded.
 
+## Redesign R08 — Workflow builder
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The workflow editor is now a canvas plus inspector. Save, publish, validation, and every current block type remain available. Preview and history still use the previous on-page sections until R09.
+
+### What landed
+
+- The editor has a Workflows / name / Editor breadcrumb, draft status, Preview, Save draft, and Publish.
+- The canvas shows numbered steps with type, name, and summary. Loop groups keep nested children. Conditions keep Then and Else lists. The selected step is highlighted.
+- Add step, insert before, move, and delete remain button actions. Nested loop and condition inserts stay available.
+- The inspector is 350px on desktop and edits the selected prompt, discover, set variable, for each, if, and approval fields. Unsupported catalogue modes and models stay validation errors.
+- Prompt wait-for-completion and on-failure controls use the existing `waitForUser` and `retryPolicy` fields. No new schema key was added.
+- Name, description, inputs, dirty-state protection, validate draft, validate for publish, enable/disable, duplicate, archive, delete unused draft, advanced JSON, export, and read-only published versions remain.
+- Auto Plan was not seeded. User expressions are not evaluated in the browser.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 22 passed
+- `pnpm build` exit 0
+- Authenticated workflow checks on PHP `8200`: unauthenticated list 401, generated nested draft created at version 0 with prompt, for_each, if, approval, discover_files, and set_variable, save 200, draft validate true, publish validate true, generated draft deleted
+
+### Limitations
+
+- Preview and history restyle remains for R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Live publish of the generated draft was not executed
+- R08 work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live publish of a generated workflow draft
+
+### Next
+
+Wait for the owner. Do not start R09 until asked. Auto Plan was not seeded.
+
+## Redesign R08 control pass — Workflow builder
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The R08 control pass rechecked the plan, screen 17, and the current source. Remaining gaps were closed without starting R09.
+
+### What improved
+
+- Inspector errors for Then and Else children now use the validator paths, including a condition nested inside a loop.
+- The change cursor is initialized before polling, so opening the editor does not treat historical changes as another client.
+- Advanced JSON stays in sync with canvas edits unless the JSON or an export is being edited.
+- Unsaved drafts warn before leaving. Delete unused draft asks for confirmation. Enable, duplicate, archive, delete, save, and publish ignore repeat clicks while a request is in flight.
+- The canvas is the primary editor view. Name, description, and inputs stay in Workflow settings. Lifecycle actions stay in More actions.
+- Prompt inspector fields follow the mockup order: native mode, model override, prompt template, attachments, on failure, wait for completion. Extra prompt fields remain.
+- Add-step choices use readable type names. Empty loop, Then, and Else lists say so. The inspector stays beside the canvas on desktop.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 22 passed
+- `pnpm build` exit 0
+- Authenticated workflow checks on PHP `8200`: unauthenticated list 401, generated nested draft created at version 0 with discover_files, set_variable, for_each, prompt, if, and approval, save 200 label `Start updated`, draft validate true, publish validate true, generated draft deleted
+
+### Limitations
+
+- Preview and history restyle remains for R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Live publish of the generated draft was not executed
+- R08 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live publish of a generated workflow draft
+
+### Next
+
+Wait for the owner. Do not start R09 until asked. Auto Plan was not seeded.
+
+## Redesign R05–R08 combined control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+This pass rechecked R05 through R08 against the plans, mockups 09–17, 28, and 31, and the current source. Remaining live-data and reachability gaps were closed. R09 was not started.
+
+### What was already in place
+
+- R05 amber interaction cards, permission confirm, plan review with Cancel plan, quota recovery, dictation, attachments, and conversation-details run controls.
+- R06 grouped inbox, filters, Open request / View session / View summary, per-row Mark read, and Mark all read through existing notification APIs.
+- R07 searchable workflow table, create modal, import review, archive, duplicate, enable, and unused-draft delete.
+- R08 canvas plus inspector, nested loops and Then/Else lists, save, publish, validation, and every current block type.
+
+### Gaps closed
+
+- Conversation recovery now shows retry, reconcile, cancel, skip, and fresh-session handoff when the projection offers them. Uncertain outcomes keep distinct copy and still do not offer a blind retry.
+- Inbox and the workflow library initialize the change cursor before polling, so opening those pages does not treat historical changes as a live update.
+- Inbox reloads ignore stale responses. Per-row Mark read and Mark all read ignore repeat clicks while a mark is in flight.
+- The for-each inspector now edits item variables and can insert a nested every-N condition. Every-N remains a condition, not a new schema field.
+- Draft validation errors select the matching canvas step, including Then and Else children.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 22 passed
+- `pnpm build` exit 0
+- Authenticated checks on PHP `8200`: unauthenticated inbox 401, unauthenticated workflows 401, inbox 379 rows across 8 pages with 7 response rows keeping `interaction=`, workflows 30 with no sample seed names, generated nested draft created at version 0, save 200 label `Start updated`, draft validate true, publish validate true, generated draft deleted
+
+### Limitations
+
+- Preview, history, and dedicated run-details restyle remain for R09
+- Settings restyle remains for R10
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Mark all read was not executed against the live unread set
+- Live publish of the generated draft was not executed
+- R08 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live Mark all read against the unread notification set
+- Live publish of a generated workflow draft
+
+### Next
+
+Wait for the owner. Do not start R09 until asked. Auto Plan was not seeded.
+

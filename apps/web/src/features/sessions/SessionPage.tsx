@@ -790,12 +790,41 @@ export function SessionPage() {
             {session?.recovery ? (
               <div className="recovery-banner">
                 <p>
-                  Recovery needed: {session.recovery.classification}. The native or Git outcome is not safe to retry automatically.
-                  Exactly-once external side effects are not guaranteed.
+                  {session.recovery.classification === "uncertain"
+                    ? "The native outcome is uncertain. Blind retry is not offered."
+                    : `Recovery needed: ${session.recovery.classification}.`}{" "}
+                  The native or Git outcome is not safe to retry automatically. Exactly-once external side effects are not guaranteed.
                 </p>
-                <button type="button" onClick={() => setDetailsOpen(true)}>
-                  Open recovery actions
-                </button>
+                <div className="row">
+                  {session.recovery.actions.includes("retry") ? (
+                    <button type="button" onClick={() => void recover("retry")}>
+                      Retry verified never started
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("reconcile") ? (
+                    <button type="button" onClick={() => void recover("reconcile")}>
+                      Reconcile
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("cancel") ? (
+                    <button type="button" onClick={() => void recover("cancel")}>
+                      Cancel recovery
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("skip") ? (
+                    <button type="button" onClick={() => void recover("skip")}>
+                      Skip with audit
+                    </button>
+                  ) : null}
+                  {session.recovery.actions.includes("handoff") ? (
+                    <button type="button" onClick={() => void recover("handoff")}>
+                      Fresh-session handoff
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => setDetailsOpen(true)}>
+                    Open recovery actions
+                  </button>
+                </div>
               </div>
             ) : null}
             {session?.state === "quota_blocked" ? (

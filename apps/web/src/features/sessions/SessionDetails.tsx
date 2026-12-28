@@ -178,8 +178,10 @@ export function SessionDetails({
         {session.recovery ? (
           <div className="recovery-banner">
             <p>
-              Recovery needed: {session.recovery.classification}. The native or Git outcome is not safe to retry automatically.
-              Exactly-once external side effects are not guaranteed.
+              {session.recovery.classification === "uncertain"
+                ? "The native outcome is uncertain. Blind retry is not offered."
+                : `Recovery needed: ${session.recovery.classification}.`}{" "}
+              The native or Git outcome is not safe to retry automatically. Exactly-once external side effects are not guaranteed.
             </p>
             {session.recovery.contextLoss ? (
               <p>A fresh native session would lose hidden context and cached tokens. The restored conversation is not identical.</p>

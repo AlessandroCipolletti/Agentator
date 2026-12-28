@@ -153,6 +153,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /session.rehydrationRequired \?/);
   assert.match(session, /Rehydrate explicitly/);
   assert.match(session, /Approve dirty baseline/);
+  assert.match(session, /The native outcome is uncertain/);
+  assert.match(session, /Retry verified never started/);
+  assert.match(session, /Fresh-session handoff/);
+  assert.match(session, /Skip with audit/);
   const cards = await readFile(resolve(root, "src/features/interactions/InteractionCards.tsx"), "utf8");
   const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
   const app = await readFile(resolve(root, "src/app/App.tsx"), "utf8");

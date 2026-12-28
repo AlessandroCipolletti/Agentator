@@ -96,6 +96,7 @@ export function WorkflowsPage() {
     preview: WorkflowPreview | null;
   } | null>(null);
   const cursorRef = useRef(0);
+  const cursorReadyRef = useRef(false);
   const createKeyRef = useRef<string | null>(null);
   const loadGenRef = useRef(0);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -144,9 +145,11 @@ export function WorkflowsPage() {
   }
 
   useEffect(() => {
+    cursorReadyRef.current = false;
     void fetchChanges(0)
       .then((changes) => {
         cursorRef.current = changes.nextCursor;
+        cursorReadyRef.current = true;
       })
       .catch(() => undefined);
   }, []);
@@ -159,7 +162,7 @@ export function WorkflowsPage() {
       setLoading(false);
     });
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || !cursorReadyRef.current) return;
       void fetchChanges(cursorRef.current)
         .then((changes) => {
           cursorRef.current = changes.nextCursor;
