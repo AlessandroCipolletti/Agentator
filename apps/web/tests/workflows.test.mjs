@@ -6,7 +6,7 @@ import test from "node:test";
 import { decodeComposerSelection, encodeComposerSelection, validateWorkflowProgram } from "../../../packages/contracts/dist/index.js";
 import { defaultParamValues, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../src/features/workflows/params.ts";
 import { asProgram } from "../src/features/workflows/program.ts";
-import { allocateBlockId, defaultBlock, deleteBlock, insertBlock, moveBlock, updateBlock, variablesAt } from "../src/features/workflows/tree.ts";
+import { allocateBlockId, blockIdForIssuePath, defaultBlock, deleteBlock, findBlockPath, insertBlock, issuesForBlock, moveBlock, updateBlock, validationPathForBlock, variablesAt } from "../src/features/workflows/tree.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -106,6 +106,43 @@ test("workflow parameter form validates required types and defaults", () => {
   assert.equal(validateWorkflowParams(requiredDefault, { topic: "" }).some((issue) => issue.name === "topic"), true);
 });
 
+test("nested canvas paths resolve loop and condition children", () => {
+  const blocks = [
+    defaultBlock("prompt", "p1"),
+    { ...defaultBlock("for_each", "l1"), blocks: [defaultBlock("prompt", "p2")] },
+    { ...defaultBlock("if", "i1"), then: [defaultBlock("approval", "a1")], else: [defaultBlock("discover_files", "d1")] },
+  ];
+  assert.deepEqual(findBlockPath(blocks, "p1"), [{ key: "blocks", index: 0 }]);
+  assert.deepEqual(findBlockPath(blocks, "p2"), [
+    { key: "blocks", index: 1 },
+    { key: "blocks", index: 0 },
+  ]);
+  assert.deepEqual(findBlockPath(blocks, "a1"), [
+    { key: "then", index: 2 },
+    { key: "then", index: 0 },
+  ]);
+  assert.deepEqual(findBlockPath(blocks, "d1"), [
+    { key: "else", index: 2 },
+    { key: "else", index: 0 },
+  ]);
+  assert.equal(validationPathForBlock(blocks, "p2"), "blocks[1].blocks[0]");
+  assert.equal(validationPathForBlock(blocks, "a1"), "blocks[2].then[0]");
+  assert.equal(validationPathForBlock(blocks, "d1"), "blocks[2].else[0]");
+  assert.deepEqual(
+    issuesForBlock([{ path: "blocks[2].then[0].saveAs" }], validationPathForBlock(blocks, "a1") ?? "").map((issue) => issue.path),
+    ["blocks[2].then[0].saveAs"],
+  );
+  const nestedLoop = [
+    {
+      ...defaultBlock("for_each", "l2"),
+      blocks: [{ ...defaultBlock("if", "i2"), then: [defaultBlock("prompt", "p3")], else: [] }],
+    },
+  ];
+  assert.equal(validationPathForBlock(nestedLoop, "p3"), "blocks[0].blocks[0].then[0]");
+  assert.equal(blockIdForIssuePath(blocks, "blocks[2].then[0].saveAs"), "a1");
+  assert.equal(blockIdForIssuePath(nestedLoop, "blocks[0].blocks[0].then[0].template"), "p3");
+});
+
 test("insert before places a block at the chosen index", () => {
   let blocks = [defaultBlock("prompt", "p1"), defaultBlock("prompt", "p2")];
   blocks = insertBlock(blocks, [], 1, defaultBlock("approval", "a1"));
@@ -118,7 +155,11 @@ test("insert before places a block at the chosen index", () => {
 test("workflow screens and composer expose authoring without simulated execution", async () => {
   const list = await readFile(resolve(root, "src/features/workflows/WorkflowsPage.tsx"), "utf8");
   const editor = await readFile(resolve(root, "src/features/workflows/WorkflowEditorPage.tsx"), "utf8");
-  const blocks = await readFile(resolve(root, "src/features/workflows/BlockEditor.tsx"), "utf8");
+  const blocks = (
+    await Promise.all(
+      ["src/features/workflows/BlockEditor.tsx", "src/features/workflows/BuilderCanvas.tsx"].map((file) => readFile(resolve(root, file), "utf8")),
+    )
+  ).join("\n");
   const session = (
     await Promise.all(
       [
@@ -153,6 +194,26 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.equal(list.includes("Release checklist"), false);
   assert.match(editor, /Save draft/);
   assert.match(editor, /Publish/);
+  assert.match(editor, /workflow-builder/);
+  assert.match(editor, /Draft changes/);
+  assert.match(editor, /Workflow settings/);
+  assert.match(editor, /More actions/);
+  assert.match(editor, /Discard unsaved draft changes/);
+  assert.match(editor, /beforeunload/);
+  assert.match(editor, /Delete this unused draft/);
+  assert.match(editor, /WORKFLOW_MAX_NAME/);
+  assert.match(editor, /cursorReadyRef/);
+  assert.match(blocks, /Step configuration/);
+  assert.match(blocks, /Add step/);
+  assert.match(blocks, /Then/);
+  assert.match(blocks, /Else/);
+  assert.match(blocks, /On failure/);
+  assert.match(blocks, /Wait for prompt completion/);
+  assert.match(blocks, /Model override/);
+  assert.match(blocks, /Inherit session model/);
+  assert.match(blocks, /validationPathForBlock/);
+  assert.match(blocks, /No then steps/);
+  assert.match(blocks, /No loop steps yet/);
   assert.match(editor, /Version history/);
   assert.match(editor, /Draft summary/);
   assert.match(editor, /Read-only version/);
@@ -239,7 +300,12 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(blocks, /not currently advertised/);
   assert.match(blocks, /root-qualified variable refs/);
   assert.match(blocks, /Every N completed iterations/);
+  assert.match(blocks, /Insert every-N condition/);
+  assert.match(blocks, /Every-N checks belong on a nested condition/);
   assert.match(blocks, /Insert before type/);
+  assert.match(editor, /workflow-issue-link/);
+  assert.match(editor, /focusIssuePath/);
+  assert.match(list, /cursorReadyRef/);
   assert.match(session, /stickToBottomRef/);
   assert.match(session, /Next queue page/);
   assert.match(session, /queuePage \+ 1\) \* sequencePageSize/);

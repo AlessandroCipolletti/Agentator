@@ -902,6 +902,167 @@ textarea {
   min-width: 0;
 }
 
+.workflow-builder,
+.workflow-builder-canvas,
+.workflow-builder .workflow-editor,
+.workflow-builder .workflow-fieldset {
+  max-width: 100%;
+}
+
+.workflow-builder {
+  display: grid;
+  gap: 18px;
+}
+
+.workflow-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+}
+
+.workflow-builder-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 16px;
+  align-items: start;
+}
+
+.workflow-canvas,
+.workflow-inspector,
+.workflow-inspector-shell {
+  min-width: 0;
+}
+
+.workflow-canvas {
+  display: grid;
+  gap: 10px;
+}
+
+.workflow-canvas-list,
+.workflow-canvas-children {
+  display: grid;
+  gap: 8px;
+}
+
+.workflow-canvas-group {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #15211d;
+}
+
+.workflow-canvas-children {
+  padding-left: 18px;
+}
+
+.workflow-canvas-branch {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.workflow-canvas-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.workflow-canvas-step.selected {
+  border-color: var(--accent);
+  background: #1b2a26;
+}
+
+.workflow-canvas-step svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.workflow-canvas-step span span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.workflow-canvas-step strong,
+.workflow-canvas-step span {
+  display: grid;
+  gap: 2px;
+}
+
+.workflow-inspector,
+.workflow-inspector-shell {
+  width: 350px;
+  max-width: 100%;
+}
+
+.workflow-inspector-shell {
+  position: sticky;
+  top: calc(var(--header-height) + 16px);
+  max-height: calc(100vh - var(--header-height) - 32px);
+  overflow: auto;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.workflow-settings {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.workflow-settings summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.workflow-inspector {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.workflow-inspector h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.workflow-inspector input,
+.workflow-inspector textarea,
+.workflow-inspector select,
+.workflow-add-step select {
+  width: 100%;
+}
+
+.workflow-add-step {
+  align-items: end;
+}
+
+.workflow-issue-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
 .workflows-page {
   display: grid;
   gap: 18px;
@@ -1647,8 +1808,20 @@ a.btn-secondary svg,
   .settings-stack,
   .workflow-stack,
   .workflow-editor,
-  .workflows-page {
+  .workflows-page,
+  .workflow-builder {
     max-width: 100%;
+  }
+
+  .workflow-builder-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-inspector,
+  .workflow-inspector-shell {
+    position: static;
+    width: 100%;
+    max-height: none;
   }
 
   .summary-grid {

@@ -159,6 +159,79 @@ export function blockAt(blocks: unknown, path: BlockPath): WorkflowBlock | null 
   return listAt(asBlocks(blocks), parent)[last.index] ?? null;
 }
 
+export function nestedListPath(containerPath: BlockPath, branch: BranchKey): BlockPath {
+  if (containerPath.length === 0) return [];
+  const last = containerPath[containerPath.length - 1];
+  return [...containerPath.slice(0, -1), { key: branch, index: last?.index ?? 0 }];
+}
+
+export function findBlockPath(blocks: unknown, id: string, parentPath: BlockPath = [], branch: BranchKey = "blocks"): BlockPath | null {
+  const list = asBlocks(blocks);
+  for (let index = 0; index < list.length; index += 1) {
+    const block = list[index];
+    if (!block) continue;
+    const path = [...parentPath, { key: branch, index }];
+    if (block.id === id) return path;
+    if (block.type === "for_each") {
+      const found = findBlockPath(block.blocks, id, nestedListPath(path, "blocks"), "blocks");
+      if (found) return found;
+    }
+    if (block.type === "if") {
+      const thenFound = findBlockPath(block.then, id, nestedListPath(path, "then"), "then");
+      if (thenFound) return thenFound;
+      const elseFound = findBlockPath(block.else, id, nestedListPath(path, "else"), "else");
+      if (elseFound) return elseFound;
+    }
+  }
+  return null;
+}
+
+export function firstBlockId(blocks: unknown): string | null {
+  return asBlocks(blocks)[0]?.id ?? null;
+}
+
+export function validationPathForBlock(blocks: unknown, id: string, prefix = "blocks"): string | null {
+  const list = asBlocks(blocks);
+  for (let index = 0; index < list.length; index += 1) {
+    const block = list[index];
+    if (!block) continue;
+    const path = `${prefix}[${index}]`;
+    if (block.id === id) return path;
+    if (block.type === "for_each") {
+      const found = validationPathForBlock(block.blocks, id, `${path}.blocks`);
+      if (found) return found;
+    }
+    if (block.type === "if") {
+      const thenFound = validationPathForBlock(block.then, id, `${path}.then`);
+      if (thenFound) return thenFound;
+      const elseFound = validationPathForBlock(block.else, id, `${path}.else`);
+      if (elseFound) return elseFound;
+    }
+  }
+  return null;
+}
+
+export function stepNumberForBlock(blocks: unknown, id: string, prefix = ""): string | null {
+  const list = asBlocks(blocks);
+  for (let index = 0; index < list.length; index += 1) {
+    const block = list[index];
+    if (!block) continue;
+    const number = prefix === "" ? String(index + 1) : `${prefix}.${index + 1}`;
+    if (block.id === id) return number;
+    if (block.type === "for_each") {
+      const found = stepNumberForBlock(block.blocks, id, number);
+      if (found) return found;
+    }
+    if (block.type === "if") {
+      const thenFound = stepNumberForBlock(block.then, id, `${number}.then`);
+      if (thenFound) return thenFound;
+      const elseFound = stepNumberForBlock(block.else, id, `${number}.else`);
+      if (elseFound) return elseFound;
+    }
+  }
+  return null;
+}
+
 function assignedNames(block: WorkflowBlock): string[] {
   const names: string[] = [];
   if (typeof block.saveResultAs === "string") names.push(block.saveResultAs);
@@ -279,12 +352,34 @@ export function supportedBlockTypes(): readonly string[] {
 
 export function blockPathPrefix(path: BlockPath): string {
   return path
-    .map((step, index) => (index === 0 ? `${step.key}[${step.index}]` : `${step.key}[${step.index}]`))
+    .map((step, index) => (index === 0 ? `blocks[${step.index}]` : `${step.key}[${step.index}]`))
     .reduce((prefix, part, index) => (index === 0 ? part : `${prefix}.${part}`), "");
 }
 
-export function issuesForBlock(errors: Array<{ path: string }>, path: BlockPath): Array<{ path: string }> {
-  const prefix = blockPathPrefix(path);
+export function issuesForBlock(errors: Array<{ path: string }>, prefix: string): Array<{ path: string }> {
   if (prefix === "") return [];
   return errors.filter((issue) => issue.path === prefix || issue.path.startsWith(`${prefix}.`) || issue.path.startsWith(`${prefix}[`));
+}
+
+export function blockIdForIssuePath(blocks: unknown, issuePath: string): string | null {
+  let bestId: string | null = null;
+  let bestLength = -1;
+  const walk = (list: unknown) => {
+    for (const block of asBlocks(list)) {
+      const prefix = validationPathForBlock(blocks, block.id);
+      if (prefix && (issuePath === prefix || issuePath.startsWith(`${prefix}.`) || issuePath.startsWith(`${prefix}[`))) {
+        if (prefix.length > bestLength) {
+          bestId = block.id;
+          bestLength = prefix.length;
+        }
+      }
+      if (block.type === "for_each") walk(block.blocks);
+      if (block.type === "if") {
+        walk(block.then);
+        walk(block.else);
+      }
+    }
+  };
+  walk(blocks);
+  return bestId;
 }

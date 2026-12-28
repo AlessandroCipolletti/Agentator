@@ -1,27 +1,5 @@
-import { useEffect, useState } from "react";
-import type { CapabilityCatalogue, WorkflowIssue } from "@agentator/contracts";
-import {
-  allocateBlockId,
-  asBlocks,
-  defaultBlock,
-  deleteBlock,
-  insertBlock,
-  issuesForBlock,
-  moveBlock,
-  supportedBlockTypes,
-  updateBlock,
-  arrayVariablesAt,
-  variablesAt,
-  type BlockPath,
-  type BranchKey,
-  type WorkflowBlock,
-} from "./tree";
-
-function nestedListPath(containerPath: BlockPath, branch: BranchKey): BlockPath {
-  if (containerPath.length === 0) return [];
-  const last = containerPath[containerPath.length - 1];
-  return [...containerPath.slice(0, -1), { key: branch, index: last?.index ?? 0 }];
-}
+import type { CapabilityCatalogue } from "@agentator/contracts";
+import type { WorkflowBlock } from "./tree";
 
 type ExprValue = Record<string, unknown>;
 
@@ -129,7 +107,7 @@ function OperandField({
   );
 }
 
-function ExprField({
+export function ExprField({
   label,
   value,
   variables,
@@ -245,7 +223,7 @@ function ExprField({
   );
 }
 
-function ConditionField({
+export function ConditionField({
   value,
   variables,
   onChange,
@@ -334,7 +312,7 @@ function ConditionField({
   );
 }
 
-function PromptForm({
+export function PromptForm({
   block,
   variables,
   catalogue,
@@ -357,34 +335,7 @@ function PromptForm({
     <div className="stack">
       <p>This prompt stays in the current session. It cannot change credential or project scope, spawn another agent, or combine later blocks into one prompt.</p>
       <label>
-        Prompt template
-        <textarea
-          value={typeof block.template === "string" ? block.template : ""}
-          onChange={(event) => onChange({ template: event.target.value })}
-        />
-      </label>
-      <p>In-scope variables: {variables.join(", ")}</p>
-      <label>
-        Insert variable
-        <select
-          value=""
-          onChange={(event) => {
-            if (!event.target.value) return;
-            const token = `{{${event.target.value}}}`;
-            const current = typeof block.template === "string" ? block.template : "";
-            onChange({ template: `${current}${token}` });
-          }}
-        >
-          <option value="">Choose a variable</option>
-          {variables.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Native mode
+        Native agent mode
         <select value={currentMode} onChange={(event) => onChange({ nativeMode: event.target.value })}>
           {modes.map((mode) => (
             <option key={mode} value={mode}>
@@ -409,7 +360,7 @@ function PromptForm({
           value={currentModel}
           onChange={(event) => onChange({ model: event.target.value === "inherit" ? undefined : event.target.value })}
         >
-          <option value="inherit">inherit user default</option>
+          <option value="inherit">Inherit session model</option>
           {advertisedModels.map((model) => (
             <option key={model} value={model}>
               {model}
@@ -424,20 +375,33 @@ function PromptForm({
       </label>
       <p>Override is explicit. Inherit keeps the session model. Speed and effort stay inherited. The installed runtime does not expose those overrides.</p>
       <label>
-        Result variable
-        <input
-          value={typeof block.saveResultAs === "string" ? block.saveResultAs : ""}
-          onChange={(event) => onChange({ saveResultAs: event.target.value === "" ? undefined : event.target.value })}
+        Prompt template
+        <textarea
+          value={typeof block.template === "string" ? block.template : ""}
+          maxLength={16000}
+          onChange={(event) => onChange({ template: event.target.value })}
         />
       </label>
+      <p>In-scope variables: {variables.join(", ")}</p>
       <label>
-        Result type
-        <select value={block.resultType === "json" ? "json" : "text"} onChange={(event) => onChange({ resultType: event.target.value })}>
-          <option value="text">text</option>
-          <option value="json">json</option>
+        Insert variable
+        <select
+          value=""
+          onChange={(event) => {
+            if (!event.target.value) return;
+            const token = `{{${event.target.value}}}`;
+            const current = typeof block.template === "string" ? block.template : "";
+            onChange({ template: `${current}${token}` });
+          }}
+        >
+          <option value="">Choose a variable</option>
+          {variables.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
         </select>
       </label>
-      <p>Use JSON only when this workflow specifically requests a structured result.</p>
       <label className="choice">
         <input
           type="checkbox"
@@ -466,6 +430,47 @@ function PromptForm({
         Add attachment expression
       </button>
       <p>Attachments use root-qualified variable refs, not unverified filenames.</p>
+      <label>
+        On failure
+        <select
+          value={typeof retry.maxAttempts === "number" && retry.maxAttempts > 0 ? "retry" : "fail"}
+          onChange={(event) => onChange({ retryPolicy: { maxAttempts: event.target.value === "retry" ? Math.max(1, retry.maxAttempts ?? 1) : 0 } })}
+        >
+          <option value="fail">Fail the step</option>
+          <option value="retry">Retry the step</option>
+        </select>
+      </label>
+      <label>
+        Retry attempts
+        <input
+          type="number"
+          min={0}
+          max={5}
+          value={typeof retry.maxAttempts === "number" ? retry.maxAttempts : 0}
+          onChange={(event) => onChange({ retryPolicy: { maxAttempts: Number(event.target.value) } })}
+        />
+      </label>
+      <p>Retry stays 0 unless you set it. Unsafe ambiguous turns are not retried automatically.</p>
+      <label className="choice">
+        <input type="checkbox" checked={block.waitForUser !== false} onChange={(event) => onChange({ waitForUser: event.target.checked })} />
+        Wait for prompt completion
+      </label>
+      <p>Wait for the owner when a native interaction appears.</p>
+      <label>
+        Result variable
+        <input
+          value={typeof block.saveResultAs === "string" ? block.saveResultAs : ""}
+          onChange={(event) => onChange({ saveResultAs: event.target.value === "" ? undefined : event.target.value })}
+        />
+      </label>
+      <label>
+        Result type
+        <select value={block.resultType === "json" ? "json" : "text"} onChange={(event) => onChange({ resultType: event.target.value })}>
+          <option value="text">text</option>
+          <option value="json">json</option>
+        </select>
+      </label>
+      <p>Use JSON only when this workflow specifically requests a structured result.</p>
       <label>
         Expected artifacts
         <input
@@ -510,10 +515,6 @@ function PromptForm({
         Require acceptance of this prompt result
       </label>
       <label className="choice">
-        <input type="checkbox" checked={block.waitForUser !== false} onChange={(event) => onChange({ waitForUser: event.target.checked })} />
-        Wait for the owner when a native interaction appears
-      </label>
-      <label className="choice">
         <input type="checkbox" checked={block.requirePlanReview === true} onChange={(event) => onChange({ requirePlanReview: event.target.checked })} />
         Require native plan review before the next prompt
       </label>
@@ -531,17 +532,6 @@ function PromptForm({
       </label>
       <p>Automatic progression stays off unless you enable it. Native questions and permissions still wait for the owner.</p>
       <label>
-        Retry attempts
-        <input
-          type="number"
-          min={0}
-          max={5}
-          value={typeof retry.maxAttempts === "number" ? retry.maxAttempts : 0}
-          onChange={(event) => onChange({ retryPolicy: { maxAttempts: Number(event.target.value) } })}
-        />
-      </label>
-      <p>Retry stays 0 unless you set it. Unsafe ambiguous turns are not retried automatically.</p>
-      <label>
         Timeout milliseconds
         <input
           type="number"
@@ -554,469 +544,4 @@ function PromptForm({
   );
 }
 
-function focusBlock(id: string) {
-  const summary = document.querySelector(`[data-block-id="${id}"] summary`);
-  if (summary instanceof HTMLElement) summary.focus();
-}
-
-function listSiblings(blocks: WorkflowBlock[], path: BlockPath): WorkflowBlock[] {
-  if (path.length === 0) return blocks;
-  let current: unknown = blocks;
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const step = path[i];
-    if (!step || !Array.isArray(current)) return [];
-    const parent = current[step.index];
-    if (!parent || typeof parent !== "object") return [];
-    current = (parent as Record<string, unknown>)[step.key];
-  }
-  return asBlocks(current);
-}
-
-function BlockCard({
-  block,
-  path,
-  blocks,
-  program,
-  catalogue,
-  errors,
-  siblingCount,
-  onBlocks,
-  onFocus,
-}: {
-  block: WorkflowBlock;
-  path: BlockPath;
-  blocks: WorkflowBlock[];
-  program: { inputs?: unknown; blocks?: unknown };
-  catalogue: CapabilityCatalogue | null;
-  errors: WorkflowIssue[];
-  siblingCount: number;
-  onBlocks: (next: WorkflowBlock[]) => void;
-  onFocus: (id: string) => void;
-}) {
-  const variables = variablesAt(program, path);
-  const arrayVariables = arrayVariablesAt(program, path);
-  const index = path[path.length - 1]?.index ?? 0;
-  const parentPath = path.slice(0, -1);
-  const patch = (next: Record<string, unknown>) => onBlocks(updateBlock(blocks, path, next));
-  const exportVars = Array.isArray(block.exportVars) ? block.exportVars.filter((item): item is string => typeof item === "string") : [];
-  const blockErrors = issuesForBlock(errors, path) as WorkflowIssue[];
-  const [insertBeforeType, setInsertBeforeType] = useState("prompt");
-  return (
-    <article className="workflow-block" data-block-id={block.id} style={{ marginLeft: `${Math.max(0, path.length - 1) * 16}px` }}>
-      <details open>
-        <summary tabIndex={0}>
-          {block.type} · {typeof block.label === "string" && block.label !== "" ? block.label : block.id}
-        </summary>
-        <div className="stack">
-          <p>Stable id: {block.id}</p>
-          {blockErrors.length > 0 ? (
-            <ul className="workflow-inline-error" role="alert">
-              {blockErrors.map((issue) => (
-                <li key={`${issue.path}:${issue.code}:${issue.message}`}>
-                  {issue.path}: {issue.message}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {block.type === "approval" ? <p>Application approval gate. This is not a native permission card or native plan review.</p> : null}
-          <label>
-            Label
-            <input value={typeof block.label === "string" ? block.label : ""} onChange={(event) => patch({ label: event.target.value })} />
-          </label>
-          <label>
-            Description
-            <input
-              value={typeof block.description === "string" ? block.description : ""}
-              onChange={(event) => patch({ description: event.target.value === "" ? undefined : event.target.value })}
-            />
-          </label>
-          {block.type === "prompt" ? <PromptForm block={block} variables={variables} catalogue={catalogue} onChange={patch} /> : null}
-          {block.type === "discover_files" ? (
-            <>
-              <label>
-                Root
-                <input value={typeof block.root === "string" ? block.root : "primary"} onChange={(event) => patch({ root: event.target.value })} />
-              </label>
-              <label>
-                Glob
-                <input value={typeof block.glob === "string" ? block.glob : ""} onChange={(event) => patch({ glob: event.target.value })} />
-              </label>
-              <label>
-                Sort
-                <select value={typeof block.sort === "string" ? block.sort : "natural"} onChange={(event) => patch({ sort: event.target.value })}>
-                  <option value="natural">natural</option>
-                  <option value="name">name</option>
-                  <option value="numeric">numeric</option>
-                </select>
-              </label>
-              <label>
-                Save as
-                <input value={typeof block.saveAs === "string" ? block.saveAs : ""} onChange={(event) => patch({ saveAs: event.target.value })} />
-              </label>
-              <label>
-                Minimum items
-                <input type="number" value={typeof block.minItems === "number" ? block.minItems : 0} onChange={(event) => patch({ minItems: Number(event.target.value) })} />
-              </label>
-              <label>
-                Maximum items
-                <input
-                  type="number"
-                  value={typeof block.maxItems === "number" ? block.maxItems : ""}
-                  onChange={(event) => patch({ maxItems: event.target.value === "" ? undefined : Number(event.target.value) })}
-                />
-              </label>
-              <label className="choice">
-                <input
-                  type="checkbox"
-                  checked={block.requireContiguousIndex === true}
-                  onChange={(event) => patch({ requireContiguousIndex: event.target.checked })}
-                />
-                Require contiguous numeric indexes
-              </label>
-              <label>
-                Run directory
-                <input
-                  value={typeof block.runDirectory === "string" ? block.runDirectory : ""}
-                  onChange={(event) => patch({ runDirectory: event.target.value === "" ? undefined : event.target.value })}
-                />
-              </label>
-              <label>
-                Master plan basename
-                <input
-                  value={typeof block.masterBasename === "string" ? block.masterBasename : ""}
-                  onChange={(event) => patch({ masterBasename: event.target.value === "" ? undefined : event.target.value })}
-                />
-              </label>
-              <label>
-                Exclude patterns
-                <input
-                  value={Array.isArray(block.exclude) ? block.exclude.filter((item): item is string => typeof item === "string").join(", ") : ""}
-                  onChange={(event) =>
-                    patch({
-                      exclude: event.target.value
-                        .split(",")
-                        .map((item) => item.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-              </label>
-              <p>Discovery stays inside the approved root. Unbounded globs such as * are rejected.</p>
-            </>
-          ) : null}
-          {block.type === "set_variable" ? (
-            <>
-              <label>
-                Variable name
-                <input value={typeof block.name === "string" ? block.name : ""} onChange={(event) => patch({ name: event.target.value })} />
-              </label>
-              <ExprField label="Value" value={block.value} variables={variables} onChange={(next) => patch({ value: next })} />
-            </>
-          ) : null}
-          {block.type === "for_each" ? (
-            <>
-              <label>
-                Items
-                <select
-                  value={block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string" ? (block.items as { var: string }).var : ""}
-                  onChange={(event) => patch({ items: { var: event.target.value } })}
-                >
-                  <option value="">Choose an array variable</option>
-                  {arrayVariables.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p>Loop items must be an in-scope array variable, such as a discovered file list.</p>
-              <label>
-                Item variable
-                <input value={typeof block.itemVar === "string" ? block.itemVar : ""} onChange={(event) => patch({ itemVar: event.target.value })} />
-              </label>
-              <label>
-                Maximum items
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={typeof block.maxItems === "number" ? block.maxItems : ""}
-                  onChange={(event) => patch({ maxItems: event.target.value === "" ? undefined : Number(event.target.value) })}
-                />
-              </label>
-              <label>
-                Export variables
-                <input
-                  value={exportVars.join(", ")}
-                  onChange={(event) =>
-                    patch({
-                      exportVars: event.target.value
-                        .split(",")
-                        .map((item) => item.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-              </label>
-            </>
-          ) : null}
-          {block.type === "if" ? <ConditionField value={block.condition} variables={variables} onChange={(next) => patch({ condition: next })} /> : null}
-          {block.type === "approval" ? (
-            <>
-              <label>
-                Explanation template
-                <textarea value={typeof block.template === "string" ? block.template : ""} onChange={(event) => patch({ template: event.target.value })} />
-              </label>
-              <label>
-                Response variable
-                <input value={typeof block.saveAs === "string" ? block.saveAs : ""} onChange={(event) => patch({ saveAs: event.target.value })} />
-              </label>
-              <label>
-                Allowed decisions
-                <input
-                  value={Array.isArray(block.decisions) ? block.decisions.join(", ") : "approved, rejected"}
-                  onChange={(event) =>
-                    patch({
-                      decisions: event.target.value
-                        .split(",")
-                        .map((item) => item.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-              </label>
-            </>
-          ) : null}
-          <div className="row">
-            <label>
-              Insert before type
-              <select value={insertBeforeType} onChange={(event) => setInsertBeforeType(event.target.value)}>
-                {supportedBlockTypes().map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                const id = allocateBlockId(blocks, insertBeforeType);
-                onBlocks(insertBlock(blocks, parentPath, index, defaultBlock(insertBeforeType, id)));
-                onFocus(id);
-              }}
-            >
-              Insert before
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onBlocks(moveBlock(blocks, path, -1));
-                onFocus(block.id);
-              }}
-              disabled={index === 0}
-            >
-              Move up
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onBlocks(moveBlock(blocks, path, 1));
-                onFocus(block.id);
-              }}
-              disabled={index >= siblingCount - 1}
-            >
-              Move down
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const siblings = listSiblings(blocks, path);
-                const next = siblings[index + 1] ?? siblings[index - 1];
-                onBlocks(deleteBlock(blocks, path));
-                if (next) onFocus(next.id);
-                else onFocus("");
-              }}
-            >
-              Delete block
-            </button>
-          </div>
-            <InsertControls
-            blocks={blocks}
-            containerPath={path}
-            branch="blocks"
-            hidden={block.type !== "for_each"}
-            onBlocks={onBlocks}
-            onFocus={onFocus}
-            label="Insert child in loop"
-          />
-          <InsertControls blocks={blocks} containerPath={path} branch="then" hidden={block.type !== "if"} onBlocks={onBlocks} onFocus={onFocus} label="Insert then block" />
-          <InsertControls blocks={blocks} containerPath={path} branch="else" hidden={block.type !== "if"} onBlocks={onBlocks} onFocus={onFocus} label="Insert else block" />
-          {block.type === "for_each" ? (
-            <BlockList
-              blocks={asBlocks(block.blocks)}
-              rootBlocks={blocks}
-              parentPath={nestedListPath(path, "blocks")}
-              branch="blocks"
-              program={program}
-              catalogue={catalogue}
-              errors={errors}
-              onBlocks={onBlocks}
-              onFocus={onFocus}
-            />
-          ) : null}
-          {block.type === "if" ? (
-            <>
-              <h3>Then</h3>
-              <BlockList
-                blocks={asBlocks(block.then)}
-                rootBlocks={blocks}
-                parentPath={nestedListPath(path, "then")}
-                branch="then"
-                program={program}
-                catalogue={catalogue}
-                errors={errors}
-                onBlocks={onBlocks}
-                onFocus={onFocus}
-              />
-              <h3>Else</h3>
-              <BlockList
-                blocks={asBlocks(block.else)}
-                rootBlocks={blocks}
-                parentPath={nestedListPath(path, "else")}
-                branch="else"
-                program={program}
-                catalogue={catalogue}
-                errors={errors}
-                onBlocks={onBlocks}
-                onFocus={onFocus}
-              />
-            </>
-          ) : null}
-        </div>
-      </details>
-    </article>
-  );
-}
-
-function InsertControls({
-  blocks,
-  containerPath,
-  branch,
-  hidden,
-  onBlocks,
-  onFocus,
-  label,
-}: {
-  blocks: WorkflowBlock[];
-  containerPath: BlockPath;
-  branch: BranchKey;
-  hidden?: boolean;
-  onBlocks: (next: WorkflowBlock[]) => void;
-  onFocus: (id: string) => void;
-  label: string;
-}) {
-  const [type, setType] = useState("prompt");
-  if (hidden) return null;
-  return (
-    <div className="row">
-      <label>
-        {label}
-        <select value={type} onChange={(event) => setType(event.target.value)}>
-          {supportedBlockTypes().map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        onClick={() => {
-          const id = allocateBlockId(blocks, type);
-          onBlocks(insertBlock(blocks, nestedListPath(containerPath, branch), Number.MAX_SAFE_INTEGER, defaultBlock(type, id)));
-          onFocus(id);
-        }}
-      >
-        Insert
-      </button>
-    </div>
-  );
-}
-
-function BlockList({
-  blocks,
-  rootBlocks,
-  parentPath,
-  branch,
-  program,
-  catalogue,
-  errors,
-  onBlocks,
-  onFocus,
-}: {
-  blocks: WorkflowBlock[];
-  rootBlocks: WorkflowBlock[];
-  parentPath: BlockPath;
-  branch: BranchKey;
-  program: { inputs?: unknown; blocks?: unknown };
-  catalogue: CapabilityCatalogue | null;
-  errors: WorkflowIssue[];
-  onBlocks: (next: WorkflowBlock[]) => void;
-  onFocus: (id: string) => void;
-}) {
-  return (
-    <div className="workflow-list">
-      {blocks.map((block, index) => (
-        <BlockCard
-          key={block.id}
-          block={block}
-          path={[...parentPath, { key: branch, index }]}
-          blocks={rootBlocks}
-          program={program}
-          catalogue={catalogue}
-          errors={errors}
-          siblingCount={blocks.length}
-          onBlocks={onBlocks}
-          onFocus={onFocus}
-        />
-      ))}
-    </div>
-  );
-}
-
-export function BlockEditor({
-  blocks,
-  program,
-  catalogue,
-  errors = [],
-  onBlocks,
-  readOnly = false,
-}: {
-  blocks: WorkflowBlock[];
-  program: { inputs?: unknown; blocks?: unknown };
-  catalogue: CapabilityCatalogue | null;
-  errors?: WorkflowIssue[];
-  onBlocks: (next: WorkflowBlock[]) => void;
-  readOnly?: boolean;
-}) {
-  const [focusId, setFocusId] = useState<string | null>(null);
-  useEffect(() => {
-    if (readOnly || focusId === null) return;
-    if (focusId === "") {
-      const add = document.querySelector(".workflow-editor select");
-      if (add instanceof HTMLElement) add.focus();
-    } else {
-      focusBlock(focusId);
-    }
-    setFocusId(null);
-  }, [blocks, focusId, readOnly]);
-  return (
-    <fieldset className="workflow-editor workflow-fieldset" disabled={readOnly}>
-      <legend>{readOnly ? "Read-only blocks" : "Blocks"}</legend>
-      {readOnly ? <p>This published version cannot be edited.</p> : <p>Insert, delete, and move with buttons. Drag-and-drop is not required.</p>}
-      {readOnly ? null : <InsertControls blocks={blocks} containerPath={[]} branch="blocks" onBlocks={onBlocks} onFocus={setFocusId} label="Add block" />}
-      <BlockList blocks={blocks} rootBlocks={blocks} parentPath={[]} branch="blocks" program={program} catalogue={catalogue} errors={errors} onBlocks={onBlocks} onFocus={setFocusId} />
-    </fieldset>
-  );
-}
+export { BlockEditor } from "./BuilderCanvas";

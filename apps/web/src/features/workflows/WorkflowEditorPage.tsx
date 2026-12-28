@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  WORKFLOW_MAX_DESCRIPTION,
+  WORKFLOW_MAX_INPUTS,
+  WORKFLOW_MAX_NAME,
   countWorkflowBlocks,
   previewWorkflowProgram,
   validateSampleInputs,
@@ -82,7 +85,23 @@ export function WorkflowEditorPage() {
   const [exportVersion, setExportVersion] = useState(1);
   const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
   const dirtyRef = useRef(false);
+  const jsonDirtyRef = useRef(false);
   const cursorRef = useRef(0);
+  const cursorReadyRef = useRef(false);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [focusIssuePath, setFocusIssuePath] = useState<string | null>(null);
+
+  function markDirty() {
+    dirtyRef.current = true;
+    jsonDirtyRef.current = false;
+    setDirty(true);
+  }
+
+  function confirmLeave() {
+    if (!dirtyRef.current) return true;
+    return window.confirm("Discard unsaved draft changes?");
+  }
 
   const draft = useMemo(() => programWithMeta(program, name, description), [program, name, description]);
   const catalogueOptions = useMemo(
@@ -108,6 +127,8 @@ export function WorkflowEditorPage() {
     const nextProgram = asProgram(loaded.draft, loaded.name);
     setProgram(nextProgram);
     dirtyRef.current = false;
+    jsonDirtyRef.current = false;
+    setDirty(false);
     setJsonText(JSON.stringify(programWithMeta(nextProgram, loaded.name, loaded.description ?? ""), null, 2));
     const history: WorkflowVersionRecord[] = [];
     for (let version = 1; version <= loaded.currentVersion; version += 1) {
@@ -124,9 +145,16 @@ export function WorkflowEditorPage() {
 
   useEffect(() => {
     if (!workflowId) return;
+    cursorReadyRef.current = false;
     void load(workflowId).catch(() => setError("Workflow could not be loaded."));
+    void fetchChanges(0)
+      .then((changes) => {
+        cursorRef.current = changes.nextCursor;
+        cursorReadyRef.current = true;
+      })
+      .catch(() => undefined);
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || !cursorReadyRef.current) return;
       void fetchChanges(cursorRef.current)
         .then((changes) => {
           cursorRef.current = changes.nextCursor;
@@ -142,6 +170,21 @@ export function WorkflowEditorPage() {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [workflowId]);
+
+  useEffect(() => {
+    if (jsonDirtyRef.current) return;
+    setJsonText(JSON.stringify(draft, null, 2));
+  }, [draft]);
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
 
   async function save(publish = false) {
     if (!definition || saving) return;
@@ -208,7 +251,8 @@ export function WorkflowEditorPage() {
   }
 
   async function patchFlags(body: Record<string, unknown>) {
-    if (!definition) return;
+    if (!definition || busy || saving) return;
+    setBusy(true);
     try {
       const updated = await patchWorkflow(definition.id, { expectedRevision: definition.revision, ...body });
       setDefinition(updated);
@@ -217,6 +261,8 @@ export function WorkflowEditorPage() {
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
       setError(status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Update failed.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -239,11 +285,44 @@ export function WorkflowEditorPage() {
   }
 
   return (
-    <section className="stack workflow-stack">
-      <p>
-        <Link to="/workflows">Back to workflows</Link>
+    <section className="workflow-builder">
+      <p className="workflow-breadcrumb">
+        <Link
+          to="/workflows"
+          onClick={(event) => {
+            if (!confirmLeave()) event.preventDefault();
+          }}
+        >
+          Workflows
+        </Link>
+        <span>/</span>
+        <span>{definition.name}</span>
+        <span>/</span>
+        <span>Editor</span>
       </p>
-      <h1>{definition.name}</h1>
+      <header className="workspace-hero">
+        <div>
+          <h1>{definition.name}</h1>
+          <p className="workspace-subtitle">
+            {description.trim() === "" ? "User-created workflow" : description} · {dirty ? "Draft changes" : "Draft saved"}
+          </p>
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => document.getElementById("workflow-preview")?.scrollIntoView({ block: "start" })}
+          >
+            Preview
+          </button>
+          <button type="button" className="btn-primary" onClick={() => void save(false)} disabled={saving || busy}>
+            Save draft
+          </button>
+          <button type="button" onClick={() => void save(true)} disabled={saving || busy || !publishValidation.ok}>
+            Publish
+          </button>
+        </div>
+      </header>
       <p>
         Revision {definition.revision} · published version {definition.currentVersion} · {definition.enabled ? "enabled" : "disabled"} ·{" "}
         {definition.archived ? "archived" : "active"}
@@ -267,41 +346,48 @@ export function WorkflowEditorPage() {
         </div>
       ) : null}
       {notice ? <p>{notice}</p> : null}
-      <label>
-        Name
-        <input
-          value={name}
-          onChange={(event) => {
-            dirtyRef.current = true;
-            setName(event.target.value);
+      <details className="workflow-settings">
+        <summary>Workflow settings</summary>
+        <label>
+          Name
+          <input
+            value={name}
+            maxLength={WORKFLOW_MAX_NAME}
+            onChange={(event) => {
+              markDirty();
+              setName(event.target.value);
+            }}
+          />
+        </label>
+        <label>
+          Description
+          <input
+            value={description}
+            maxLength={WORKFLOW_MAX_DESCRIPTION}
+            onChange={(event) => {
+              markDirty();
+              setDescription(event.target.value);
+            }}
+          />
+        </label>
+        <InputsEditor
+          inputs={program.inputs}
+          onChange={(inputs) => {
+            markDirty();
+            setProgram({ ...program, inputs });
           }}
         />
-      </label>
-      <label>
-        Description
-        <input
-          value={description}
-          onChange={(event) => {
-            dirtyRef.current = true;
-            setDescription(event.target.value);
-          }}
-        />
-      </label>
-      <InputsEditor
-        inputs={program.inputs}
-        onChange={(inputs) => {
-          dirtyRef.current = true;
-          setProgram({ ...program, inputs });
-        }}
-      />
+      </details>
       <BlockEditor
         blocks={asBlocks(program.blocks)}
         program={draft}
         catalogue={catalogue}
         errors={displayErrors}
+        focusIssuePath={focusIssuePath}
         onBlocks={(blocks) => {
-          dirtyRef.current = true;
+          markDirty();
           setServerErrors([]);
+          setFocusIssuePath(null);
           setProgram({ ...program, blocks });
         }}
       />
@@ -315,7 +401,9 @@ export function WorkflowEditorPage() {
           <ul>
             {displayErrors.map((issue) => (
               <li key={`${issue.path}:${issue.code}:${issue.message}`}>
-                {issue.path || "program"}: {issue.message}
+                <button type="button" className="workflow-issue-link" onClick={() => setFocusIssuePath(issue.path || null)}>
+                  {issue.path || "program"}: {issue.message}
+                </button>
               </li>
             ))}
           </ul>
@@ -323,7 +411,7 @@ export function WorkflowEditorPage() {
       ) : (
         <p>Draft structure is valid.</p>
       )}
-      <section className="stack">
+      <section className="stack" id="workflow-preview">
         <h2>Dry-run preview</h2>
         <p>Preview walks the static block tree. Unknown loop totals are labeled estimates. It does not start a run, call the native agent, or invent a progress percentage.</p>
         <label>
@@ -354,44 +442,51 @@ export function WorkflowEditorPage() {
           </div>
         ) : null}
       </section>
-      <div className="row">
-        <button type="button" onClick={() => void save(false)} disabled={saving}>
-          Save draft
-        </button>
-        <button type="button" onClick={() => void save(true)} disabled={saving || !publishValidation.ok}>
-          Publish
-        </button>
-        <button type="button" onClick={() => void patchFlags({ enabled: !definition.enabled })}>
-          {definition.enabled ? "Disable" : "Enable"}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void duplicateWorkflow(definition.id)
-              .then((copy) => navigate(`/workflows/${copy.id}`))
-              .catch((caught) => setError(caught instanceof Error ? caught.message : "Duplicate failed."));
-          }}
-        >
-          Duplicate
-        </button>
-        <button type="button" onClick={() => void patchFlags({ archived: !definition.archived })}>
-          {definition.archived ? "Unarchive" : "Archive"}
-        </button>
-        {definition.currentVersion === 0 ? (
+      <details className="workflow-settings">
+        <summary>More actions</summary>
+        <div className="row">
+          <button type="button" disabled={busy || saving} onClick={() => void patchFlags({ enabled: !definition.enabled })}>
+            {definition.enabled ? "Disable" : "Enable"}
+          </button>
           <button
             type="button"
+            disabled={busy || saving}
             onClick={() => {
-              void deleteWorkflow(definition.id)
-                .then(() => navigate("/workflows"))
-                .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."));
+              if (busy || saving) return;
+              if (!confirmLeave()) return;
+              setBusy(true);
+              void duplicateWorkflow(definition.id)
+                .then((copy) => navigate(`/workflows/${copy.id}`))
+                .catch((caught) => setError(caught instanceof Error ? caught.message : "Duplicate failed."))
+                .finally(() => setBusy(false));
             }}
           >
-            Delete unused draft
+            Duplicate
           </button>
-        ) : (
-          <p>Published workflows are archived instead of deleted so historical versions stay available.</p>
-        )}
-      </div>
+          <button type="button" disabled={busy || saving} onClick={() => void patchFlags({ archived: !definition.archived })}>
+            {definition.archived ? "Unarchive" : "Archive"}
+          </button>
+          {definition.currentVersion === 0 ? (
+            <button
+              type="button"
+              disabled={busy || saving}
+              onClick={() => {
+                if (busy || saving) return;
+                if (!window.confirm("Delete this unused draft? This cannot be undone.")) return;
+                setBusy(true);
+                void deleteWorkflow(definition.id)
+                  .then(() => navigate("/workflows"))
+                  .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Delete unused draft
+            </button>
+          ) : (
+            <p>Published workflows are archived instead of deleted so historical versions stay available.</p>
+          )}
+        </div>
+      </details>
       <section>
         <h2>Run history</h2>
         <p>Historical runs keep the pinned published version. Editing or publishing a later version does not rewrite an existing run.</p>
@@ -447,7 +542,9 @@ export function WorkflowEditorPage() {
           <textarea
             value={jsonText}
             onChange={(event) => {
+              jsonDirtyRef.current = true;
               dirtyRef.current = true;
+              setDirty(true);
               setJsonText(event.target.value);
             }}
           />
@@ -458,9 +555,10 @@ export function WorkflowEditorPage() {
             try {
               const parsed: unknown = JSON.parse(jsonText);
               const next = asProgram(parsed, name);
-              dirtyRef.current = true;
+              markDirty();
               setProgram(next);
               if (typeof next.name === "string") setName(next.name);
+              if (typeof next.description === "string") setDescription(next.description);
               setError(null);
             } catch {
               setError("Draft JSON could not be parsed.");
@@ -476,6 +574,7 @@ export function WorkflowEditorPage() {
           onClick={() => {
             void exportWorkflow(definition.id, "draft")
               .then((exported) => {
+                jsonDirtyRef.current = true;
                 setJsonText(JSON.stringify(exported.program, null, 2));
                 downloadJson(`${definition.name || "workflow"}-draft.json`, exported.program);
                 setNotice("Exported the current draft.");
@@ -502,6 +601,7 @@ export function WorkflowEditorPage() {
               onClick={() => {
                 void exportWorkflow(definition.id, "version", exportVersion)
                   .then((exported) => {
+                    jsonDirtyRef.current = true;
                     setJsonText(JSON.stringify(exported.program, null, 2));
                     downloadJson(`${definition.name || "workflow"}-v${exportVersion}.json`, exported.program);
                     setNotice(`Exported published version ${exportVersion}.`);
@@ -593,6 +693,7 @@ function InputsEditor({ inputs, onChange }: { inputs: WorkflowInput[]; onChange:
       ))}
       <button
         type="button"
+        disabled={inputs.length >= WORKFLOW_MAX_INPUTS}
         onClick={() => onChange([...inputs, { name: `input${inputs.length + 1}`, type: "string", required: false }])}
       >
         Add input
