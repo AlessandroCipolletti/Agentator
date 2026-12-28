@@ -6,6 +6,20 @@ import test from "node:test";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+async function readSessionSources() {
+  const files = [
+    "src/features/sessions/SessionPage.tsx",
+    "src/features/sessions/ConversationHeader.tsx",
+    "src/features/sessions/ConversationTranscript.tsx",
+    "src/features/sessions/ConversationComposer.tsx",
+    "src/features/sessions/PromptQueue.tsx",
+    "src/features/sessions/SessionDetails.tsx",
+    "src/features/sessions/conversationHelpers.ts",
+  ];
+  const parts = await Promise.all(files.map((file) => readFile(resolve(root, file), "utf8")));
+  return parts.join("\n");
+}
+
 test("placeholder routes are declared", async () => {
   const source = await readFile(resolve(root, "src/app/routes.ts"), "utf8");
   for (const label of ["Login", "Workspace", "Project", "Conversation", "Inbox", "Workflows", "Settings"]) {
@@ -59,6 +73,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(workspace, /New global session/);
   assert.match(workspace, /Local folders/);
   assert.match(workspace, /Workspace conversations/);
+  assert.match(workspace, /sessionStatusLabel/);
   assert.match(workspace, /More workspace actions/);
   assert.match(workspace, /Clone repository/);
   assert.match(workspace, /Rename/);
@@ -67,7 +82,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(workspace, /Create folder/);
   assert.match(workspace, /Confirm destination stays under the workspace/);
   const project = await readFile(resolve(root, "src/features/projects/ProjectPage.tsx"), "utf8");
-  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const session = await readSessionSources();
   assert.match(project, /Archive filter/);
   assert.match(project, /localStorage/);
   assert.match(project, /Create project/);
@@ -77,7 +92,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(project, /Repository access/);
   assert.match(project, /expectedRevision/);
   assert.match(project, /Back to project/);
+  assert.match(project, /Unavailable folders cannot stay selected as roots/);
+  assert.match(project, /setQuery\(""\)/);
   assert.match(project, /grok-4.7/);
+  assert.match(project, /id !== "fixture"/);
   assert.equal(project.includes("Composer 2.5"), false);
   assert.match(session, /Rebind idle scope/);
   assert.match(session, /Worker status/);
@@ -227,6 +245,9 @@ test("shell encodes reduced motion, skip link, and loading states", async () => 
   assert.match(shell, /Worker online/);
   assert.match(shell, /SidebarTree/);
   assert.match(shell, /lucide-react/);
+  assert.match(shell, /visibilitychange/);
+  assert.match(shell, /fetchConversation/);
+  assert.match(shell, /Edit scope/);
   assert.equal(shell.includes('path: "/project"'), false);
   assert.equal(shell.includes("Orchestrator"), false);
   assert.match(page, /aria-busy="true"/);
@@ -242,7 +263,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   const settings = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
   const panel = await readFile(resolve(root, "src/features/push/NotificationsPanel.tsx"), "utf8");
   const cache = await readFile(resolve(root, "src/features/auth/privateCache.ts"), "utf8");
-  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const session = await readSessionSources();
   const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
   const project = await readFile(resolve(root, "src/features/projects/ProjectPage.tsx"), "utf8");
   const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
@@ -274,8 +295,37 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(css, /padding:\s*10px 40px 10px 12px/);
 });
 
+test("conversation layout uses transcript, queue, and real catalogue pickers", async () => {
+  const session = await readSessionSources();
+  const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
+  assert.match(session, /conversation-shell/);
+  assert.match(session, /Prompt queue/);
+  assert.match(session, /Queue persists if you close this page/);
+  assert.match(session, /Start a new conversation/);
+  assert.match(session, /Session could not be loaded/);
+  assert.match(session, /Loading conversation/);
+  assert.match(session, /Close details/);
+  assert.match(session, /Workspace scope/);
+  assert.match(session, /Your prompt is saved and will be dispatched when the Mac reconnects/);
+  assert.match(session, /grok-4.6/);
+  assert.match(session, /User-created workflow/);
+  assert.match(session, /native:\$\{item\.id\}/);
+  assert.equal(session.includes("Composer 2.5"), false);
+  assert.equal(session.includes("Fast mode"), false);
+  assert.equal(session.includes("18 tests passed"), false);
+  assert.equal(session.includes("files changed"), false);
+  assert.equal(session.includes("JSON.stringify(message.usage)"), false);
+  assert.equal(session.includes("Usage: not reported"), false);
+  assert.equal(session.includes("#{message.sequence}"), false);
+  const tree = await readFile(resolve(root, "src/app/SidebarTree.tsx"), "utf8");
+  assert.match(tree, /search.get\("projectId"\)/);
+  assert.match(tree, /visibilitychange/);
+  assert.match(css, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*326px/);
+  assert.match(css, /padding:\s*8px 40px 8px 12px/);
+});
+
 test("composer attachment, plan preview, and dictation controls exist without auto-submit", async () => {
-  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const session = await readSessionSources();
   const attach = await readFile(resolve(root, "src/features/sessions/ComposerAttach.tsx"), "utf8");
   const settings = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
   const limits = await readFile(resolve(root, "src/features/settings/StorageLimitsPanel.tsx"), "utf8");

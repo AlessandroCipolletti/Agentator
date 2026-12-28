@@ -1,4 +1,4 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FolderKanban, MessageSquare, Plus } from "lucide-react";
 import type { ProjectRecord, SessionRecord } from "@agentator/contracts";
@@ -8,6 +8,7 @@ type ProjectSessions = Record<string, SessionRecord[]>;
 
 export function SidebarTree() {
   const location = useLocation();
+  const [search] = useSearchParams();
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [workspaceSessions, setWorkspaceSessions] = useState<SessionRecord[]>([]);
   const [projectSessions, setProjectSessions] = useState<ProjectSessions>({});
@@ -16,8 +17,8 @@ export function SidebarTree() {
 
   const currentProjectId = useMemo(() => {
     const match = location.pathname.match(/^\/project\/([^/]+)/);
-    return match?.[1] ?? activeProjectId;
-  }, [activeProjectId, location.pathname]);
+    return match?.[1] ?? search.get("projectId") ?? activeProjectId;
+  }, [activeProjectId, location.pathname, search]);
 
   const currentSessionId = useMemo(() => {
     const match = location.pathname.match(/^\/conversation\/([^/]+)/);
@@ -100,7 +101,7 @@ export function SidebarTree() {
       .catch(() => {
         // Nested sessions stay at the last successful load.
       });
-    const timer = window.setInterval(() => {
+    const refreshNested = () => {
       if (document.hidden || openIds.length === 0) return;
       void Promise.all(
         openIds.map(async (projectId) => {
@@ -109,6 +110,7 @@ export function SidebarTree() {
         }),
       )
         .then((entries) => {
+          if (cancelled) return;
           setProjectSessions((current) => {
             const next = { ...current };
             for (const [projectId, sessions] of entries) next[projectId] = sessions;
@@ -118,10 +120,15 @@ export function SidebarTree() {
         .catch(() => {
           // Nested sessions stay at the last successful load.
         });
-    }, 8000);
+    };
+    const timer = window.setInterval(refreshNested, 8000);
+    document.addEventListener("visibilitychange", refreshNested);
+    window.addEventListener("focus", refreshNested);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshNested);
+      window.removeEventListener("focus", refreshNested);
     };
   }, [expanded, location.pathname]);
 

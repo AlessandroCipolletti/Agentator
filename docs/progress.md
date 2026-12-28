@@ -5400,3 +5400,146 @@ The first R03 pass split the project screens. This control pass checked the plan
 
 Wait for the owner. Do not start R04 until asked. Auto Plan was not seeded.
 
+## Redesign R04 conversation layout
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R04 rebuilt conversation as a chat layout: compact header, reduced transcript, bottom composer, and a collapsible right-hand prompt queue. Mode and model pickers use the real catalogue and published owner workflows only.
+
+### What landed
+
+- Split `SessionPage.tsx` into header, transcript, composer, queue, and details modules. The old single-column desktop stack is gone.
+- Header shows title, status pill, local Mac, frozen scope chips, archive/restore, and overflow details.
+- New conversation is an empty canvas with scope chips and an immediate composer. Credential profile and title stay selectable at create time. Send creates the session, then dispatches.
+- Workspace conversations use the same layout and show workspace scope, not project roots.
+- Queue shows active, queued, recovering, and cancelled-unsent items, Pause / Resume / Stop, and copy that the queue persists if the page is closed. Unknown prompt totals stay unlabeled. No invented percentage is shown.
+- Mode picker lists Agent, Plan, then published owner workflows. Native mode ids and workflow ids stay distinct. Auto Plan appears only if the owner created it.
+- Model picker lists catalogue models, currently `grok-4.7` and `grok-4.6`. Speed stays standard and disabled.
+- Offline notice says the prompt is saved until the Mac reconnects. Completed sessions keep the transcript and can still send a follow-up unless archived.
+- Overflow details keep rename, archive, restore, idle rebind, worker status, git receipts, copy prompt/result, profile change at a safe boundary, recovery, workflow controls, and the fixture-runtime warning.
+- Interaction cards, dictation, and attachments keep their previous behavior and styling for R05.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Interaction, recovery-card, dictation, and attachment restyle remain for R05
+- Dedicated workflow run-details remains in conversation details until R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R05 until asked. Auto Plan was not seeded.
+
+## Redesign R04 control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The first R04 pass rebuilt the conversation layout. This control pass checked the plan against the source and closed the remaining flow gaps.
+
+### Gaps closed
+
+- Switching conversations no longer keeps the previous transcript, queue, or draft on screen.
+- A failed session load shows the error instead of looking like a new conversation.
+- Draft typing writes to `agentator.draft.{sessionId}` even before the session record finishes loading, and polling no longer reloads the draft on every state change.
+- A failed project load on a new conversation clears leftover project chips.
+- New conversation send stays blocked when project roots cannot create a session.
+- The queue always shows the active turn, recovering items, and cancelled-unsent items. Long workflow sequences paginate. A progress bar appears only when the prompt total is known.
+- Mode and model pickers mark the current choice. Fixture model ids stay out of the picker.
+- Details can be closed. Loading and unavailable conversations use their own header status.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Interaction, recovery-card, dictation, and attachment restyle remain for R05
+- Dedicated workflow run-details remains in conversation details until R09
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R05 until asked. Auto Plan was not seeded.
+
+## Redesign R01–R04 combined control pass
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+This pass rechecked R01 through R04 against the plans, mockups, and current source. Remaining live-data and layout gaps were closed. R05 was not started.
+
+### What was already in place
+
+- R01 dark tokens, Inter, Lucide, 244px sidebar, 61px header, login card, PWA colors, select chevron, skip link, and reduced motion.
+- R02 workspace overview, live sidebar tree, and quieter extra workspace actions.
+- R03 create, sessions, archive, restore, and scope editing, with omitted project fields still reachable.
+- R04 conversation layout, queue, composer pickers, and new/running/completed/offline/workspace states.
+
+### Gaps closed
+
+- Header breadcrumbs now use live project and session titles. Scope editing shows `Project / Edit scope`. New project conversations show `Project / New conversation`.
+- Shell chrome refreshes on visibility and focus, matching the other live pages.
+- The sidebar highlights a project on `/conversation?projectId=`.
+- Workspace conversation rows use the same status labels as conversation, not raw session state.
+- Project search and status filter reset when switching projects.
+- Project save refuses selected unavailable roots, including non-primary folders.
+- Project default model and mode options drop fixture ids. Catalogue models also drop excluded rows.
+- Nested sidebar sessions refresh on visibility and focus.
+- The conversation transcript keeps owner and assistant messages, attachments, plan artifacts, errors, and copy actions. Sequence, role, duration, model, and usage dumps are gone.
+- New conversation keeps the empty canvas first. Title and credential profile stay selectable above the composer and in details.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+
+### Limitations
+
+- Interaction, recovery-card, dictation, and attachment restyle remain for R05
+- Inbox, Workflows, and Settings bodies remain for later redesign steps
+- Dedicated workflow run-details remains in conversation details until R09
+- Folder last-activity still uses inventory time. Per-folder last-activity is not invented
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- R04 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R05 until asked. Auto Plan was not seeded.
+

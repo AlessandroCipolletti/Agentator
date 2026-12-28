@@ -15,6 +15,7 @@ import {
   refreshWorkspace,
 } from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
+import { sessionStatusLabel } from "../sessions/conversationHelpers";
 import { sanitizeCloneUrl } from "../../security/urls";
 
 const CACHE_KEY = "agentator.workspace.cache";
@@ -318,7 +319,7 @@ export function WorkspacePage() {
                 </span>
                 <span>
                   <strong>{session.title}</strong>
-                  <span>{session.state}</span>
+                  <span>{sessionStatusLabel(session, reachability, false)}</span>
                 </span>
                 <span className="conversation-when">{formatRelative(session.lastActivityAt)}</span>
               </Link>

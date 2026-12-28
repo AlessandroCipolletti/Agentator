@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Settings, Workflow } from "lucide-react";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
-import { fetchInbox, fetchWorkspace } from "../api/client";
+import { fetchConversation, fetchInbox, fetchProject, fetchWorkspace } from "../api/client";
 import { SidebarTree } from "./SidebarTree";
 
 const PRIMARY_NAV = [
@@ -17,6 +17,7 @@ function breadcrumbFor(pathname: string, search: string): string {
   if (pathname === "/project") return "Workspace / New project";
   if (pathname.startsWith("/project") && search.includes("view=scope")) return "Projects / Edit scope";
   if (pathname.startsWith("/project")) return "Projects / Project";
+  if (pathname === "/conversation") return search.includes("projectId=") ? "Projects / New conversation" : "Workspace / New conversation";
   if (pathname.startsWith("/conversation")) return "Conversation";
   const route = PLACEHOLDER_ROUTES.find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
   return route?.label ?? "Agentator";
@@ -45,6 +46,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [reachability, setReachability] = useState("offline");
   const [workerName, setWorkerName] = useState("Local Mac");
   const [inboxCount, setInboxCount] = useState(0);
+  const [crumb, setCrumb] = useState(() => breadcrumbFor(location.pathname, location.search));
   const loginRoute = location.pathname === "/login" || !authenticated;
 
   useEffect(() => {
@@ -79,11 +81,66 @@ export function Shell({ children }: { children: ReactNode }) {
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadChrome();
     }, 8000);
+    const onVisible = () => {
+      if (!document.hidden) void loadChrome();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
   }, [authenticated, location.pathname]);
+
+  useEffect(() => {
+    const fallback = breadcrumbFor(location.pathname, location.search);
+    setCrumb(fallback);
+    if (!authenticated) return;
+    let cancelled = false;
+    async function loadCrumb() {
+      try {
+        const projectMatch = location.pathname.match(/^\/project\/([^/]+)/);
+        if (projectMatch?.[1]) {
+          const project = await fetchProject(projectMatch[1]);
+          if (cancelled) return;
+          setCrumb(location.search.includes("view=scope") ? `${project.name} / Edit scope` : `Projects / ${project.name}`);
+          document.title = `${project.name} · Agentator`;
+          return;
+        }
+        if (location.pathname === "/conversation") {
+          const projectId = new URLSearchParams(location.search).get("projectId");
+          if (projectId) {
+            const project = await fetchProject(projectId);
+            if (!cancelled) setCrumb(`${project.name} / New conversation`);
+          }
+          return;
+        }
+        const sessionMatch = location.pathname.match(/^\/conversation\/([^/]+)/);
+        if (sessionMatch?.[1]) {
+          const session = await fetchConversation(sessionMatch[1]);
+          if (cancelled) return;
+          if (session.projectId) {
+            const project = await fetchProject(session.projectId);
+            if (!cancelled) {
+              setCrumb(`${project.name} / ${session.title}`);
+              document.title = `${session.title} · Agentator`;
+            }
+            return;
+          }
+          setCrumb(`Workspace / ${session.title}`);
+          document.title = `${session.title} · Agentator`;
+        }
+      } catch {
+        if (!cancelled) setCrumb(fallback);
+      }
+    }
+    void loadCrumb();
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, location.pathname, location.search]);
 
   if (loginRoute) {
     return (
@@ -141,7 +198,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
       <div className="app-frame">
         <header className="app-header">
-          <p className="breadcrumb">{breadcrumbFor(location.pathname, location.search)}</p>
+          <p className="breadcrumb">{crumb}</p>
           <div className="header-actions">
             <span className="mac-chip">
               <span className={`status-dot ${reachability}`} aria-hidden="true" />

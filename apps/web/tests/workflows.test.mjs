@@ -119,7 +119,17 @@ test("workflow screens and composer expose authoring without simulated execution
   const list = await readFile(resolve(root, "src/features/workflows/WorkflowsPage.tsx"), "utf8");
   const editor = await readFile(resolve(root, "src/features/workflows/WorkflowEditorPage.tsx"), "utf8");
   const blocks = await readFile(resolve(root, "src/features/workflows/BlockEditor.tsx"), "utf8");
-  const session = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const session = (
+    await Promise.all(
+      [
+        "src/features/sessions/SessionPage.tsx",
+        "src/features/sessions/ConversationComposer.tsx",
+        "src/features/sessions/ConversationTranscript.tsx",
+        "src/features/sessions/PromptQueue.tsx",
+        "src/features/sessions/SessionDetails.tsx",
+      ].map((file) => readFile(resolve(root, file), "utf8")),
+    )
+  ).join("\n");
   const app = await readFile(resolve(root, "src/app/App.tsx"), "utf8");
   const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
   assert.match(list, /no predefined workflow/);

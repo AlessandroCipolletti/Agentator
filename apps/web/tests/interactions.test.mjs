@@ -152,7 +152,14 @@ test("inbox lists application approvals without submitting them", async () => {
 });
 
 test("session page shows git receipts and dirty-baseline approval", async () => {
-  const page = await readFile(resolve(root, "src/features/sessions/SessionPage.tsx"), "utf8");
+  const page = (
+    await Promise.all(
+      [
+        "src/features/sessions/SessionPage.tsx",
+        "src/features/sessions/SessionDetails.tsx",
+      ].map((file) => readFile(resolve(root, file), "utf8")),
+    )
+  ).join("\n");
   assert.match(page, /Git receipts/);
   assert.match(page, /Approve dirty baseline/);
   assert.match(page, /partial_git_failure/);

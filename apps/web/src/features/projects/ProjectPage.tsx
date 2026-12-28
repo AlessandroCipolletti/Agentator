@@ -148,6 +148,8 @@ export function ProjectPage() {
     setProject(null);
     setSessions([]);
     setError(null);
+    setQuery("");
+    setStatusFilter("all");
     loadedMoreRef.current = false;
     void fetchProject(projectId)
       .then((loaded) => {
@@ -281,6 +283,11 @@ export function ProjectPage() {
       setError("Project could not be saved. Check that exactly one writable primary root is selected.");
       return;
     }
+    const blockedRoots = browserFolders.filter((folder) => selected[folder.id] && folder.status !== "available");
+    if (blockedRoots.length > 0) {
+      setError("Project could not be saved. Unavailable folders cannot stay selected as roots.");
+      return;
+    }
     const roots = Object.entries(selected).map(([folderId, access]) => ({
       folderId,
       access: folderId === primaryId ? "read_write" : access,
@@ -395,8 +402,10 @@ export function ProjectPage() {
   const reachability = workspace?.worker?.reachability ?? "offline";
   const creating = !projectId;
   const editingScope = !!project && scopeView;
-  const modelOptions = catalogue?.models.map((item) => item.id) ?? ["grok-4.7", "grok-4.6"];
-  const modeOptions = catalogue?.modes.map((item) => item.id) ?? ["agent", "plan"];
+  const modelOptions = (catalogue?.models.filter((item) => item.included !== false).map((item) => item.id) ?? ["grok-4.7", "grok-4.6"]).filter(
+    (id) => id !== "fixture",
+  );
+  const modeOptions = (catalogue?.modes.map((item) => item.id) ?? ["agent", "plan"]).filter((id) => id !== "fixture");
 
   const editor = (
     <section className="project-editor">
@@ -545,7 +554,7 @@ export function ProjectPage() {
                   {id}
                 </option>
               ))}
-              {model && !modelOptions.includes(model) ? <option value={model}>{model}</option> : null}
+              {model && model !== "fixture" && !modelOptions.includes(model) ? <option value={model}>{model}</option> : null}
             </select>
           </label>
           <label>
@@ -557,7 +566,7 @@ export function ProjectPage() {
                   {id}
                 </option>
               ))}
-              {mode && !modeOptions.includes(mode) ? <option value={mode}>{mode}</option> : null}
+              {mode && mode !== "fixture" && !modeOptions.includes(mode) ? <option value={mode}>{mode}</option> : null}
             </select>
           </label>
           <label>
