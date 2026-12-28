@@ -387,7 +387,7 @@ export async function fetchInboxPage(after?: string | null): Promise<CursorPage<
 export async function fetchInbox(): Promise<InboxItem[]> {
   const items: InboxItem[] = [];
   let after: string | null = null;
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 0; page < 500; page += 1) {
     const result = await fetchInboxPage(after);
     items.push(...result.items);
     if (!result.nextCursor) break;
@@ -399,7 +399,7 @@ export async function fetchInbox(): Promise<InboxItem[]> {
 export async function fetchNotifications(unread = false): Promise<NotificationRecord[]> {
   const items: NotificationRecord[] = [];
   let after: string | null = null;
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 0; page < 500; page += 1) {
     const params = new URLSearchParams({ limit: "50" });
     if (unread) params.set("unread", "1");
     if (after) params.set("after", after);

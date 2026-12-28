@@ -5629,3 +5629,90 @@ The R05 control pass rechecked the plan, mockups 09–14 and 31, and the current
 
 Wait for the owner. Do not start R06 until asked. Auto Plan was not seeded.
 
+## Redesign R06 — Inbox
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+R06 restyled Inbox into grouped response, failure, and completion sections. Opening a row still only navigates. Mark read stays per row. Mark all read marks existing notification rows through the current APIs and does not answer interactions.
+
+### What landed
+
+- Inbox has the title, subtitle, Mark all read, and All / Needs attention / Completed filters.
+- Rows group into Requires your response, Paused & failed, and Recent completions.
+- Response rows use Open request and keep the conversation `href`, including `?interaction=` when the API provides it.
+- Failures use View session. Completions use View summary.
+- Application approvals, blocked runs, unread completions, blocked reasons, issued times, polling, change-cursor refresh, and visibility catch-up remain.
+- Per-row Mark read remains. Mark all read pages unread notifications and calls the existing mark-read API.
+- Empty, loading, and filter-empty states are present. The sidebar Inbox badge is unchanged.
+- Unauthenticated `GET /api/v1/inbox` returned 401. Authenticated inbox paging returned 379 live rows with conversation hrefs: 7 response, 260 failure, 112 completion.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+- Authenticated `GET /api/v1/inbox` and `GET /api/v1/notifications?unread=1` on PHP `8200` exit 0
+
+### Limitations
+
+- Workflow library restyle remains for R07
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- R06 work was uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+
+### Next
+
+Wait for the owner. Do not start R07 until asked. Auto Plan was not seeded.
+
+## Redesign R06 control pass — Inbox
+
+Date: 2026-12-28  
+Repository: `/Users/cippo/Workspace/Me/Agentator`
+
+**Result: PASS**
+
+The R06 control pass rechecked the plan, mockup 15, and the current source. Remaining gaps were closed without starting R07.
+
+### What improved
+
+- Inbox rows now match the quieter mockup: title, session, project, and relative time. Kind, issued time, blocked reason, and the API title stay in Item details.
+- Opening the row title navigates to the conversation `href` and never submits an answer. Open request, View session, and View summary remain.
+- Blocked titles now name worker offline, dirty baseline, quota, rehydration, and recovery when the API provides those reasons.
+- Inbox and notification paging continue past the old 20-page cap. Live unread notifications were 7865 across 158 pages, so Mark all read now pages the full unread list.
+- Mark all read still uses the existing mark-read API and does not answer interactions. It marks the unread rows with bounded concurrency.
+
+### Commands
+
+- `pnpm lint` exit 0
+- `pnpm typecheck` exit 0
+- `pnpm --filter @agentator/web test` exit 0, 21 passed
+- `pnpm build` exit 0
+- Authenticated inbox paging on PHP `8200`: 379 rows, 8 pages, conversation hrefs intact, 7 response rows kept `interaction=`
+
+### Limitations
+
+- Workflow library restyle remains for R07
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Owner-driven UI check was not run by the agent
+- Mark all read was not executed against the live unread set
+- R06 and this control-pass work were uncommitted at the time of the receipt
+
+### Tests not run
+
+- Browser, viewport, screenshot, and click-through UI checks
+- Full `pnpm test` PHP/e2e suite
+- Live Mark all read against 7865 unread notifications
+
+### Next
+
+Wait for the owner. Do not start R07 until asked. Auto Plan was not seeded.
+

@@ -1,7 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  CircleAlert,
+  CircleHelp,
+  FileText,
+  PauseCircle,
+  ShieldAlert,
+} from "lucide-react";
 import type { InboxItem } from "@agentator/contracts";
-import { fetchChanges, fetchInbox, markNotificationRead } from "../../api/client";
+import { fetchChanges, fetchInbox, fetchNotifications, markNotificationRead } from "../../api/client";
+
+type InboxFilter = "all" | "attention" | "completed";
+type InboxGroup = "response" | "failure" | "completion";
+
+const RESPONSE_KINDS = new Set(["question", "permission", "plan_review", "workflow_approval"]);
+const FAILURE_KINDS = new Set(["blocked", "failed"]);
 
 function kindLabel(kind: InboxItem["kind"]): string {
   if (kind === "plan_review") return "Plan review";
@@ -14,10 +30,64 @@ function kindLabel(kind: InboxItem["kind"]): string {
   return kind;
 }
 
+function groupFor(item: InboxItem): InboxGroup {
+  if (RESPONSE_KINDS.has(item.kind)) return "response";
+  if (item.kind === "completion") return "completion";
+  if (FAILURE_KINDS.has(item.kind)) return "failure";
+  return "failure";
+}
+
+function rowTitle(item: InboxItem): string {
+  if (item.kind === "question") return "Clarification needed";
+  if (item.kind === "permission") return "Command approval";
+  if (item.kind === "plan_review") return "Plan review";
+  if (item.kind === "workflow_approval") return "Application approval";
+  if (item.kind === "blocked" && item.blockedReason === "quota_blocked") return "Credential quota reached";
+  if (item.kind === "blocked" && item.blockedReason === "rehydration_required") return "Rehydration required";
+  if (item.kind === "blocked" && item.blockedReason === "worker offline") return "Worker offline";
+  if (item.kind === "blocked" && item.blockedReason === "dirty_baseline") return "Dirty baseline";
+  if (item.kind === "blocked" && item.blockedReason === "needs_recovery") return "Recovery needed";
+  if (item.kind === "failed") return item.title || "Run failed";
+  if (item.kind === "completion") return item.title || "Build completed";
+  return item.title || kindLabel(item.kind);
+}
+
+function actionLabel(group: InboxGroup): string {
+  if (group === "response") return "Open request";
+  if (group === "completion") return "View summary";
+  return "View session";
+}
+
+function formatWhen(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  return date.toISOString();
+}
+
+function RowIcon({ item }: { item: InboxItem }) {
+  if (item.kind === "question") return <CircleHelp aria-hidden="true" />;
+  if (item.kind === "permission") return <ShieldAlert aria-hidden="true" />;
+  if (item.kind === "plan_review") return <FileText aria-hidden="true" />;
+  if (item.kind === "workflow_approval") return <Check aria-hidden="true" />;
+  if (item.kind === "completion") return <CheckCircle2 aria-hidden="true" />;
+  if (item.kind === "failed") return <CircleAlert aria-hidden="true" />;
+  return <PauseCircle aria-hidden="true" />;
+}
+
 export function InboxPage() {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<InboxFilter>("all");
+  const [markingAll, setMarkingAll] = useState(false);
   const cursorRef = useRef(0);
 
   async function load() {
@@ -55,47 +125,151 @@ export function InboxPage() {
     };
   }, []);
 
+  const grouped = useMemo(() => {
+    const response = items.filter((item) => groupFor(item) === "response");
+    const failure = items.filter((item) => groupFor(item) === "failure");
+    const completion = items.filter((item) => groupFor(item) === "completion");
+    return { response, failure, completion };
+  }, [items]);
+
+  const visible = {
+    response: filter === "completed" ? [] : grouped.response,
+    failure: filter === "completed" ? [] : grouped.failure,
+    completion: filter === "attention" ? [] : grouped.completion,
+  };
+  const visibleCount = visible.response.length + visible.failure.length + visible.completion.length;
+  const unreadNotificationIds = items.filter((item) => item.unread && item.notificationId).map((item) => item.notificationId as string);
+
+  async function markRead(notificationId: string) {
+    await markNotificationRead(notificationId);
+    await load();
+  }
+
+  async function markAllRead() {
+    setMarkingAll(true);
+    try {
+      const unread = await fetchNotifications(true);
+      const ids = [...new Set([...unread.map((note) => note.id), ...unreadNotificationIds])];
+      let next = 0;
+      async function worker() {
+        while (next < ids.length) {
+          const id = ids[next];
+          next += 1;
+          if (id) await markNotificationRead(id);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(6, ids.length) }, () => worker()));
+      setError(null);
+      await load();
+    } catch {
+      setError("Notifications could not be marked read.");
+    } finally {
+      setMarkingAll(false);
+    }
+  }
+
+  function renderSection(title: string, group: InboxGroup, rows: InboxItem[], pendingLabel?: string) {
+    if (rows.length === 0) return null;
+    return (
+      <section className="inbox-section">
+        <header className="inbox-section-head">
+          <h2>{title}</h2>
+          {pendingLabel ? <span className="pill warn">{pendingLabel}</span> : null}
+        </header>
+        <ul className="inbox-list">
+          {rows.map((item) => (
+            <li key={item.id} className="inbox-row">
+              <span className={`inbox-icon inbox-icon-${group}`} aria-hidden="true">
+                <RowIcon item={item} />
+              </span>
+              <div className="inbox-copy">
+                <Link to={item.href} className="inbox-copy-link">
+                  <p className="inbox-title">
+                    {rowTitle(item)}
+                    {item.unread ? " · unread" : ""}
+                  </p>
+                  <p className="inbox-meta">
+                    {item.sessionTitle} · {item.scope === "global" ? "Global" : item.projectName ?? item.projectId ?? "Project"} ·{" "}
+                    {formatWhen(item.issuedAt)}
+                  </p>
+                </Link>
+                <details className="inbox-details">
+                  <summary>Item details</summary>
+                  <p className="inbox-meta">{kindLabel(item.kind)}</p>
+                  <p className="inbox-meta">Issued: {item.issuedAt}</p>
+                  {group !== "completion" ? <p className="inbox-meta">Blocked reason: {item.blockedReason ?? "none"}</p> : null}
+                  {item.title && item.title !== rowTitle(item) ? <p className="inbox-meta">{item.title}</p> : null}
+                </details>
+              </div>
+              <div className="inbox-actions">
+                <Link to={item.href} className={group === "response" ? "btn-primary" : "btn-secondary"}>
+                  {actionLabel(group)}
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+                {item.notificationId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void markRead(item.notificationId as string).catch(() => setError("The notification could not be marked read."));
+                    }}
+                  >
+                    Mark read
+                  </button>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+
   return (
-    <section className="stack inbox-stack">
-      <h1>Inbox</h1>
-      <p>Pending questions, permissions, plan reviews, application approvals, blocked runs, and unread completions. Opening a row never submits an answer.</p>
+    <section className="inbox-page">
+      <header className="workspace-hero">
+        <div>
+          <h1>Inbox</h1>
+          <p className="workspace-subtitle">Requests and important updates from all projects.</p>
+        </div>
+        <button type="button" className="btn-primary" disabled={markingAll} onClick={() => void markAllRead()}>
+          <Check aria-hidden="true" />
+          {markingAll ? "Marking read…" : "Mark all read"}
+        </button>
+      </header>
+      <p className="muted-copy">
+        Pending questions, permissions, plan reviews, application approvals, blocked runs, and unread completions. Opening a row never submits an answer.
+      </p>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
         </div>
       ) : null}
+      <div className="inbox-filters" role="tablist" aria-label="Inbox filters">
+        {(
+          [
+            ["all", "All"],
+            ["attention", "Needs attention"],
+            ["completed", "Completed"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={filter === value}
+            className={filter === value ? "inbox-filter selected" : "inbox-filter"}
+            onClick={() => setFilter(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {loading ? <p aria-busy="true">Loading inbox…</p> : null}
       {!loading && items.length === 0 ? <p>No pending inbox items.</p> : null}
-      <ul className="device-list">
-        {items.map((item) => (
-          <li key={item.id}>
-            <p>
-              {kindLabel(item.kind)} · {item.title}
-              {item.unread ? " · unread" : ""}
-            </p>
-            <p>
-              {item.scope === "global" ? "Global" : item.projectName ?? item.projectId ?? "Project"} · {item.sessionTitle}
-            </p>
-            <p>Blocked reason: {item.blockedReason ?? "none"}</p>
-            <p>Issued: {item.issuedAt}</p>
-            <div className="row">
-              <Link to={item.href}>Open conversation</Link>
-              {item.notificationId ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void markNotificationRead(item.notificationId as string)
-                      .then(() => load())
-                      .catch(() => setError("The notification could not be marked read."));
-                  }}
-                >
-                  Mark read
-                </button>
-              ) : null}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {!loading && items.length > 0 && visibleCount === 0 ? <p>No inbox items match this filter.</p> : null}
+      {renderSection("Requires your response", "response", visible.response, `${visible.response.length} pending`)}
+      {renderSection("Paused & failed", "failure", visible.failure)}
+      {renderSection("Recent completions", "completion", visible.completion)}
     </section>
   );
 }

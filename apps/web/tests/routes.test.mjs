@@ -169,6 +169,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(inbox, /Opening a row never submits an answer/);
   assert.match(inbox, /Blocked reason/);
   assert.match(inbox, /visibilitychange/);
+  assert.match(inbox, /Requires your response/);
+  assert.match(inbox, /Open request/);
+  assert.match(inbox, /to=\{item.href\}/);
+  assert.match(inbox, /inbox-copy-link/);
   assert.match(app, /InboxPage/);
   assert.match(app, /WorkflowsPage/);
   assert.match(session, /cancelledUnsent/);

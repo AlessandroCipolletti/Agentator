@@ -160,6 +160,20 @@ test("inbox lists application approvals without submitting them", async () => {
   const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
   assert.match(inbox, /Application approval/);
   assert.match(inbox, /Opening a row never submits an answer/);
+  assert.match(inbox, /Requires your response/);
+  assert.match(inbox, /Paused & failed/);
+  assert.match(inbox, /Recent completions/);
+  assert.match(inbox, /Needs attention/);
+  assert.match(inbox, /Open request/);
+  assert.match(inbox, /View session/);
+  assert.match(inbox, /View summary/);
+  assert.match(inbox, /Mark all read/);
+  assert.match(inbox, /Mark read/);
+  assert.match(inbox, /fetchNotifications\(true\)/);
+  assert.match(inbox, /markNotificationRead/);
+  assert.match(inbox, /inbox-copy-link/);
+  assert.match(inbox, /Item details/);
+  assert.equal(inbox.includes("answerInteraction"), false);
 });
 
 test("session page shows git receipts and dirty-baseline approval", async () => {

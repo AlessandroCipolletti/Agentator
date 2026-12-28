@@ -560,6 +560,131 @@ input[type="radio"] {
   min-width: 0;
 }
 
+.inbox-page {
+  display: grid;
+  gap: 18px;
+}
+
+.inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inbox-filter {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.inbox-filter.selected {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.inbox-section {
+  display: grid;
+  gap: 10px;
+}
+
+.inbox-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inbox-section-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.inbox-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.inbox-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--elevated);
+  color: var(--muted);
+}
+
+.inbox-icon-response {
+  color: var(--amber);
+}
+
+.inbox-icon-completion {
+  color: var(--accent);
+}
+
+.inbox-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.inbox-copy {
+  min-width: 0;
+}
+
+.inbox-copy-link {
+  display: grid;
+  gap: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.inbox-details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inbox-title,
+.inbox-meta {
+  margin: 0;
+}
+
+.inbox-title {
+  font-weight: 650;
+}
+
+.inbox-meta {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .interaction-stack {
   max-height: none;
   overflow: visible;
@@ -1367,9 +1492,19 @@ a.btn-secondary svg,
   .section-head,
   .conversation-row,
   .project-create-grid,
-  .session-toolbar {
+  .session-toolbar,
+  .inbox-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .inbox-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .inbox-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
   }
 
   .project-create-grid {
