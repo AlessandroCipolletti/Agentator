@@ -6,6 +6,7 @@ use Agentator\Server\Backup\BackupService;
 use Agentator\Server\Http\Config;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Persistence\Migrator;
+use Agentator\Server\Storage\PrivateStorage;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -25,7 +26,11 @@ $drillRoot = sys_get_temp_dir() . '/agentator-restore-drill-' . bin2hex(random_b
 mkdir($drillRoot, 0700, true);
 $backup = new BackupService($live);
 $counts = $backup->dumpDatabase($drillRoot . '/mysql');
-$storage = (string) $config->get('PRIVATE_STORAGE_PATH');
+$storage = $config->storagePath($root);
+if ($storage === null || !PrivateStorage::isSafe($storage, $root . '/public')) {
+    fwrite(STDERR, "Private storage path is missing or public\n");
+    exit(1);
+}
 $copiedAttachments = $backup->copyTree($storage, $drillRoot . '/attachments');
 
 $journalDir = $drillRoot . '/journal';

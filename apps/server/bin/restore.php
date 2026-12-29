@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Agentator\Server\Backup\BackupService;
 use Agentator\Server\Http\Config;
 use Agentator\Server\Persistence\Database;
+use Agentator\Server\Storage\PrivateStorage;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -22,7 +23,11 @@ if ($source === '' || !str_starts_with($source, '/') || !is_dir($source . '/mysq
     exit(1);
 }
 
-$storage = (string) $config->get('PRIVATE_STORAGE_PATH');
+$storage = $config->storagePath($root);
+if ($storage === null || !PrivateStorage::ensure($storage, $root . '/public')) {
+    fwrite(STDERR, "Private storage path is missing or public\n");
+    exit(1);
+}
 $service = new BackupService(Database::connect($config));
 $counts = $service->restoreDatabase($source . '/mysql');
 $attachments = is_dir($source . '/attachments') ? $service->copyTree($source . '/attachments', $storage) : 0;

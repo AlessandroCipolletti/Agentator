@@ -43,8 +43,11 @@ use Agentator\Server\Http\DiagnosticsService;
 
 final class App
 {
+    private string $storagePath;
+
     public function __construct(private Config $config, private string $migrationsDir)
     {
+        $this->storagePath = $this->config->storagePath(dirname($this->migrationsDir)) ?? '';
     }
 
     /**
@@ -103,7 +106,7 @@ final class App
         }
 
         $publicRoot = dirname($this->migrationsDir) . '/public';
-        if (!PrivateStorage::ensure((string) $this->config->get('PRIVATE_STORAGE_PATH'), $publicRoot)) {
+        if (!PrivateStorage::ensure($this->storagePath, $publicRoot)) {
             return Envelope::failure('temporary', 'Private storage is unavailable', true, $requestId);
         }
 
@@ -147,7 +150,7 @@ final class App
         $workflows = new WorkflowService($pdo, $changes);
         $runs = new WorkflowRunService($pdo, $changes, $turns, $notifications);
         $limits = new StorageLimits($pdo, $changes);
-        $attachments = new AttachmentService($pdo, $changes, (string) $this->config->get('PRIVATE_STORAGE_PATH'));
+        $attachments = new AttachmentService($pdo, $changes, $this->storagePath);
         $transcriptions = new TranscriptionService($pdo, $changes, $attachments);
         $primary = $workers->primaryWorker();
         $workerId = is_array($primary) && isset($primary['id']) ? (string) $primary['id'] : null;
@@ -1766,7 +1769,7 @@ final class App
     {
         $configOk = $this->config->isValid();
         $publicRoot = dirname($this->migrationsDir) . '/public';
-        $storageOk = $configOk && PrivateStorage::ensure((string) $this->config->get('PRIVATE_STORAGE_PATH'), $publicRoot);
+        $storageOk = $configOk && PrivateStorage::ensure($this->storagePath, $publicRoot);
         $databaseOk = $configOk && Database::ping($this->config);
 
         if ($databaseOk) {

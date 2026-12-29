@@ -80,7 +80,7 @@ Local Mac checks do not clear those items.
 - `docker compose up -d` for local MariaDB on port 13370
 - Back up the database before applying migrations
 - Generate `APP_PASSWORD_HASH` with `php apps/server/bin/hash-password.php` and keep the hash only in private `.env`
-- `PRIVATE_STORAGE_PATH` must be an absolute directory outside `apps/server/public`
+- `PRIVATE_STORAGE_PATH` may be an absolute directory, or a relative path such as `storage` resolved against the private app root. It must stay outside `apps/server/public`
 - `pnpm db:migrate`
 - `pnpm db:rollback` reverses the latest migration when a down file exists
 - `pnpm dev:server` for the PHP API on `127.0.0.1:8200`
@@ -155,7 +155,7 @@ Logs:
 Production upload:
 
 - Copy `.env.deploy.example` to `.env.deploy`. That file stays local and is not committed.
-- Copy `.env.production.example` to `.env.production` for the first upload, or create `.env` in the private server folder. Create the MySQL user in the hosting panel. The first API request can create the named database only if that user has permission.
+- Copy `.env.production.example` to `.env.production` for the first upload, or create `.env` in the private server folder. Set `PRIVATE_STORAGE_PATH=storage` so attachments and logs stay in `agentator-private/storage`. Create the MySQL user in the hosting panel. The first API request can create the named database only if that user has permission.
 - Run `pnpm bad` on a machine that has Node, Composer, and the FTP login. It runs CI, builds the SPA for the public path, and uploads over FTP.
 - Public files go to `FTP_REMOTE_DIR`, for example `public_html/workspace/Agentator`.
 - Private PHP, `vendor/`, migrations, `.env`, and storage go to `FTP_PRIVATE_DIR`, default `agentator-private`, outside `public_html`.

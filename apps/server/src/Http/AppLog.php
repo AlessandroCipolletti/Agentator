@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Agentator\Server\Http;
 
 use Agentator\Server\Auth\Redact;
+use Agentator\Server\Storage\PrivateStorage;
 
 final class AppLog
 {
@@ -15,12 +16,12 @@ final class AppLog
     {
     }
 
-    public static function fromConfig(Config $config): self
+    public static function fromConfig(Config $config, string $privateRoot): self
     {
-        $storage = (string) $config->get('PRIVATE_STORAGE_PATH');
-        $directory = $storage !== '' && str_starts_with($storage, '/')
+        $storage = PrivateStorage::resolve((string) $config->get('PRIVATE_STORAGE_PATH'), $privateRoot) ?? '';
+        $directory = $storage !== ''
             ? rtrim($storage, '/') . '/logs'
-            : dirname(__DIR__, 2) . '/storage/logs';
+            : rtrim($privateRoot, '/') . '/storage/logs';
         return new self($directory);
     }
 

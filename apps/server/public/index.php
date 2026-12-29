@@ -70,7 +70,7 @@ try {
     $result = Envelope::failure('temporary', 'Temporary server error', true, $requestId);
 }
 
-AppLog::fromConfig($config)->write('http', [
+AppLog::fromConfig($config, $root)->write('http', [
     'requestId' => $result->requestId,
     'method' => $method,
     'path' => $uri,

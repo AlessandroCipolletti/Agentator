@@ -84,7 +84,12 @@ final class Config
             return false;
         }
         $storage = $this->get('PRIVATE_STORAGE_PATH');
-        return is_string($storage) && str_starts_with($storage, '/') && !str_starts_with($storage, '<');
+        return is_string($storage) && \Agentator\Server\Storage\PrivateStorage::isConfigured($storage);
+    }
+
+    public function storagePath(string $privateRoot): ?string
+    {
+        return \Agentator\Server\Storage\PrivateStorage::resolve((string) $this->get('PRIVATE_STORAGE_PATH', ''), $privateRoot);
     }
 
     public function jsonBodyMaxBytes(): int

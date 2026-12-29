@@ -92,7 +92,7 @@ Workflow discovered-plan preview is a separate worker command. The browser asks 
 - CSRF tokens stay stable for a device session so two tabs do not invalidate each other. The token is stored sealed server-side and returned by `GET /auth/session`.
 - Worker enrollment is a local CLI. The worker secret is independent of browser cookies. Browser routes reject worker secrets. Worker routes reject browser cookies, including mixed cookie-plus-secret requests. Enrolled workers are pinned to the version recorded at enrollment.
 - Worker secrets may be resolved from a private `file:` path or a macOS `keychain:` reference.
-- `PRIVATE_STORAGE_PATH` must be an absolute path outside `apps/server/public`. The public document root serves only the PHP front controller and static assets.
+- `PRIVATE_STORAGE_PATH` may be absolute, or relative to the private app root such as `storage`. It must stay outside `apps/server/public`. The public document root serves only the PHP front controller and static assets.
 - Browser session expiry does not change worker rows, enrollment, or later execution queue state.
 - Health responses report reachability, never database passwords or hashes.
 - JSON bodies are capped. Oversized or invalid payloads fail closed.

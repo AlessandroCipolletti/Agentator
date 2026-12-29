@@ -19,8 +19,8 @@ if (!$config->isValid()) {
 }
 
 $publicRoot = $root . '/public';
-$storage = (string) $config->get('PRIVATE_STORAGE_PATH');
-if (!PrivateStorage::ensure($storage, $publicRoot)) {
+$storage = $config->storagePath($root);
+if ($storage === null || !PrivateStorage::ensure($storage, $publicRoot)) {
     fwrite(STDERR, "Private storage path is missing or public\n");
     exit(1);
 }

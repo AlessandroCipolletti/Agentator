@@ -6252,3 +6252,35 @@ Out of scope: live FTP upload, production MySQL backup, worker enrollment withou
 
 Wait for the owner. After `pnpm bad`, open the site or `/api/v1/health` so the hosted API can apply pending migrations. Do not start a later step until asked. Auto Plan was not seeded.
 
+## Relative private storage path
+
+**Result: PASS for local relative storage resolution. Live production host not run.**
+
+Date: 2026-12-29  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: `PRIVATE_STORAGE_PATH=storage` resolves against the private app root. Absolute paths still work. Parent-relative paths and storage inside the public root are rejected.  
+Out of scope: live FTP upload, production HTTPS proof, iPhone checks, and push.
+
+### Commands
+
+- `php apps/server/bin/test.php` exit 0
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0
+- Health accepts `PRIVATE_STORAGE_PATH=storage` and rejects `PRIVATE_STORAGE_PATH=public`
+
+### Limitations
+
+- Production still needs `PRIVATE_STORAGE_PATH=storage` in the private server `.env`
+- Later deploys keep the existing remote `.env`
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+
+### Tests not run
+
+- Live production upload with the relative storage path
+- Production HTTPS host checks
+- Owner-run iPhone checks
+
+### Next
+
+Wait for the owner. Keep `PRIVATE_STORAGE_PATH=storage` in `.env.production` before the first deploy. Do not start a later step until asked. Auto Plan was not seeded.
+

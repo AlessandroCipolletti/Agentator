@@ -67,6 +67,10 @@ expect((bool) preg_match('/^[0-9a-f-]{36}$/', Ids::uuid()), 'opaque uuid helper'
 
 $config = Config::fromEnvFile(dirname($root, 2) . '/.env');
 expect($config->isValid() === true, 'local .env is valid');
+$relativeStorage = $config->with('PRIVATE_STORAGE_PATH', 'storage');
+expect($relativeStorage->isValid() === true, 'relative private storage path is valid');
+expect($relativeStorage->storagePath($root) === $root . '/storage', 'relative private storage resolves inside the private app root');
+expect($config->with('PRIVATE_STORAGE_PATH', '../public')->isValid() === false, 'escaping private storage path is rejected');
 
 if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
@@ -77,6 +81,12 @@ if ($config->isValid()) {
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');
     expect($health->status === 200 && ($health->payload['ok'] ?? false) === true, 'health handler succeeds');
+    $relativeApp = new App($config->with('PRIVATE_STORAGE_PATH', 'storage'), $root . '/migrations');
+    $relativeHealth = $relativeApp->handle('GET', '/api/v1/health');
+    expect($relativeHealth->status === 200 && ($relativeHealth->payload['data']['status'] ?? '') === 'ok', 'health accepts relative private storage');
+    $publicStorageApp = new App($config->with('PRIVATE_STORAGE_PATH', 'public'), $root . '/migrations');
+    $publicStorageHealth = $publicStorageApp->handle('GET', '/api/v1/health');
+    expect(($publicStorageHealth->payload['data']['status'] ?? '') !== 'ok', 'health rejects storage inside the public root');
     expect(!str_contains(json_encode($health->payload) ?: '', (string) $config->get('DB_PASSWORD')), 'health handler hides secrets');
 
     $missing = $app->handle('GET', '/api/v1/sessions');

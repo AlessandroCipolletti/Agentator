@@ -61,6 +61,11 @@ expect(CsrfSeal::unseal($sealed, password_hash('other', PASSWORD_DEFAULT)) === n
 
 expect(PrivateStorage::isSafe('/tmp/agentator-private', $root . '/public') === true, 'private storage outside public root is safe');
 expect(PrivateStorage::isSafe($root . '/public', $root . '/public') === false, 'public root cannot be private storage');
+expect(PrivateStorage::resolve('storage', $root) === $root . '/storage', 'relative storage resolves against the private app root');
+expect(PrivateStorage::resolve('/tmp/agentator-private', $root) === '/tmp/agentator-private', 'absolute storage paths stay unchanged');
+expect(PrivateStorage::resolve('../public', $root) === null, 'relative storage cannot escape the private app root');
+expect(PrivateStorage::isConfigured('storage') === true, 'relative storage path is accepted');
+expect(PrivateStorage::isConfigured('../storage') === false, 'parent-relative storage path is rejected');
 
 $config = Config::fromEnvFile(dirname($root, 2) . '/.env');
 expect($config->isValid() === true, 'local auth config is valid');

@@ -60,7 +60,7 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 5. After the first request, the PHP API applies pending migrations automatically. Keep a MySQL backup before a deploy that adds schema files.
 6. Point the Mac worker `CONTROL_PLANE_URL` at the public HTTPS URL, including the subdirectory if the app is not at the domain root.
 
-The public folder can be a subdirectory such as `public_html/workspace/Agentator`. Private PHP files go to `agentator-private`, outside `public_html`.
+The public folder can be a subdirectory such as `public_html/workspace/Agentator`. Private PHP files go to `agentator-private`, outside `public_html`. Production can set `PRIVATE_STORAGE_PATH=storage`, which resolves to `agentator-private/storage`.
 
 ## Non-goals
 
