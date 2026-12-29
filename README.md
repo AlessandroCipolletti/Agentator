@@ -54,7 +54,7 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 ## Production upload
 
 1. Copy `.env.deploy.example` to `.env.deploy` and fill in the FTP login. That file stays local.
-2. Put production PHP settings in a local `.env.production` for the first upload, or create `.env` yourself in the private server folder.
+2. Put production PHP settings in a local `.env.production` for the first upload, or create `.env` yourself in the private server folder. The MySQL user and password must already exist. The first API request can create the named database if that user is allowed to create it.
 3. Run `pnpm bad`. It runs CI, builds the SPA, and uploads the public web files plus the private PHP files over FTP.
 4. Keep `.env`, private storage, logs, source, and DB backups outside the public document root.
 5. After the first request, the PHP API applies pending migrations automatically. Keep a MySQL backup before a deploy that adds schema files.

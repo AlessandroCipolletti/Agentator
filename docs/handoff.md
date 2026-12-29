@@ -40,7 +40,7 @@ Versioned migrations live in `apps/server/migrations`. Current schema is `202612
 Production upload, when you authorize it:
 
 1. Copy `.env.deploy.example` to `.env.deploy` and fill in the FTP login.
-2. Put production PHP settings in `.env.production`, or create `agentator-private/.env` on the server.
+2. Put production PHP settings in `.env.production`, or create `agentator-private/.env` on the server. The MySQL user must already exist. The first API request can create the named database if that user may create it.
 3. Run `pnpm bad`. It runs CI, builds the SPA for the public subdirectory, and uploads public web files plus private PHP files over FTP.
 4. Keep `.env`, private storage, logs, source, and backups outside the document root.
 5. Open the site or `/api/v1/health`. The PHP API applies pending migrations automatically. Keep a MySQL backup before a deploy that adds schema files.

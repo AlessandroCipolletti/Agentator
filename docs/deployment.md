@@ -155,7 +155,7 @@ Logs:
 Production upload:
 
 - Copy `.env.deploy.example` to `.env.deploy`. That file stays local and is not committed.
-- Copy `.env.production.example` to `.env.production` for the first upload, or create `.env` in the private server folder.
+- Copy `.env.production.example` to `.env.production` for the first upload, or create `.env` in the private server folder. Create the MySQL user in the hosting panel. The first API request can create the named database only if that user has permission.
 - Run `pnpm bad` on a machine that has Node, Composer, and the FTP login. It runs CI, builds the SPA for the public path, and uploads over FTP.
 - Public files go to `FTP_REMOTE_DIR`, for example `public_html/workspace/Agentator`.
 - Private PHP, `vendor/`, migrations, `.env`, and storage go to `FTP_PRIVATE_DIR`, default `agentator-private`, outside `public_html`.

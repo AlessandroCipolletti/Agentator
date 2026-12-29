@@ -142,6 +142,32 @@ if ($config->isValid()) {
             $admin->exec('DROP DATABASE IF EXISTS `' . $emptyName . '`');
         }
     }
+
+    $autoCreateName = 'agentator_autocreate_test';
+    $autoCreated = false;
+    if ($admin instanceof \PDO) {
+        try {
+            $admin->exec('DROP DATABASE IF EXISTS `' . $autoCreateName . '`');
+            $rootConfig = $config
+                ->with('DB_USER', 'root')
+                ->with('DB_PASSWORD', $rootPassword)
+                ->with('DB_NAME', $autoCreateName);
+            $createdPdo = Database::connect($rootConfig);
+            $createdPdo->query('SELECT 1');
+            $exists = $admin->query("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = " . $admin->quote($autoCreateName))->fetchColumn();
+            $autoCreated = $exists === $autoCreateName;
+            $autoApp = new App($rootConfig, $root . '/migrations');
+            $autoHealth = $autoApp->handle('GET', '/api/v1/health');
+            $autoMigrator = new Migrator(Database::connect($rootConfig), $root . '/migrations');
+            expect($autoCreated, 'first connection creates the missing database from the configured name');
+            expect($autoHealth->status === 200 && ($autoHealth->payload['data']['status'] ?? '') === 'ok', 'health migrates the automatically created database');
+            expect($autoMigrator->currentVersion() === '20261227_0024_reliability_indexes', 'automatically created database reaches the current schema');
+        } catch (Throwable) {
+            expect(false, 'first connection creates the missing database from the configured name');
+        } finally {
+            $admin->exec('DROP DATABASE IF EXISTS `' . $autoCreateName . '`');
+        }
+    }
 }
 
 if (!defined('AGENTATOR_TEST_CONTINUE')) {
