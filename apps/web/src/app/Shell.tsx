@@ -1,10 +1,11 @@
 import { NavLink, useLocation } from "react-router-dom";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Settings, Workflow } from "lucide-react";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
 import { fetchConversation, fetchInbox, fetchProject, fetchWorkflow, fetchWorkspace } from "../api/client";
 import { SidebarTree } from "./SidebarTree";
+import { scrollAppPageToTop } from "./navigationScroll";
 
 const PRIMARY_NAV = [
   { path: "/workspace", label: "Workspace", icon: LayoutGrid },
@@ -58,6 +59,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const [inboxCount, setInboxCount] = useState(0);
   const [crumb, setCrumb] = useState(() => breadcrumbFor(location.pathname, location.search));
   const loginRoute = location.pathname === "/login" || !authenticated;
+
+  useLayoutEffect(() => {
+    scrollAppPageToTop();
+  }, [location.pathname]);
 
   useEffect(() => {
     const main = document.getElementById("main");

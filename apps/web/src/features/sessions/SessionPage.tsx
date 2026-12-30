@@ -263,7 +263,19 @@ export function SessionPage() {
     setAttachmentId(null);
     setRecording(false);
     setDraft(readDraft(sessionId));
+    stickToBottomRef.current = true;
+    scrollTopRef.current = 0;
   }, [sessionId]);
+
+  useLayoutEffect(() => {
+    if (!sessionId) return;
+    if (search.get("block") || search.get("interaction")) return;
+    const pane = transcriptRef.current;
+    if (!pane) return;
+    stickToBottomRef.current = true;
+    pane.scrollTop = pane.scrollHeight;
+    scrollTopRef.current = pane.scrollTop;
+  }, [sessionId, search]);
 
   useEffect(() => {
     if (!sessionId) return;
