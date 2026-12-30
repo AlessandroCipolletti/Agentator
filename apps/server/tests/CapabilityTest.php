@@ -47,9 +47,9 @@ if (!$config->isValid()) {
 
 $pinned = CapabilityCatalogue::pinned();
 expect($pinned['defaultModel'] === 'grok-4.7' && $pinned['defaultMode'] === 'agent', 'catalogue defaults stay on grok-4.7 and agent');
-expect($pinned['speedExposed'] === false && $pinned['effortExposed'] === false, 'speed and effort stay unexposed');
+expect($pinned['speedExposed'] === true && $pinned['effortExposed'] === true, 'speed and effort are exposed');
 $modelIds = array_column($pinned['models'], 'id');
-expect($modelIds === ['grok-4.7', 'grok-4.6'], 'catalogue offers only verified first-party models');
+expect($modelIds === ['grok-4.7', 'grok-4.6', 'composer-2.5'], 'catalogue offers verified first-party models');
 expect(!in_array('claude-opus-5', $modelIds, true) && !in_array('fixture', $modelIds, true), 'catalogue hides third-party and fixture models');
 
 $ok = CapabilityCatalogue::validateSelection([
@@ -61,8 +61,8 @@ expect($ok['modelId'] === 'grok-4.6' && $ok['mode'] === 'plan', 'verified model 
 $rejected = [];
 foreach ([
     ['model' => ['id' => 'claude-opus-5', 'speed' => 'standard'], 'selection' => ['kind' => 'native', 'mode' => 'agent']],
-    ['model' => ['id' => 'grok-4.7', 'speed' => 'fast'], 'selection' => ['kind' => 'native', 'mode' => 'agent']],
-    ['model' => ['id' => 'grok-4.7', 'speed' => 'standard', 'effort' => 'high'], 'selection' => ['kind' => 'native', 'mode' => 'agent']],
+    ['model' => ['id' => 'grok-4.7', 'speed' => 'turbo'], 'selection' => ['kind' => 'native', 'mode' => 'agent']],
+    ['model' => ['id' => 'composer-2.5', 'speed' => 'standard', 'effort' => 'high'], 'selection' => ['kind' => 'native', 'mode' => 'agent']],
     ['model' => ['id' => 'grok-4.7', 'speed' => 'standard'], 'selection' => ['kind' => 'native', 'mode' => 'ask']],
     ['model' => ['id' => 'grok-4.7', 'speed' => 'standard'], 'selection' => ['kind' => 'native', 'mode' => 'agent'], 'catalogueRevision' => 99],
 ] as $input) {
@@ -73,7 +73,17 @@ foreach ([
         $rejected[] = in_array($error->getMessage(), ['unsupported_capability', 'stale_catalogue'], true);
     }
 }
-expect(!in_array(false, $rejected, true), 'unknown model, fast speed, effort, ask mode, and stale catalogue fail closed');
+expect(!in_array(false, $rejected, true), 'unknown model, unknown speed, composer effort, ask mode, and stale catalogue fail closed');
+$fast = CapabilityCatalogue::validateSelection([
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'fast', 'effort' => 'high'],
+], $pinned);
+expect($fast['speed'] === 'fast' && $fast['effort'] === 'high', 'fast speed and grok effort are accepted');
+$composer = CapabilityCatalogue::validateSelection([
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'composer-2.5', 'speed' => 'fast'],
+], $pinned);
+expect($composer['modelId'] === 'composer-2.5' && $composer['speed'] === 'fast', 'composer-2.5 is accepted');
 
 $pdo = Database::connect($config);
 $workers = new WorkerAuth($pdo);
@@ -104,7 +114,7 @@ $published = $catalogue->publish($workerId, [
     'models' => [['id' => 'grok-4.7'], ['id' => 'claude-opus-5'], ['id' => 'grok-4.6']],
     'modes' => ['agent', 'plan', 'ask'],
 ]);
-expect(array_column($published['models'], 'id') === ['grok-4.7', 'grok-4.6'], 'published snapshot drops unverified models');
+expect(array_column($published['models'], 'id') === ['grok-4.7', 'grok-4.6', 'composer-2.5'], 'published snapshot drops unverified models');
 expect(array_column($published['modes'], 'id') === ['agent', 'plan'], 'published snapshot drops unsupported modes');
 
 $session = $sessions->create($workspaceId, $workerId, ['title' => 'Capability session']);

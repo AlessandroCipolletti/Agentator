@@ -192,8 +192,8 @@ export function publishPayload(agentDataDir: string, hostEnv: NodeJS.ProcessEnv 
       allowanceKnown: profile.allowanceKnown,
       capabilities: {
         models: profile.permittedModels,
-        speed: ["standard"],
-        effort: [],
+        speed: ["standard", "fast"],
+        effort: ["low", "medium", "high", "xhigh"],
       },
       health: profile.health,
       enabled: profile.enabled,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CapabilityCatalogue, CredentialProfile, CredentialsData } from "@agentator/contracts";
 import { fetchCapabilities, fetchCredentials, patchCredentialBudget, patchCredentialPolicy, queueCredentialManage } from "../../api/client";
 
-const VERIFIED_MODELS = ["grok-4.7", "grok-4.6"];
+const VERIFIED_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"];
 const ALIAS_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const AUTH_TYPES = [
   { id: "cached_login", label: "Cached Grok login" },

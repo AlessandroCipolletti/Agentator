@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { VERIFIED_MODELS } from "../provider/catalogue.js";
+import { profileAllowsModel, VERIFIED_MODELS } from "../provider/catalogue.js";
 import { aliasValid, looksLikeInferenceKey, maskCachedLogin, maskSecret } from "./mask.js";
 import { deleteSecret, readSecret, secretStoreKind, writeSecret } from "./secret-store.js";
 
@@ -40,6 +40,14 @@ export const DEFAULT_ALIAS = "cached-login";
 
 function profilesPath(agentDataDir: string): string {
   return join(agentDataDir, "profiles.json");
+}
+
+function expandPermittedModels(models: string[]): string[] {
+  const next = [...models];
+  for (const model of VERIFIED_MODELS) {
+    if (!next.includes(model) && profileAllowsModel(models, model)) next.push(model);
+  }
+  return next;
 }
 
 function emptyProfile(alias: string, method: CredentialMethod, masked: string): LocalProfile {
@@ -84,6 +92,7 @@ export function loadProfiles(agentDataDir: string): LocalProfile[] {
     retryOnConfirmedReset: profile.retryOnConfirmedReset === true,
     throttleUntil: typeof profile.throttleUntil === "string" ? profile.throttleUntil : null,
     resetAt: typeof profile.resetAt === "string" ? profile.resetAt : null,
+    permittedModels: expandPermittedModels(Array.isArray(profile.permittedModels) ? profile.permittedModels : [...VERIFIED_MODELS]),
   }));
   if (!profiles.some((item) => item.alias === DEFAULT_ALIAS)) {
     profiles.unshift(emptyProfile(DEFAULT_ALIAS, "cached_login", maskCachedLogin()));

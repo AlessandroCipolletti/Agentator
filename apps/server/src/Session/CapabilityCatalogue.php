@@ -14,13 +14,35 @@ final class CapabilityCatalogue
     public const DEFAULT_MODE = 'agent';
     public const DEFAULT_SPEED = 'standard';
     public const PINNED_PROVIDER_VERSION = '2.0.21';
-    public const MODELS = ['grok-4.7', 'grok-4.6'];
+    public const MODELS = ['grok-4.7', 'grok-4.6', 'composer-2.5'];
     public const TEST_MODELS = ['fixture'];
     public const MODES = ['agent', 'plan'];
-    public const SPEEDS = ['standard'];
+    public const SPEEDS = ['standard', 'fast'];
+    public const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+    private const LEGACY_FULL_MODELS = ['grok-4.7', 'grok-4.6'];
 
     public function __construct(private PDO $pdo, private ?ChangeLog $changes = null)
     {
+    }
+
+    /** @return array{id: string, included: bool, speeds: list<string>, efforts: list<string>} */
+    public static function modelCapabilities(string $id): array
+    {
+        if ($id === 'composer-2.5') {
+            return ['id' => $id, 'included' => true, 'speeds' => ['standard', 'fast'], 'efforts' => []];
+        }
+        return ['id' => $id, 'included' => true, 'speeds' => ['standard', 'fast'], 'efforts' => self::EFFORTS];
+    }
+
+    /** @param list<string> $permitted */
+    public static function profileAllowsModel(array $permitted, string $model): bool
+    {
+        if (in_array($model, $permitted, true)) {
+            return true;
+        }
+        return in_array($model, self::MODELS, true)
+            && count(array_intersect(self::LEGACY_FULL_MODELS, $permitted)) === 2
+            && !in_array('composer-2.5', $permitted, true);
     }
 
     /** @return array<string, mixed> */
@@ -34,18 +56,19 @@ final class CapabilityCatalogue
             'defaultMode' => self::DEFAULT_MODE,
             'defaultSpeed' => self::DEFAULT_SPEED,
             'models' => [
-                ['id' => 'grok-4.7', 'included' => true, 'speeds' => ['standard'], 'efforts' => []],
-                ['id' => 'grok-4.6', 'included' => true, 'speeds' => ['standard'], 'efforts' => []],
+                self::modelCapabilities('grok-4.7'),
+                self::modelCapabilities('grok-4.6'),
+                self::modelCapabilities('composer-2.5'),
             ],
             'modes' => [
                 ['id' => 'agent', 'nativeId' => 'default', 'kind' => 'native'],
                 ['id' => 'plan', 'nativeId' => 'plan', 'kind' => 'native'],
             ],
-            'speedExposed' => false,
-            'effortExposed' => false,
+            'speedExposed' => true,
+            'effortExposed' => true,
             'limitations' => [
-                'fast routing is disabled',
-                'effort is not exposed by the installed runtime',
+                'context window is not a launch option on the installed runtime',
+                'composer-2.5 has no effort levels',
                 'third-party models are not offered',
                 'fixture is test-only and is not a production model',
             ],
@@ -170,7 +193,8 @@ final class CapabilityCatalogue
             throw new \InvalidArgumentException('unsupported_capability');
         }
         $effort = isset($model['effort']) && is_string($model['effort']) ? trim($model['effort']) : '';
-        if ($effort !== '') {
+        $capabilities = $modelId === 'fixture' ? ['efforts' => []] : self::modelCapabilities($modelId);
+        if ($effort !== '' && !in_array($effort, $capabilities['efforts'], true)) {
             throw new \InvalidArgumentException('unsupported_capability');
         }
         if (isset($input['catalogueRevision']) && (int) $input['catalogueRevision'] !== (int) ($catalogue['revision'] ?? self::REVISION)) {
@@ -181,7 +205,7 @@ final class CapabilityCatalogue
             'mode' => $mode,
             'modelId' => $modelId,
             'speed' => $speed,
-            'effort' => null,
+            'effort' => $effort === '' ? null : $effort,
             'catalogueRevision' => (int) ($catalogue['revision'] ?? self::REVISION),
         ];
     }
@@ -197,11 +221,18 @@ final class CapabilityCatalogue
         foreach (($snapshot['models'] ?? []) as $item) {
             $id = is_array($item) && isset($item['id']) && is_string($item['id']) ? $item['id'] : (is_string($item) ? $item : '');
             if (in_array($id, self::MODELS, true)) {
-                $models[] = ['id' => $id, 'included' => true, 'speeds' => ['standard'], 'efforts' => []];
+                $models[] = self::modelCapabilities($id);
             }
         }
         if ($models === []) {
             $models = $pinned['models'];
+        } else {
+            $present = array_column($models, 'id');
+            foreach (self::MODELS as $id) {
+                if (!in_array($id, $present, true) && count(array_intersect(self::LEGACY_FULL_MODELS, $present)) === 2) {
+                    $models[] = self::modelCapabilities($id);
+                }
+            }
         }
         $modes = [];
         foreach (($snapshot['modes'] ?? []) as $item) {
@@ -226,8 +257,8 @@ final class CapabilityCatalogue
             'defaultSpeed' => self::DEFAULT_SPEED,
             'models' => $models,
             'modes' => $modes,
-            'speedExposed' => false,
-            'effortExposed' => false,
+            'speedExposed' => true,
+            'effortExposed' => true,
             'limitations' => $pinned['limitations'],
             'schemaVersion' => 1,
         ];

@@ -98,6 +98,10 @@ test("production worker config cannot select the fake adapter", () => {
 test("ACP launch pins model, disables auto-update, and applies the session sandbox", async () => {
   const args = grokAgentArgs({ model: "grok-4.7", sandbox: "agentator-test" });
   assert.deepEqual(args.slice(0, 6), ["--no-auto-update", "--no-memory", "--disable-web-search", "--model", "grok-4.7", "--permission-mode"]);
+  const fastArgs = grokAgentArgs({ model: "grok-4.7", speed: "fast", effort: "high", sandbox: "agentator-test" });
+  assert.equal(fastArgs.includes("grok-4.7[fast=true]"), true);
+  assert.equal(fastArgs.includes("--reasoning-effort"), true);
+  assert.equal(fastArgs.includes("high"), true);
   assert.equal(args.includes("default"), true);
   assert.equal(args.includes("--sandbox"), true);
   assert.equal(args.includes("agentator-test"), true);

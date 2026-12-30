@@ -52,6 +52,8 @@ export type CreateNativeSession = {
   scope: ResolvedScope;
   model: string;
   mode: NativeMode;
+  speed?: string;
+  effort?: string | null;
   credentialRef: string;
 };
 
@@ -139,7 +141,7 @@ export type TurnOutcome = {
 export interface CodingAgentAdapter {
   probe(profileId: string): Promise<CapabilityReport>;
   createSession(input: CreateNativeSession): Promise<NativeSessionRef>;
-  resumeSession(ref: NativeSessionRef, scope: ResolvedScope, mode?: NativeMode, model?: string): Promise<NativeSessionRef>;
+  resumeSession(ref: NativeSessionRef, scope: ResolvedScope, mode?: NativeMode, model?: string, speed?: string, effort?: string | null): Promise<NativeSessionRef>;
   sendTurn(ref: NativeSessionRef, input: TurnInput): AsyncIterable<NormalizedAgentEvent>;
   inspectTurn(ref: NativeSessionRef, dispatchId: string): Promise<ReconcileResult>;
   respondToInteraction(ref: NativeSessionRef, input: NativeInteractionResponse): Promise<InteractionReceipt>;

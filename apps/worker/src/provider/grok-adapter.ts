@@ -39,6 +39,7 @@ type LiveSession = {
   interaction: boolean;
   pendingEvents: NormalizedAgentEvent[];
   planContent: string | null;
+  planFileHint: string | null;
   pendingRequests: Map<string, { kind: string; method: string; schema: Record<string, unknown> }>;
 };
 
@@ -75,7 +76,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         available: true,
         authenticated: true,
         blockedReason: null,
-        models: ["grok-4.7", "grok-4.6"],
+        models: ["grok-4.7", "grok-4.6", "composer-2.5"],
         modes: ["agent", "plan"],
       };
     } catch (error) {
@@ -88,7 +89,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     authorizedCredentialRef(input.credentialRef);
     await this.ensureReady();
     writeSandboxProfile(input.scope);
-    const client = this.spawn(input.scope, input.model, input.mode);
+    const client = this.spawn(input.scope, input.model, input.mode, input.speed, input.effort);
     try {
       await client.initialize();
       const created = await client.newSession(input.scope.cwd);
@@ -107,6 +108,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         interaction: false,
         pendingEvents: [],
         planContent: null,
+        planFileHint: null,
         pendingRequests: new Map(),
       });
       return ref;
@@ -121,6 +123,8 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     scope: ResolvedScope,
     mode: NativeMode = "agent",
     model = DEFAULT_MODEL,
+    speed = "standard",
+    effort: string | null = null,
   ): Promise<NativeSessionRef> {
     authorizedCredentialRef(ref.authIdentityRef);
     await this.ensureReady();
@@ -134,7 +138,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       return ref;
     }
     if (existing) await existing.client.close();
-    const client = this.spawn(scope, model, mode);
+    const client = this.spawn(scope, model, mode, speed, effort);
     try {
       await client.initialize();
       await client.loadSession(ref.nativeSessionId, scope.cwd);
@@ -151,6 +155,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         interaction: false,
         pendingEvents: [],
         planContent: null,
+        planFileHint: null,
         pendingRequests: new Map(),
       });
       this.journal.rememberNativeSession(ref);
@@ -326,7 +331,11 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     return this.live.get(appSessionId)?.planContent ?? null;
   }
 
-  private spawn(scope: ResolvedScope, model: string, mode: NativeMode): AcpClient {
+  planFileHintFor(appSessionId: string): string | null {
+    return this.live.get(appSessionId)?.planFileHint ?? null;
+  }
+
+  private spawn(scope: ResolvedScope, model: string, mode: NativeMode, speed = "standard", effort: string | null = null): AcpClient {
     const command = resolveGrokExecutable(this.hostEnv);
     const env = injectProfileCredential(sanitizeAgentEnv(this.hostEnv), this.profileSecret);
     const holder: { client?: AcpClient } = {};
@@ -336,6 +345,8 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
       args: grokAgentArgs({
         plan: mode === "plan",
         model,
+        speed,
+        effort,
         sandbox: scope.profileName,
         extra: permissionLaunchArgs(scope),
       }),
@@ -365,8 +376,21 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
         });
         live?.pendingRequests.set(nativeRequestId, { kind, method: message.method, schema });
         if (kind === "plan_review" && live) {
-          const content = typeof message.params?.planContent === "string" ? message.params.planContent : "";
+          const params = message.params && typeof message.params === "object"
+            ? message.params as Record<string, unknown>
+            : {};
+          const content = typeof params.planContent === "string" ? params.planContent : "";
           live.planContent = content.slice(0, 262144);
+          const hint = typeof params.planName === "string" && params.planName.trim() !== ""
+            ? params.planName
+            : typeof params.name === "string" && params.name.trim() !== ""
+              ? params.name
+              : typeof params.title === "string" && params.title.trim() !== ""
+                ? params.title
+                : "";
+          if (hint !== "") {
+            live.planFileHint = hint.trim().slice(0, 191);
+          }
         }
         if (live) {
           live.pendingEvents.push({

@@ -68,7 +68,7 @@ final class ConversationService
                 'scope_revision' => (int) $snapshot['scopeRevision'],
                 'title' => $title,
                 'mode_default' => isset($defaults['mode']) && $defaults['mode'] === 'plan' ? 'plan' : 'agent',
-                'model_default' => isset($defaults['model']) && in_array($defaults['model'], ['grok-4.7', 'grok-4.6'], true)
+                'model_default' => isset($defaults['model']) && in_array($defaults['model'], CapabilityCatalogue::MODELS, true)
                     ? $defaults['model']
                     : 'grok-4.7',
                 'profile_alias' => $profileAlias,
@@ -406,7 +406,7 @@ final class ConversationService
             'workerId' => $row['worker_id'],
             'title' => $row['title'],
             'mode' => ($row['mode_default'] ?? null) === 'plan' ? 'plan' : 'agent',
-            'model' => is_string($row['model_default'] ?? null) && in_array($row['model_default'], ['grok-4.7', 'grok-4.6'], true)
+            'model' => is_string($row['model_default'] ?? null) && in_array($row['model_default'], CapabilityCatalogue::MODELS, true)
                 ? $row['model_default']
                 : 'grok-4.7',
             'profileAlias' => is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''

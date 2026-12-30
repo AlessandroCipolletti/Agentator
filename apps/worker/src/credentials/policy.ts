@@ -1,4 +1,4 @@
-import { validateLocalSelection } from "../provider/catalogue.js";
+import { profileAllowsModel, validateLocalSelection } from "../provider/catalogue.js";
 import { findProfile, loadProfileSecret, type LocalProfile } from "./store.js";
 
 export type BudgetSnapshot = {
@@ -52,13 +52,7 @@ export function resolveDispatchProfile(options: {
     catalogueRevision: options.catalogueRevision,
     allowFixture: options.allowFixture,
   });
-  if (choice.model !== "fixture" && !profile.permittedModels.includes(choice.model)) {
-    throw new Error("unsupported_capability");
-  }
-  if (choice.speed !== "standard" && !profile.allowFast) {
-    throw new Error("unsupported_capability");
-  }
-  if (typeof options.effort === "string" && options.effort.trim() !== "") {
+  if (choice.model !== "fixture" && !profileAllowsModel(profile.permittedModels, choice.model)) {
     throw new Error("unsupported_capability");
   }
   assertBudget(options.budget ?? null, options.billedClass ?? "unknown", options.sessionTurnCount, options.sessionAgeSeconds);

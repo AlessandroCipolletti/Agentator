@@ -58,7 +58,8 @@ test("allowlist rejects fast routing and unknown models at local dispatch", () =
   const dir = tempDir();
   try {
     assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "claude-opus-5" }), /unsupported_capability/);
-    assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", speed: "fast" }), /unsupported_capability/);
+    const fast = resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", speed: "fast" });
+    assert.equal(fast.identityRef, "cached-grok-login");
     const decision = resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", speed: "standard" });
     assert.equal(decision.identityRef, "cached-grok-login");
     assert.equal(decision.secret, null);

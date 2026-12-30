@@ -2,7 +2,7 @@ import type { CapabilityCatalogue, SessionRecord, WorkflowDefinition } from "@ag
 import { decodeComposerSelection } from "@agentator/contracts";
 
 export const DRAFT_PREFIX = "agentator.draft.";
-export const PINNED_MODELS = ["grok-4.7", "grok-4.6"] as const;
+export const PINNED_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"] as const;
 export const PINNED_MODES = ["agent", "plan"] as const;
 
 export function draftKey(sessionId: string): string {

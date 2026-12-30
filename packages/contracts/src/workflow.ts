@@ -138,15 +138,15 @@ type ValidateCtx = {
 };
 
 const DEFAULT_MODES = ["agent", "plan"];
-const DEFAULT_MODELS = ["grok-4.7", "grok-4.6"];
+const DEFAULT_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"];
 
 function resolveCtx(options?: WorkflowValidateOptions): ValidateCtx {
   return {
     publish: options?.publish === true,
     modes: options?.modes && options.modes.length > 0 ? options.modes : DEFAULT_MODES,
     models: options?.models && options.models.length > 0 ? options.models : DEFAULT_MODELS,
-    speedExposed: options?.speedExposed === true,
-    effortExposed: options?.effortExposed === true,
+    speedExposed: options?.speedExposed !== false,
+    effortExposed: options?.effortExposed !== false,
   };
 }
 

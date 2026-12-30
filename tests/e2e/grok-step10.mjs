@@ -164,7 +164,7 @@ try {
   const catalogue = await api("/api/v1/capabilities", { cookie: owner.cookie });
   assert.equal(catalogue.response.status, 200);
   assert.equal(catalogue.payload.data.defaultModel, "grok-4.7");
-  assert.deepEqual(catalogue.payload.data.models.map((item) => item.id), ["grok-4.7", "grok-4.6"]);
+  assert.deepEqual(catalogue.payload.data.models.map((item) => item.id), ["grok-4.7", "grok-4.6", "composer-2.5"]);
 
   const rejected = await api("/api/v1/sessions", {
     method: "POST",

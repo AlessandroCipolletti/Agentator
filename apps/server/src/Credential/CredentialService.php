@@ -469,13 +469,13 @@ final class CredentialService
         $this->assertAccountAdmission($workerId, $row, $sessionId);
         $permitted = json_decode((string) $row['permitted_models_json'], true);
         $allowed = is_array($permitted) ? $permitted : CapabilityCatalogue::MODELS;
-        if ($model !== 'fixture' && !in_array($model, $allowed, true)) {
+        if ($model !== 'fixture' && !CapabilityCatalogue::profileAllowsModel($allowed, $model)) {
             throw new \InvalidArgumentException('unsupported_capability');
         }
-        if ($speed !== 'standard' && (int) $row['allow_fast'] !== 1) {
+        if ($speed !== 'standard' && $speed !== 'fast') {
             throw new \InvalidArgumentException('unsupported_capability');
         }
-        if (is_string($effort) && trim($effort) !== '') {
+        if (is_string($effort) && trim($effort) !== '' && !in_array(trim($effort), CapabilityCatalogue::modelCapabilities($model)['efforts'], true)) {
             throw new \InvalidArgumentException('unsupported_capability');
         }
         if (!in_array($model, CapabilityCatalogue::MODELS, true) && $model !== 'fixture' && (int) $row['allow_paid_third_party'] !== 1) {
@@ -717,8 +717,8 @@ final class CredentialService
         }
         $capabilities = isset($profile['capabilities']) && is_array($profile['capabilities']) ? $profile['capabilities'] : [
             'models' => $models,
-            'speed' => ['standard'],
-            'effort' => [],
+            'speed' => ['standard', 'fast'],
+            'effort' => CapabilityCatalogue::EFFORTS,
         ];
         $existing = $this->findByAlias($workerId, $alias);
         $enabled = $existing === null

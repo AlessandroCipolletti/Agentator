@@ -402,7 +402,7 @@ export function ProjectPage() {
   const reachability = workspace?.worker?.reachability ?? "offline";
   const creating = !projectId;
   const editingScope = !!project && scopeView;
-  const modelOptions = (catalogue?.models.filter((item) => item.included !== false).map((item) => item.id) ?? ["grok-4.7", "grok-4.6"]).filter(
+  const modelOptions = (catalogue?.models.filter((item) => item.included !== false).map((item) => item.id) ?? ["grok-4.7", "grok-4.6", "composer-2.5"]).filter(
     (id) => id !== "fixture",
   );
   const modeOptions = (catalogue?.modes.map((item) => item.id) ?? ["agent", "plan"]).filter((id) => id !== "fixture");

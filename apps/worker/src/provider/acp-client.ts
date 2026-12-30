@@ -9,13 +9,23 @@ export type AcpRequestHandler = (message: {
   params?: Record<string, unknown>;
 }) => Promise<unknown> | unknown;
 
+export function grokLaunchModel(model: string, speed?: string): string {
+  if (speed === "fast" && !model.includes("[")) return `${model}[fast=true]`;
+  return model;
+}
+
 export function grokAgentArgs(options: {
   plan?: boolean;
   model?: string;
+  speed?: string;
+  effort?: string | null;
   sandbox?: string;
   extra?: string[];
 } = {}): string[] {
-  const args = ["--no-auto-update", "--no-memory", "--disable-web-search", "--model", options.model ?? DEFAULT_MODEL];
+  const args = ["--no-auto-update", "--no-memory", "--disable-web-search", "--model", grokLaunchModel(options.model ?? DEFAULT_MODEL, options.speed)];
+  if (typeof options.effort === "string" && options.effort !== "") {
+    args.push("--reasoning-effort", options.effort);
+  }
   if (options.plan) args.push("--permission-mode", "plan");
   else args.push("--permission-mode", "default");
   if (options.sandbox) args.push("--sandbox", options.sandbox, "--trust");

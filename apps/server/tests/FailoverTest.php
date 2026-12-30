@@ -499,7 +499,7 @@ try {
 } catch (InvalidArgumentException $error) {
     $fastBlocked = $error->getMessage() === 'unsupported_capability' || $error->getMessage() === 'profile_unavailable';
 }
-expect($fastBlocked, 'paid or fast fallback is rejected locally');
+expect($fastBlocked === false, 'fast routing is allowed for included models');
 
 $health = $credentials->healthSummary($workerId);
 expect(isset($health['unknown'], $health['ready'], $health['exhausted'], $health['throttled'], $health['auth_failed'], $health['disabled'], $health['unavailable']), 'health summary uses the seven required states');

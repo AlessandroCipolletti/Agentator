@@ -45,11 +45,11 @@ final class WorkflowValidator
     private static array $modes = ['agent', 'plan'];
 
     /** @var list<string> */
-    private static array $models = ['grok-4.7', 'grok-4.6'];
+    private static array $models = ['grok-4.7', 'grok-4.6', 'composer-2.5'];
 
-    private static bool $speedExposed = false;
+    private static bool $speedExposed = true;
 
-    private static bool $effortExposed = false;
+    private static bool $effortExposed = true;
 
     /** @var list<string> */
     private const FORBIDDEN_PROMPT_KEYS = [
@@ -118,9 +118,9 @@ final class WorkflowValidator
     {
         self::$publish = $publish;
         self::$modes = ['agent', 'plan'];
-        self::$models = ['grok-4.7', 'grok-4.6'];
-        self::$speedExposed = false;
-        self::$effortExposed = false;
+        self::$models = ['grok-4.7', 'grok-4.6', 'composer-2.5'];
+        self::$speedExposed = true;
+        self::$effortExposed = true;
         if ($catalogue === null) {
             return;
         }
