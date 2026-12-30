@@ -94,7 +94,7 @@ final class Config
 
     public function jsonBodyMaxBytes(): int
     {
-        return max(1024, (int) ($this->get('JSON_BODY_MAX_BYTES', '65536') ?? '65536'));
+        return max(1024, (int) ($this->get('JSON_BODY_MAX_BYTES', '2097152') ?? '2097152'));
     }
 
     public function with(string $key, string $value): self

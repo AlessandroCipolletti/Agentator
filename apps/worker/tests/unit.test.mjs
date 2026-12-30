@@ -11,7 +11,7 @@ import { WorkerJournal } from "../dist/journal/sqlite.js";
 import { acquireProcessLock } from "../dist/journal/lock.js";
 import { assertPrivateDataDir, resolveInsideRoot } from "../dist/security/paths.js";
 import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "../dist/execution/attachments.js";
-import { scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
+import { INVENTORY_MAX_DEPTH, scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
 import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
@@ -53,6 +53,34 @@ test("inventory excludes secrets and rejects traversal and symlink escape", () =
   if (root.startsWith("/var/")) {
     assert.equal(resolveInsideRoot(root.replace("/var/", "/private/var/"), "RepoA").endsWith("RepoA"), true);
   }
+  journal.close();
+});
+
+test("inventory lists only the first two workspace folder levels", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "Me", "Agentator", "apps"), { recursive: true });
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal);
+  assert.equal(INVENTORY_MAX_DEPTH, 2);
+  assert.equal(folders.some((folder) => folder.relativePath === "Me"), true);
+  assert.equal(folders.some((folder) => folder.relativePath === "Me/Agentator"), true);
+  assert.equal(folders.some((folder) => folder.relativePath === "Me/Agentator/apps"), false);
+  journal.rememberFolder(stableFolderId("Me/Agentator/apps"), "Me/Agentator/apps", join(root, "Me", "Agentator", "apps"));
+  const again = scanWorkspace(root, journal);
+  assert.equal(again.some((folder) => folder.relativePath === "Me/Agentator/apps"), false);
+  journal.close();
+});
+
+test("inventory scan stops at the folder cap across sibling directories", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  for (const name of ["A", "B", "C"]) {
+    mkdirSync(join(root, name, "child"), { recursive: true });
+  }
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal, 4, 3);
+  assert.equal(folders.length, 3);
   journal.close();
 });
 

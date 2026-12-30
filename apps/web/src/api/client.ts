@@ -211,7 +211,7 @@ export async function fetchWorkspace(): Promise<WorkspaceData> {
 export async function fetchFolders(): Promise<FolderInventoryItem[]> {
   const items: FolderInventoryItem[] = [];
   let after: string | null = null;
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 0; page < 50; page += 1) {
     const query = after ? `?after=${encodeURIComponent(after)}&limit=100` : "?limit=100";
     const response = await fetch(apiUrl(`/api/v1/workspace/folders${query}`), { credentials: "include" });
     const result = await parseEnvelope(response, isFolderPage);

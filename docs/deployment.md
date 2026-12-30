@@ -81,6 +81,7 @@ Local Mac checks do not clear those items.
 - Back up the database before applying migrations
 - Generate `APP_PASSWORD_HASH` with `php apps/server/bin/hash-password.php` and keep the hash only in private `.env`
 - `PRIVATE_STORAGE_PATH` may be an absolute directory, or a relative path such as `storage` resolved against the private app root. It must stay outside `apps/server/public`
+- `JSON_BODY_MAX_BYTES=2097152` so a workspace inventory can be published. The worker lists folders only to depth 2 under `WORKSPACE_ROOT` and publishes at most 5000 of those folders. Project sessions still let the agent explore inside the chosen project root.
 - `pnpm db:migrate`
 - `pnpm db:rollback` reverses the latest migration when a down file exists
 - `pnpm dev:server` for the PHP API on `127.0.0.1:8200`

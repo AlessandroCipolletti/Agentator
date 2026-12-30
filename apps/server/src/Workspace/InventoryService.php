@@ -10,7 +10,7 @@ use PDO;
 
 final class InventoryService
 {
-    public const MAX_FOLDERS = 500;
+    public const MAX_FOLDERS = 5000;
 
     public function __construct(private PDO $pdo, private ChangeLog $changes)
     {
@@ -58,55 +58,69 @@ final class InventoryService
                 }
             }
 
-            foreach ($normalized as $folder) {
-                if (isset($seen[$folder['stableRootId']])) {
-                    $update = $this->pdo->prepare(
-                        'UPDATE folder_inventory
-                         SET relative_path = :relative_path, git_branch = :git_branch, git_remote_alias = :git_remote_alias,
-                             status = :status, inventory_revision = :inventory_revision
-                         WHERE workspace_id = :workspace_id AND stable_root_id = :stable_root_id'
-                    );
-                    $update->execute([
-                        'relative_path' => $folder['relativePath'],
-                        'git_branch' => $folder['gitBranch'],
-                        'git_remote_alias' => $folder['gitRemoteAlias'],
-                        'status' => $folder['status'],
-                        'inventory_revision' => $revision,
-                        'workspace_id' => $workspaceId,
-                        'stable_root_id' => $folder['stableRootId'],
-                    ]);
-                } else {
-                    $insert = $this->pdo->prepare(
-                        'INSERT INTO folder_inventory
-                         (id, workspace_id, stable_root_id, relative_path, git_branch, git_remote_alias, status, inventory_revision)
-                         VALUES
-                         (:id, :workspace_id, :stable_root_id, :relative_path, :git_branch, :git_remote_alias, :status, :inventory_revision)'
-                    );
-                    $insert->execute([
-                        'id' => Ids::uuid(),
-                        'workspace_id' => $workspaceId,
-                        'stable_root_id' => $folder['stableRootId'],
-                        'relative_path' => $folder['relativePath'],
-                        'git_branch' => $folder['gitBranch'],
-                        'git_remote_alias' => $folder['gitRemoteAlias'],
-                        'status' => $folder['status'],
-                        'inventory_revision' => $revision,
-                    ]);
+            foreach (array_chunk(array_values($normalized), 100) as $chunk) {
+                $placeholders = [];
+                $params = [];
+                foreach ($chunk as $index => $folder) {
+                    $placeholders[] = '(:id_' . $index . ', :workspace_id_' . $index . ', :stable_root_id_' . $index . ', :relative_path_' . $index . ', :git_branch_' . $index . ', :git_remote_alias_' . $index . ', :status_' . $index . ', :inventory_revision_' . $index . ')';
+                    $params['id_' . $index] = Ids::uuid();
+                    $params['workspace_id_' . $index] = $workspaceId;
+                    $params['stable_root_id_' . $index] = $folder['stableRootId'];
+                    $params['relative_path_' . $index] = $folder['relativePath'];
+                    $params['git_branch_' . $index] = $folder['gitBranch'];
+                    $params['git_remote_alias_' . $index] = $folder['gitRemoteAlias'];
+                    $params['status_' . $index] = $folder['status'];
+                    $params['inventory_revision_' . $index] = $revision;
+                    unset($seen[$folder['stableRootId']]);
                 }
-                unset($seen[$folder['stableRootId']]);
+                $upsert = $this->pdo->prepare(
+                    'INSERT INTO folder_inventory
+                     (id, workspace_id, stable_root_id, relative_path, git_branch, git_remote_alias, status, inventory_revision)
+                     VALUES ' . implode(', ', $placeholders) . '
+                     ON DUPLICATE KEY UPDATE
+                        relative_path = VALUES(relative_path),
+                        git_branch = VALUES(git_branch),
+                        git_remote_alias = VALUES(git_remote_alias),
+                        status = VALUES(status),
+                        inventory_revision = VALUES(inventory_revision)'
+                );
+                $upsert->execute($params);
             }
 
-            foreach (array_keys($seen) as $missingId) {
+            foreach (array_chunk(array_keys($seen), 100) as $missingChunk) {
+                $placeholders = [];
+                $params = [
+                    'inventory_revision' => $revision,
+                    'workspace_id' => $workspaceId,
+                ];
+                foreach ($missingChunk as $index => $missingId) {
+                    $placeholders[] = ':missing_' . $index;
+                    $params['missing_' . $index] = $missingId;
+                }
+                $inList = implode(', ', $placeholders);
                 $mark = $this->pdo->prepare(
                     "UPDATE folder_inventory
                      SET status = 'unavailable', inventory_revision = :inventory_revision
-                     WHERE workspace_id = :workspace_id AND stable_root_id = :stable_root_id"
+                     WHERE workspace_id = :workspace_id AND stable_root_id IN (" . $inList . ")
+                       AND (
+                         relative_path NOT LIKE '%/%/%'
+                         OR id IN (SELECT folder_id FROM project_roots)
+                         OR id IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL)
+                       )"
                 );
-                $mark->execute([
-                    'inventory_revision' => $revision,
-                    'workspace_id' => $workspaceId,
-                    'stable_root_id' => $missingId,
-                ]);
+                $mark->execute($params);
+                $dropParams = ['workspace_id' => $workspaceId];
+                foreach ($missingChunk as $index => $missingId) {
+                    $dropParams['missing_' . $index] = $missingId;
+                }
+                $drop = $this->pdo->prepare(
+                    "DELETE FROM folder_inventory
+                     WHERE workspace_id = :workspace_id AND stable_root_id IN (" . $inList . ")
+                       AND relative_path LIKE '%/%/%'
+                       AND id NOT IN (SELECT folder_id FROM project_roots)
+                       AND id NOT IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL)"
+                );
+                $drop->execute($dropParams);
             }
 
             $touch = $this->pdo->prepare(

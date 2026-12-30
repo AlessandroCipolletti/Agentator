@@ -31,7 +31,7 @@ import type { WorkflowIssue, WorkflowPreview } from "./workflow.js";
 
 export const API_PREFIX = "/api/v1";
 export const SCHEMA_VERSION = 1;
-export const JSON_BODY_MAX_BYTES = 65536;
+export const JSON_BODY_MAX_BYTES = 2097152;
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 export const REQUEST_ID_HEADER = "X-Request-Id";
 export const CSRF_HEADER = "X-CSRF-Token";

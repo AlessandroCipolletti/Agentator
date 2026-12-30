@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { isApiEnvelope } from "../../packages/contracts/dist/index.js";
+import { isApiEnvelope, JSON_BODY_MAX_BYTES } from "../../packages/contracts/dist/index.js";
 
 const server = spawn("php", ["-S", "127.0.0.1:18200", "-t", "apps/server/public", "apps/server/public/router.php"], {
   cwd: new URL("../..", import.meta.url),
@@ -47,7 +47,7 @@ try {
       "Content-Type": "application/json",
       "Idempotency-Key": "smoke-oversize",
     },
-    body: JSON.stringify({ pad: "a".repeat(70000) }),
+    body: JSON.stringify({ pad: "a".repeat(JSON_BODY_MAX_BYTES) }),
   });
   assert.equal(oversized.status, 400);
 

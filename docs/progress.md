@@ -6284,3 +6284,73 @@ Out of scope: live FTP upload, production HTTPS proof, iPhone checks, and push.
 
 Wait for the owner. Keep `PRIVATE_STORAGE_PATH=storage` in `.env.production` before the first deploy. Do not start a later step until asked. Auto Plan was not seeded.
 
+## Full workspace inventory
+
+**Result: PASS for local full-workspace inventory. Live production host not run.**
+
+Date: 2026-12-30  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: the worker can inventory `/Users/cippo/Workspace`. Publish accepts up to 5000 folders, JSON bodies up to 2097152 bytes, and the scan stops at that folder cap across sibling directories. Inventory publish writes folders in batches. The UI folder list pages far enough to show the published inventory.  
+Out of scope: live production deploy, iPhone checks, and push.
+
+### Commands
+
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0
+- Worker tests: 87 passed, including the sibling-directory folder-cap scan
+- Queue tests: 501-folder publish accepted; 5001-folder publish rejected
+- Smoke e2e rejects a JSON body larger than `JSON_BODY_MAX_BYTES`
+
+### Limitations
+
+- Inventory still scans to depth 4 and publishes at most 5000 folders
+- Hidden directories, `.git`, `node_modules`, `vendor`, `dist`, `build`, `coverage`, `.next`, `.cache`, `.turbo`, `.env`, and `.ssh` stay excluded
+- Local `.env` now has `WORKSPACE_ROOT=/Users/cippo/Workspace` and `JSON_BODY_MAX_BYTES=2097152`
+- A later production deploy keeps the existing remote `.env`; that file must also have `JSON_BODY_MAX_BYTES=2097152`
+- The live worker and PHP API on port 8200 were stopped for the shared-database test run
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+
+### Tests not run
+
+- Live worker inventory of `/Users/cippo/Workspace` after restart
+- Production HTTPS host checks
+- Owner-run iPhone checks
+
+### Next
+
+Restart the local PHP API, then run `pnpm worker:start` so the worker reloads `WORKSPACE_ROOT=/Users/cippo/Workspace`. Do not start a later step until asked. Auto Plan was not seeded.
+
+## Two-level project folder inventory
+
+**Result: PASS for local two-level inventory. Live worker restart not run.**
+
+Date: 2026-12-30  
+Repository: `/Users/cippo/Workspace/Me/Agentator`  
+Scope completed: inventory now lists only the first two folder levels under `WORKSPACE_ROOT`. A project session still gives the agent the chosen project root, and the agent explores files inside that root. Unreferenced folders deeper than two levels leave the published inventory. Missing first-level or second-level folders stay visible as unavailable.  
+Out of scope: live production deploy, iPhone checks, and push.
+
+### Commands
+
+- `pnpm lint && pnpm typecheck && pnpm test && pnpm build` exit 0
+- Worker tests: 88 passed, including the two-level inventory scan
+- Queue tests: unreferenced `Me/Agentator/apps` left the inventory after a two-level republish
+
+### Limitations
+
+- Level-1 grouping folders such as `Me` are listed together with level-2 project folders such as `Me/Agentator`
+- Inventory still publishes at most 5000 of those folders
+- Hidden directories and the existing excluded names stay skipped
+- The live worker was not restarted against `/Users/cippo/Workspace` after this change
+- Browser, viewport, screenshot, and click-through UI checks were not run
+- Step 34 remains BLOCKED until the owner completes the remaining iPhone, production-host, and real mobile-push checks
+
+### Tests not run
+
+- Live worker inventory of `/Users/cippo/Workspace` after restart
+- Production HTTPS host checks
+- Owner-run iPhone checks
+
+### Next
+
+Restart the local PHP API, then run `pnpm worker:start`. Do not start a later step until asked. Auto Plan was not seeded.
+

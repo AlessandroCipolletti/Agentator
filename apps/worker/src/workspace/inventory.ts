@@ -27,17 +27,25 @@ export type InventoryFolder = {
   status: "available" | "unavailable";
 };
 
+export const MAX_INVENTORY_FOLDERS = 5000;
+export const INVENTORY_MAX_DEPTH = 2;
+
 export function stableFolderId(relativePath: string): string {
   return createHash("sha256").update(relativePath).digest("hex").slice(0, 32);
 }
 
-export function scanWorkspace(root: string, journal: WorkerJournal, maxDepth = 4): InventoryFolder[] {
+export function relativeFolderDepth(relativePath: string): number {
+  return relativePath.split("/").filter(Boolean).length;
+}
+
+export function scanWorkspace(root: string, journal: WorkerJournal, maxDepth = INVENTORY_MAX_DEPTH, maxFolders = MAX_INVENTORY_FOLDERS): InventoryFolder[] {
   const canonicalRoot = realpathSync(root);
   const folders: InventoryFolder[] = [];
-  walk(canonicalRoot, canonicalRoot, 0, maxDepth, folders, journal);
+  walk(canonicalRoot, canonicalRoot, 0, maxDepth, folders, journal, maxFolders);
   const seen = new Set(folders.map((folder) => folder.stableRootId));
   for (const mapped of journal.listMappings()) {
-    if (seen.has(mapped.stableId) || folders.length >= 500) continue;
+    if (seen.has(mapped.stableId) || folders.length >= maxFolders) continue;
+    if (relativeFolderDepth(mapped.relativePath) > maxDepth) continue;
     folders.push({
       stableRootId: mapped.stableId,
       relativePath: mapped.relativePath,
@@ -56,8 +64,9 @@ function walk(
   maxDepth: number,
   folders: InventoryFolder[],
   journal: WorkerJournal,
+  maxFolders: number,
 ): void {
-  if (depth > maxDepth) return;
+  if (depth >= maxDepth || folders.length >= maxFolders) return;
   let entries: string[] = [];
   try {
     entries = readdirSync(current);
@@ -65,6 +74,7 @@ function walk(
     return;
   }
   for (const name of entries) {
+    if (folders.length >= maxFolders) return;
     if (EXCLUDED.has(name) || name.startsWith(".")) continue;
     const joined = join(current, name);
     let stats;
@@ -101,8 +111,9 @@ function walk(
       gitRemoteAlias: git.remote,
       status: "available",
     });
-    if (folders.length >= 500) return;
-    walk(root, canonical, depth + 1, maxDepth, folders, journal);
+    if (folders.length >= maxFolders) return;
+    walk(root, canonical, depth + 1, maxDepth, folders, journal, maxFolders);
+    if (folders.length >= maxFolders) return;
   }
 }
 

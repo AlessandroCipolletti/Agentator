@@ -21,7 +21,7 @@ export class ControlPlaneClient {
   }
 
   async inventory(folders: unknown[]): Promise<Record<string, unknown>> {
-    return this.post("/api/v1/worker/inventory", { folders });
+    return this.post("/api/v1/worker/inventory", { folders }, false, 60000);
   }
 
   async capabilities(snapshot: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -105,12 +105,12 @@ export class ControlPlaneClient {
     }), retrySafe);
   }
 
-  private async post(path: string, body: Record<string, unknown>, retrySafe = false): Promise<Record<string, unknown>> {
+  private async post(path: string, body: Record<string, unknown>, retrySafe = false, timeoutMs = 8000): Promise<Record<string, unknown>> {
     return this.request(() => fetch(controlPlaneUrl(this.options.baseUrl, path), {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     }), retrySafe);
   }
 

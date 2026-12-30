@@ -118,6 +118,23 @@ foreach ($afterMissing as $folder) {
     }
 }
 expect(is_array($repoA) && ($repoA['status'] ?? '') === 'unavailable', 'missing folders become a visible broken scope');
+$inventory->publish($workerId, [
+    ['stableRootId' => 'deep1', 'relativePath' => 'Me', 'status' => 'available'],
+    ['stableRootId' => 'deep2', 'relativePath' => 'Me/Agentator', 'status' => 'available'],
+    ['stableRootId' => 'deep3', 'relativePath' => 'Me/Agentator/apps', 'status' => 'available'],
+]);
+$inventory->publish($workerId, [
+    ['stableRootId' => 'deep1', 'relativePath' => 'Me', 'status' => 'available'],
+    ['stableRootId' => 'deep2', 'relativePath' => 'Me/Agentator', 'status' => 'available'],
+]);
+$afterDeep = $inventory->folders($workerId, null, 50);
+$deepGone = true;
+foreach ($afterDeep as $folder) {
+    if (($folder['relativePath'] ?? '') === 'Me/Agentator/apps') {
+        $deepGone = false;
+    }
+}
+expect($deepGone, 'unreferenced folders deeper than two levels leave the inventory');
 
 $app = new App($config, $root . '/migrations');
 $workerHeaders = [
@@ -190,8 +207,15 @@ for ($i = 0; $i < 1005; $i++) {
 $staleCursor = $changes->since(1);
 expect(($staleCursor['resyncRequired'] ?? false) === true, 'stale change cursor requires a full resync');
 
-$tooMany = [];
+$wide = [];
 for ($i = 0; $i < 501; $i++) {
+    $wide[] = ['stableRootId' => 'wide' . $i, 'relativePath' => 'Wide' . $i, 'status' => 'available'];
+}
+$widePublished = $inventory->publish($workerId, $wide);
+expect(($widePublished['folderCount'] ?? 0) === 501, 'inventory publish accepts more than 500 folders');
+
+$tooMany = [];
+for ($i = 0; $i < 5001; $i++) {
     $tooMany[] = ['stableRootId' => 'id' . $i, 'relativePath' => 'Folder' . $i, 'status' => 'available'];
 }
 $oversized = false;
