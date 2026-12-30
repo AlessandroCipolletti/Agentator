@@ -15,6 +15,7 @@ use Agentator\Server\Persistence\Migrator;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
+require_once __DIR__ . '/bootstrap.php';
 
 $failures = 0;
 
@@ -67,6 +68,7 @@ expect((bool) preg_match('/^[0-9a-f-]{36}$/', Ids::uuid()), 'opaque uuid helper'
 
 $config = Config::fromEnvFile(dirname($root, 2) . '/.env');
 expect($config->isValid() === true, 'local .env is valid');
+expect($config->get('DB_NAME') === 'agentator_test', 'server tests use the isolated test database');
 $relativeStorage = $config->with('PRIVATE_STORAGE_PATH', 'storage');
 expect($relativeStorage->isValid() === true, 'relative private storage path is valid');
 expect($relativeStorage->storagePath($root) === $root . '/storage', 'relative private storage resolves inside the private app root');

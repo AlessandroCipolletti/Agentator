@@ -22,6 +22,7 @@ use Agentator\Server\Workspace\InventoryService;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
+require_once __DIR__ . '/bootstrap.php';
 
 if (!isset($failures)) {
     $failures = 0;

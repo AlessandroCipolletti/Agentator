@@ -47,7 +47,7 @@ Local reserved ports: Vite `5190`, preview `4190`, PHP API `8200`, smoke-test PH
 | `pnpm worker:check` | Validate worker config; fails closed on missing placeholders |
 | `pnpm lint` | Lint web, worker, and contracts |
 | `pnpm typecheck` | Typecheck web, worker, and contracts |
-| `pnpm test` | Unit, server, and PHP-to-TypeScript smoke tests |
+| `pnpm test` | Unit, server, and PHP-to-TypeScript smoke tests. Server and e2e tests use the isolated `agentator_test` database and never write to the local product database. |
 | `pnpm build` | Build web, worker, and contracts |
 | `pnpm lint && pnpm typecheck && pnpm test && pnpm build` | CI-friendly check |
 
