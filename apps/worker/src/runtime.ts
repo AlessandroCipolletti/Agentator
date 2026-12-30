@@ -65,7 +65,6 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
   let epoch = 1;
   let failures = 0;
   let controlCursor = 0;
-  let lastInventoryAt = 0;
   let suggestedPollMs = config.pollIntervalMs || 2500;
   const cancelledTurns = new Set<string>();
   const acceptedAnswers = new Map<string, Record<string, unknown>>();
@@ -170,7 +169,6 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
     await client.inventory(scanWorkspace(workspaceRoot, journal));
     await client.capabilities(pinnedCatalogue() as unknown as Record<string, unknown>);
     await publishCredentialStatus(client, journal, config.agentDataDir, config.fixtureAdapter);
-    lastInventoryAt = Date.now();
 
     while (!stopping) {
       let idle = true;
@@ -195,10 +193,6 @@ export async function startWorker(env: NodeJS.ProcessEnv = loadWorkerEnv()): Pro
           controlCursor = Number(liveControl.nextCursor ?? controlCursor);
           rememberControl(liveControl, cancelledTurns, acceptedAnswers, journal);
           await reconcileRequested(liveControl, client, journal, epoch, config.fixtureAdapter, config.grokAdapter);
-        }
-        if (Date.now() - lastInventoryAt >= 30000) {
-          await client.inventory(scanWorkspace(workspaceRoot, journal));
-          lastInventoryAt = Date.now();
         }
         const occupying = [...inFlight.values()].filter((item) => !item.waiting).length;
         const budget = journal.loadBudget();
