@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { FolderGit2, MessageSquare, Plus, RefreshCw } from "lucide-react";
+import { FolderGit2, Loader2, MessageSquare, Plus, RefreshCw } from "lucide-react";
 import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
 import {
   fetchChanges,
@@ -70,6 +70,21 @@ function inboxAttentionCount(items: { unread: boolean; kind: string }[]): number
   return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
 }
 
+function latestInventoryRefreshCommand(commands: QueueCommand[]): QueueCommand | null {
+  let latest: QueueCommand | null = null;
+  for (const command of commands) {
+    if (command.type !== "inventory.refresh") continue;
+    if (!latest || command.sequence > latest.sequence) latest = command;
+  }
+  return latest;
+}
+
+function inventoryRefreshFinished(revision: number, lastAt: string | null, baselineRevision: number, baselineAt: string | null): boolean {
+  if (revision > baselineRevision) return true;
+  if (baselineAt !== lastAt && lastAt) return true;
+  return false;
+}
+
 function commandResultSummary(result: Record<string, unknown> | null): string | null {
   if (!result) return null;
   const preferred = ["status", "message", "error", "code", "ok", "count", "path", "relativePath"];
@@ -107,6 +122,8 @@ export function WorkspacePage() {
   const [projectArchive, setProjectArchive] = useState(() => localStorage.getItem("agentator.projects.archive") ?? "active");
   const [projectCursor, setProjectCursor] = useState<string | null>(null);
   const [sessionCursor, setSessionCursor] = useState<string | null>(null);
+  const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
+  const [inventoryRefreshMessage, setInventoryRefreshMessage] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -181,19 +198,71 @@ export function WorkspacePage() {
     };
   }, [cursor, reload]);
 
-  async function onRefresh() {
-    try {
-      await refreshWorkspace(workspace?.workspace?.inventoryRevision);
-    } catch (caught) {
-      const status = (caught as Error & { status?: number }).status;
-      if (status !== 409) {
-        setError("Inventory refresh could not be queued.");
-        return;
+  async function waitForInventoryRefresh(baselineRevision: number, baselineAt: string | null): Promise<"updated" | "failed" | "timeout"> {
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const [nextWorkspace, nextFolders] = await Promise.all([fetchWorkspace(), fetchFolders()]);
+      setWorkspace(nextWorkspace);
+      setFolders(nextFolders);
+      writeCache(nextWorkspace, nextFolders);
+      setCachedAt(new Date().toISOString());
+
+      const revision = nextWorkspace.workspace?.inventoryRevision ?? 0;
+      const lastAt = nextWorkspace.workspace?.lastInventoryAt ?? null;
+      if (inventoryRefreshFinished(revision, lastAt, baselineRevision, baselineAt)) {
+        return "updated";
       }
-      const latest = await fetchWorkspace();
-      await refreshWorkspace(latest.workspace?.inventoryRevision);
+
+      const refreshCommand = latestInventoryRefreshCommand(nextWorkspace.commands);
+      if (refreshCommand && ["succeeded", "failed", "rejected", "cancelled"].includes(refreshCommand.status)) {
+        return refreshCommand.status === "succeeded" ? "updated" : "failed";
+      }
+
+      const reach = nextWorkspace.worker?.reachability ?? "offline";
+      if (reach !== "online") {
+        setInventoryRefreshMessage("Refresh queued. Waiting for your Mac worker to come online…");
+      } else if (refreshCommand && ["claimed", "running", "recovering"].includes(refreshCommand.status)) {
+        setInventoryRefreshMessage("Scanning folders on your Mac…");
+      } else {
+        setInventoryRefreshMessage("Refreshing inventory…");
+      }
+
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
     }
-    await reload();
+    return "timeout";
+  }
+
+  async function onRefresh() {
+    if (inventoryRefreshing) return;
+    setInventoryRefreshing(true);
+    setInventoryRefreshMessage("Requesting inventory refresh…");
+    setError(null);
+    const baselineRevision = workspace?.workspace?.inventoryRevision ?? 0;
+    const baselineAt = workspace?.workspace?.lastInventoryAt ?? null;
+    try {
+      try {
+        await refreshWorkspace(workspace?.workspace?.inventoryRevision);
+      } catch (caught) {
+        const status = (caught as Error & { status?: number }).status;
+        if (status !== 409) {
+          setError("Inventory refresh could not be queued.");
+          return;
+        }
+        const latest = await fetchWorkspace();
+        await refreshWorkspace(latest.workspace?.inventoryRevision);
+      }
+      setInventoryRefreshMessage("Scanning folders on your Mac…");
+      const outcome = await waitForInventoryRefresh(baselineRevision, baselineAt);
+      if (outcome === "failed") {
+        setError("Inventory refresh failed on the worker. Check recent commands in More workspace actions.");
+      } else if (outcome === "timeout") {
+        setError("Inventory refresh is still running or queued. The list will update when your Mac finishes the scan.");
+      }
+      await reload();
+    } finally {
+      setInventoryRefreshing(false);
+      setInventoryRefreshMessage(null);
+    }
   }
 
   const reachability = workspace?.worker?.reachability ?? "offline";
@@ -261,14 +330,32 @@ export function WorkspacePage() {
           <p className="summary-meta">Awaiting your response</p>
         </Link>
       </div>
-      <section className="workspace-section">
+      <section className="workspace-section" aria-busy={inventoryRefreshing} aria-labelledby="workspace-folders-heading">
         <div className="section-head">
-          <h2>Local folders</h2>
-          <button type="button" onClick={() => void onRefresh()} disabled={reachability === "offline" && !workspace?.worker}>
-            <RefreshCw aria-hidden="true" />
-            Refresh inventory
+          <div>
+            <h2 id="workspace-folders-heading">Local folders</h2>
+            <p className="section-hint">
+              Use Refresh inventory to rescan Git repositories in the first two folder levels on your Mac. Container folders without their
+              own `.git` are skipped. Deleted or moved repos disappear here unless a project still references them.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void onRefresh()}
+            disabled={inventoryRefreshing || (reachability === "offline" && !workspace?.worker)}
+            aria-busy={inventoryRefreshing}
+          >
+            {inventoryRefreshing ? <Loader2 className="spinner" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+            {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
           </button>
         </div>
+        {inventoryRefreshMessage ? (
+          <p className="inventory-refresh-status" role="status" aria-live="polite">
+            <Loader2 className="spinner" aria-hidden="true" />
+            {inventoryRefreshMessage}
+          </p>
+        ) : null}
         <div className="folder-root card">
           <span>
             <FolderGit2 aria-hidden="true" />
@@ -280,13 +367,12 @@ export function WorkspacePage() {
         </div>
         {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
         {folders.length > 0 ? (
-          <div className="table-wrap">
+          <div className={inventoryRefreshing ? "table-wrap inventory-table-busy" : "table-wrap"}>
             <table className="table">
               <thead>
                 <tr>
                   <th>Repository</th>
                   <th>Local path</th>
-                  <th>Branch</th>
                   <th>Inventory time</th>
                   <th>Status</th>
                 </tr>
@@ -301,7 +387,6 @@ export function WorkspacePage() {
                       </span>
                     </td>
                     <td>{folder.relativePath}</td>
-                    <td>{folder.gitBranch ?? folder.gitRemoteAlias ?? "No branch recorded"}</td>
                     <td>{formatRelative(inventoryAt)}</td>
                     <td>
                       <span className={`pill ${folder.status === "available" ? "ok" : "err"}`}>
@@ -356,8 +441,13 @@ export function WorkspacePage() {
           <p>Inventory last seen: {formatWhen(workspace?.workspace?.lastInventoryAt)}</p>
           {cachedAt ? <p>Cached inventory timestamp: {formatWhen(cachedAt)}</p> : null}
           <div className="row">
-            <button type="button" onClick={() => void onRefresh()} disabled={reachability === "offline" && !workspace?.worker}>
-              Refresh inventory
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              disabled={inventoryRefreshing || (reachability === "offline" && !workspace?.worker)}
+              aria-busy={inventoryRefreshing}
+            >
+              {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
             </button>
             <button type="button" onClick={() => void reload()}>
               Reload

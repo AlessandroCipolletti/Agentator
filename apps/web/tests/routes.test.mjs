@@ -64,6 +64,13 @@ test("workspace and settings expose worker inventory status", async () => {
   const workspace = await readFile(resolve(root, "src/features/workspace/WorkspacePage.tsx"), "utf8");
   const settings = await readFile(resolve(root, "src/features/settings/WorkerStatusPanel.tsx"), "utf8");
   assert.match(workspace, /Refresh inventory/);
+  assert.match(workspace, /inventoryRefreshing/);
+  assert.match(workspace, /Scanning folders on your Mac/);
+  assert.match(workspace, /Use Refresh inventory to rescan/);
+  assert.match(workspace, /first two folder levels/);
+  assert.match(workspace, /unless a project still references them/);
+  assert.match(workspace, /Git repositories in the first two folder levels/);
+  assert.equal(workspace.includes("<th>Branch</th>"), false);
   assert.match(workspace, /Cached inventory timestamp/);
   assert.match(workspace, /broken scope/);
   assert.match(workspace, /Root reference/);
@@ -260,6 +267,8 @@ test("shell encodes reduced motion, skip link, and loading states", async () => 
   const page = await readFile(resolve(root, "src/app/PlaceholderPage.tsx"), "utf8");
   const shell = await readFile(resolve(root, "src/app/Shell.tsx"), "utf8");
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /\.spinner/);
+  assert.match(css, /section-hint/);
   assert.match(css, /select \{[\s\S]*appearance:\s*none/);
   assert.match(css, /padding:\s*10px 40px 10px 12px/);
   assert.match(css, /background-position:\s*right 12px center/);
@@ -271,6 +280,13 @@ test("shell encodes reduced motion, skip link, and loading states", async () => 
   assert.match(css, /\.modal-backdrop/);
   assert.match(css, /\.page-header/);
   assert.match(css, /\.btn-primary/);
+  assert.match(css, /\.main:focus,\n\.main:focus-visible,\n\.interaction-card:focus,\n\.interaction-card:focus-visible \{\n  outline: none;/);
+  assert.equal(css.includes(".main:focus-visible,\n.icon-button:focus-visible"), false);
+  const navScroll = await readFile(resolve(root, "src/app/navigationScroll.ts"), "utf8");
+  assert.match(navScroll, /scrollAppPageToTop/);
+  assert.match(navScroll, /isLoadedAgentSessionPath/);
+  assert.match(shell, /scrollAppPageToTop/);
+  assert.match(shell, /useLayoutEffect/);
   assert.match(shell, /Skip to content/);
   assert.match(shell, /Mac connected/);
   assert.match(shell, /Worker online/);
@@ -350,6 +366,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
 test("conversation layout uses transcript, queue, and real catalogue pickers", async () => {
   const session = await readSessionSources();
   const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
+  assert.match(session, /stickToBottomRef\.current = true/);
   assert.match(session, /conversation-shell/);
   assert.match(session, /Prompt queue/);
   assert.match(session, /Queue persists if you close this page/);

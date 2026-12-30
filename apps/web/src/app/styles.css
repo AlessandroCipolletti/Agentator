@@ -370,11 +370,16 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
-.interaction-card:focus-visible,
-.main:focus-visible,
 .icon-button:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+
+.main:focus,
+.main:focus-visible,
+.interaction-card:focus,
+.interaction-card:focus-visible {
+  outline: none;
 }
 
 .page-header,
@@ -1458,6 +1463,44 @@ a.btn-secondary svg,
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+.section-hint {
+  margin: 4px 0 0;
+  max-width: 42rem;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.inventory-refresh-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.inventory-table-busy {
+  opacity: 0.72;
+  transition: opacity 0.2s ease;
+}
+
+@keyframes spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  animation: spinner-turn 0.85s linear infinite;
 }
 
 .folder-root {
