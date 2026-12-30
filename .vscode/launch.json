@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "node-terminal",
+      "request": "launch",
+      "name": "Local server",
+      "command": "pnpm dev:server",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "node-terminal",
+      "request": "launch",
+      "name": "Local worker",
+      "command": "pnpm worker:start",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "node-terminal",
+      "request": "launch",
+      "name": "UI",
+      "command": "pnpm dev:web",
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Local server, worker, and UI",
+      "configurations": ["Local server", "Local worker", "UI"],
+      "stopAll": true
+    }
+  ]
+}
