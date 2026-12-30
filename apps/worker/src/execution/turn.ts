@@ -15,7 +15,17 @@ import {
 import { applyGitPermissionDecision, beginGitGuard, finishGitGuard, type GitGuard } from "../git/index.js";
 import { resolveInsideRoot } from "../security/paths.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } from "./attachments.js";
-import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPlans, writeNativePlanContent, type PlanArtifactRef } from "../workspace/plans.js";
+import {
+  capturePlanArtifact,
+  ensureProjectPlansDirectory,
+  preparePlanPreview,
+  resolvePlanFileName,
+  resolvePlanFolder,
+  snapshotPlans,
+  stagePlanArtifactForGit,
+  writeNativePlanContent,
+  type PlanArtifactRef,
+} from "../workspace/plans.js";
 import { classifyFailure } from "../retry/classify.js";
 
 export type ProductionTurnResult = {
@@ -55,6 +65,8 @@ export async function runProductionTurn(options: {
   }
   let model: string;
   let mode: NativeMode;
+  let speed = "standard";
+  let effort: string | null = null;
   let identityRef = AUTH_IDENTITY_REF;
   let profileSecret: string | null = null;
   try {
@@ -67,6 +79,8 @@ export async function runProductionTurn(options: {
     });
     model = choice.model;
     mode = choice.mode;
+    speed = choice.speed;
+    effort = choice.effort;
     const stats = options.journal.sessionDispatchStats(sessionId);
     const budget = options.journal.loadBudget();
     const sessionAlias = typeof options.payload.sessionProfileAlias === "string" && options.payload.sessionProfileAlias !== ""
@@ -170,6 +184,10 @@ export async function runProductionTurn(options: {
         repos: [],
       });
     }
+    const planFolder = mode === "plan" ? resolvePlanFolder(options.payload) : null;
+    if (mode === "plan" && planFolder !== null) {
+      ensureProjectPlansDirectory(scope.cwd, planFolder);
+    }
     const planBefore = mode === "plan" ? snapshotPlans(options.workspaceRoot, scope.cwd) : null;
     const probe = await adapter.probe("default");
     if (!probe.available) {
@@ -187,6 +205,8 @@ export async function runProductionTurn(options: {
         scope,
         mode,
         model,
+        speed,
+        effort,
       );
     } else {
       native = await adapter.createSession({
@@ -194,6 +214,8 @@ export async function runProductionTurn(options: {
         scope,
         model,
         mode,
+        speed,
+        effort,
         credentialRef: identityRef,
       });
     }
@@ -295,6 +317,7 @@ export async function runProductionTurn(options: {
             rootId: snapshot.kind === "global" ? "workspace" : snapshot.primaryRootId,
             sessionId,
             nativePlanContent: adapter.planContentFor(sessionId),
+            planFileHint: adapter.planFileHintFor(sessionId),
             planFolder: resolvePlanFolder(options.payload),
           });
         }
@@ -385,10 +408,15 @@ export async function runProductionTurn(options: {
     }
     let artifact: PlanArtifactRef | null = null;
     if (mode === "plan" && planBefore) {
-      const planFolder = resolvePlanFolder(options.payload);
+      const activePlanFolder = planFolder ?? resolvePlanFolder(options.payload);
+      const planFileName = resolvePlanFileName({
+        planName: adapter.planFileHintFor(sessionId),
+        sessionId,
+      });
       const nativePlan = adapter.planContentFor(sessionId);
       if (nativePlan && nativePlan.trim() !== "") {
-        writeNativePlanContent(scope.cwd, nativePlan, `native-${sessionId.slice(0, 8)}.plan.md`, planFolder);
+        const stored = writeNativePlanContent(scope.cwd, nativePlan, planFileName, activePlanFolder);
+        stagePlanArtifactForGit({ workspaceRoot: options.workspaceRoot, storedPath: stored });
       }
       try {
         artifact = capturePlanArtifact({
@@ -396,7 +424,7 @@ export async function runProductionTurn(options: {
           cwd: scope.cwd,
           before: planBefore,
           rootId: snapshot.kind === "global" ? "workspace" : snapshot.primaryRootId,
-          planFolder,
+          planFolder: activePlanFolder,
         });
       } catch (error) {
         if (outcome.status === "succeeded") {
@@ -486,6 +514,7 @@ function enrichPlanReviewSchema(options: {
   rootId: string;
   sessionId: string;
   nativePlanContent?: string | null;
+  planFileHint?: string | null;
   planFolder?: string;
 }): Record<string, unknown> {
   const nativePlan = typeof options.nativePlanContent === "string" ? options.nativePlanContent : "";
@@ -494,14 +523,25 @@ function enrichPlanReviewSchema(options: {
   if (planContent.trim() === "") {
     return options.schema;
   }
+  const schemaPlanName = typeof options.schema.planName === "string" ? options.schema.planName : null;
+  const schemaTitle = typeof options.schema.title === "string" ? options.schema.title : null;
+  const planFileName = resolvePlanFileName({
+    planName: options.planFileHint ?? schemaPlanName,
+    title: schemaTitle,
+    sessionId: options.sessionId,
+  });
   try {
     const prepared = preparePlanPreview({
       workspaceRoot: options.workspaceRoot,
       cwd: options.cwd,
       rootId: options.rootId,
       planContent,
-      planName: `native-${options.sessionId.slice(0, 8)}.plan.md`,
+      planName: planFileName,
       planFolder: options.planFolder,
+    });
+    stagePlanArtifactForGit({
+      workspaceRoot: options.workspaceRoot,
+      storedPath: resolveInsideRoot(options.workspaceRoot, prepared.artifact.relativePath),
     });
     return {
       ...options.schema,

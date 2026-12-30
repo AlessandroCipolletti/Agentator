@@ -218,6 +218,10 @@ async function publishWorkflow(owner, name, blocks) {
     csrf: owner.csrf,
   });
   assert.equal(created.response.status, 200, JSON.stringify(created.payload));
+  if ((created.payload.data.currentVersion ?? 0) > 0) {
+    createdWorkflows.push(created.payload.data);
+    return created.payload.data;
+  }
   const published = await api(`/api/v1/workflows/${created.payload.data.id}`, {
     method: "PATCH",
     body: { expectedRevision: created.payload.data.revision, publish: true },

@@ -130,7 +130,10 @@ $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
     $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    return $workflows->patch($created['id'], ['expectedRevision' => 1, 'publish' => true, 'draft' => $program]);
+    if ((int) ($created['currentVersion'] ?? 0) > 0) {
+        return $created;
+    }
+    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {

@@ -14,7 +14,15 @@ import { attachmentRefsFromPayload, rootsFromPayload, validateAttachmentRefs } f
 import { INVENTORY_MAX_DEPTH, scanWorkspace, stableFolderId } from "../dist/workspace/inventory.js";
 import { revalidateScope, validateWorkspaceCommand } from "../dist/workspace/commands.js";
 import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
-import { capturePlanArtifact, preparePlanPreview, resolvePlanFolder, snapshotPlans, writeNativePlanContent } from "../dist/workspace/plans.js";
+import {
+  capturePlanArtifact,
+  preparePlanPreview,
+  resolvePlanFileName,
+  resolvePlanFolder,
+  snapshotPlans,
+  stagePlanArtifactForGit,
+  writeNativePlanContent,
+} from "../dist/workspace/plans.js";
 import { pinnedCatalogue, validateLocalSelection } from "../dist/provider/catalogue.js";
 import { resolveScopedPath } from "../dist/workspace/scope.js";
 import { parseScopeSnapshot, resolveSessionScope } from "../dist/provider/scope-guard.js";
@@ -378,13 +386,15 @@ test("fixture adapter is deterministic and test-only", async () => {
 
 test("verified catalogue rejects unknown models, fast speed, and stale revisions", () => {
   const catalogue = pinnedCatalogue();
-  assert.deepEqual(catalogue.models.map((item) => item.id), ["grok-4.7", "grok-4.6"]);
+  assert.deepEqual(catalogue.models.map((item) => item.id), ["grok-4.7", "grok-4.6", "composer-2.5"]);
   assert.equal(catalogue.defaultModel, "grok-4.7");
   assert.equal(catalogue.providerVersion, "2.0.21");
-  assert.equal(catalogue.speedExposed, false);
+  assert.equal(catalogue.speedExposed, true);
   assert.equal(validateLocalSelection({ model: "grok-4.6", mode: "plan" }).mode, "plan");
+  assert.equal(validateLocalSelection({ model: "composer-2.5", mode: "agent", speed: "fast" }).model, "composer-2.5");
+  assert.equal(validateLocalSelection({ model: "grok-4.7", mode: "agent", speed: "fast", effort: "high" }).effort, "high");
   assert.throws(() => validateLocalSelection({ model: "claude-opus-5", mode: "agent" }), /unsupported_capability/);
-  assert.throws(() => validateLocalSelection({ model: "grok-4.7", mode: "agent", speed: "fast" }), /unsupported_capability/);
+  assert.throws(() => validateLocalSelection({ model: "composer-2.5", mode: "agent", effort: "high" }), /unsupported_capability/);
   assert.throws(() => validateLocalSelection({ model: "grok-4.7", mode: "ask" }), /unsupported_capability/);
   assert.throws(() => validateLocalSelection({ model: "grok-4.7", catalogueRevision: 99 }), /stale_catalogue/);
   assert.throws(() => validateLocalSelection({ model: "fixture", mode: "agent" }), /unsupported_capability/);
@@ -481,6 +491,24 @@ test("plan artifacts are copied into a workspace-qualified path", () => {
     if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
     else process.env.AGENTATOR_PLAN_HOME = previous;
   }
+});
+
+test("plan file names prefer native plan title hints", () => {
+  assert.equal(resolvePlanFileName({ planName: "Checkout flow", sessionId: "abcdef01-0000-0000-0000-000000000000" }), "Checkout-flow.plan.md");
+  assert.equal(resolvePlanFileName({ title: "API redesign.plan.md", sessionId: "abcdef01-0000-0000-0000-000000000000" }), "API-redesign.plan.md");
+  assert.equal(resolvePlanFileName({ sessionId: "abcdef01-0000-0000-0000-000000000000" }), "native-abcdef01.plan.md");
+});
+
+test("written project plans can be git-staged under plans/", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-git-"));
+  const cwd = join(root, "RepoA");
+  mkdirSync(cwd);
+  spawnSync("git", ["init"], { cwd, encoding: "utf8" });
+  const path = writeNativePlanContent(cwd, "# Plan body", "feature-x.plan.md", "My Project");
+  assert.equal(stagePlanArtifactForGit({ workspaceRoot: root, storedPath: path }), true);
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" }).stdout ?? "";
+  assert.match(status, /plans\/My Project\/feature-x\.plan\.md/);
+  assert.match(status, /^A/m);
 });
 
 test("native plan content is written to a bounded workspace file", () => {

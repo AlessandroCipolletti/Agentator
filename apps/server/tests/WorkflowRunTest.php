@@ -92,7 +92,10 @@ $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
     $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    return $workflows->patch($created['id'], ['expectedRevision' => 1, 'publish' => true, 'draft' => $program]);
+    if ((int) ($created['currentVersion'] ?? 0) > 0) {
+        return $created;
+    }
+    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
 };
 
 $sequenceProgram = [
@@ -557,7 +560,7 @@ try {
 }
 expect($stalePause, 'stale expectedRevision on pause is a conflict');
 
-$unpublished = $workflows->create(['name' => 'WFRUN unpublished ' . $suffix, 'draft' => $sequenceProgram]);
+$unpublished = $workflows->create(['name' => 'WFRUN unpublished ' . $suffix]);
 $unpublishedStart = false;
 $unpublishedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run unpublished ' . $suffix]);
 $unpublishedInput = $startInput($unpublishedSession, $unpublished, 'unpublished', 'unpublished-' . $suffix);

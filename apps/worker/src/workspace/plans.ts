@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { gitExecAllowFail } from "../git/exec.js";
+import { resolveGitIdentity } from "../git/identity.js";
+import { assertSafeGitArgs, isPrivateCommitPath } from "../git/policy.js";
 import { canonicalizeExisting, displayRelative, isInsideRoot, resolveInsideRoot } from "../security/paths.js";
 
 export type PlanArtifactRef = {
@@ -137,6 +140,42 @@ function plansDirectory(cwd: string, folder?: string): string {
   return join(cwd, "plans");
 }
 
+/** Ensures `plans/<project>/` exists under the session cwd before Plan mode writes. */
+export function ensureProjectPlansDirectory(cwd: string, folder?: string): string {
+  const dir = plansDirectory(cwd, folder);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+/**
+ * Builds `plans/<project>/<name>.plan.md` file basename from native hints.
+ */
+export function resolvePlanFileName(hints: {
+  planName?: string | null;
+  title?: string | null;
+  sessionId?: string;
+}): string {
+  const candidates = [hints.planName, hints.title];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (trimmed === "") continue;
+    const base = trimmed
+      .replace(/\.plan\.md$/i, "")
+      .trim()
+      .replace(/[^A-Za-z0-9._ -]/g, "-")
+      .replace(/\s+/g, " ")
+      .replace(/^[. ]+|[. ]+$/g, "");
+    if (base === "") continue;
+    const slug = base.replace(/\s+/g, "-");
+    return safePlanName(`${slug.slice(0, 100)}.plan.md`);
+  }
+  const suffix = typeof hints.sessionId === "string" && hints.sessionId.length >= 8
+    ? hints.sessionId.slice(0, 8)
+    : "plan";
+  return safePlanName(`native-${suffix}.plan.md`);
+}
+
 export function preparePlanPreview(options: {
   workspaceRoot: string;
   cwd: string;
@@ -205,6 +244,35 @@ export function writeNativePlanContent(cwd: string, content: string, name = "nat
   const path = join(plansDir, safePlanName(name));
   writeFileSync(path, body, { mode: 0o600 });
   return path;
+}
+
+/** Stages a plan file so `git status` shows it ready to commit (does not commit). */
+export function stagePlanArtifactForGit(options: { workspaceRoot: string; storedPath: string }): boolean {
+  let canonical: string;
+  try {
+    canonical = canonicalizeExisting(options.storedPath);
+  } catch {
+    return false;
+  }
+  let probe = canonical;
+  let identity = resolveGitIdentity(probe);
+  while (!identity) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+    identity = resolveGitIdentity(probe);
+  }
+  if (!identity) return false;
+  const repoRelative = displayRelative(identity.workTree, canonical);
+  const underPlans = repoRelative.startsWith("plans/") || repoRelative.includes("/plans/");
+  if (!underPlans || !repoRelative.endsWith(".plan.md")) return false;
+  if (isPrivateCommitPath(repoRelative)) return false;
+  try {
+    assertSafeGitArgs(["add", "--", repoRelative]);
+    return gitExecAllowFail(identity.workTree, ["add", "--", repoRelative]).ok;
+  } catch {
+    return false;
+  }
 }
 
 export function capturePlanArtifact(options: {

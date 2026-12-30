@@ -96,7 +96,10 @@ $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
     $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    return $workflows->patch($created['id'], ['expectedRevision' => 1, 'publish' => true, 'draft' => $program]);
+    if ((int) ($created['currentVersion'] ?? 0) > 0) {
+        return $created;
+    }
+    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {
@@ -988,7 +991,8 @@ $publishHttp = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
     'expectedRevision' => 1,
     'publish' => true,
 ], JSON_UNESCAPED_SLASHES));
-expect($publishHttp->status === 200 && (int) ($publishHttp->payload['data']['currentVersion'] ?? 0) === 1, 'A13 custom workflow publishes independently');
+expect($createHttp->status === 200 && (int) ($createHttp->payload['data']['currentVersion'] ?? 0) === 1, 'A13 custom workflow is active after create');
+expect($publishHttp->status === 200 && (int) ($publishHttp->payload['data']['currentVersion'] ?? 0) === 2, 'A13 custom workflow publishes independently');
 $publishV2 = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
     'Origin' => $origin,
@@ -1007,7 +1011,7 @@ $publishV2 = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
         ],
     ],
 ], JSON_UNESCAPED_SLASHES));
-expect($publishV2->status === 200 && (int) ($publishV2->payload['data']['currentVersion'] ?? 0) === 2, 'A13 custom workflow is independently versioned');
+expect($publishV2->status === 200 && (int) ($publishV2->payload['data']['currentVersion'] ?? 0) === 3, 'A13 custom workflow is independently versioned');
 $listHttp = $app->handle('GET', '/api/v1/workflows', [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
     'Origin' => $origin,
