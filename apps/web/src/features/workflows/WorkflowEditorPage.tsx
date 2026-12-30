@@ -4,7 +4,6 @@ import {
   WORKFLOW_MAX_DESCRIPTION,
   WORKFLOW_MAX_INPUTS,
   WORKFLOW_MAX_NAME,
-  countWorkflowBlocks,
   validateWorkflowProgram,
   type CapabilityCatalogue,
   type WorkflowDefinition,
@@ -72,7 +71,7 @@ export function WorkflowEditorPage() {
 
   function confirmLeave() {
     if (!dirtyRef.current) return true;
-    return window.confirm("Discard unsaved draft changes?");
+    return window.confirm("Discard unsaved changes?");
   }
 
   const draft = useMemo(() => programWithMeta(program, name, description), [program, name, description]);
@@ -80,17 +79,14 @@ export function WorkflowEditorPage() {
     () => ({
       modes: catalogue?.modes.map((item) => item.id),
       models: catalogue?.models.map((item) => item.id),
-      speedExposed: catalogue?.speedExposed ?? false,
-      effortExposed: catalogue?.effortExposed ?? false,
+      speedExposed: catalogue?.speedExposed ?? true,
+      effortExposed: catalogue?.effortExposed ?? true,
     }),
     [catalogue],
   );
   const validation = useMemo(() => validateWorkflowProgram(draft, catalogueOptions), [draft, catalogueOptions]);
   const publishValidation = useMemo(() => validateWorkflowProgram(draft, { ...catalogueOptions, publish: true }), [draft, catalogueOptions]);
   const displayErrors = serverErrors.length > 0 ? serverErrors : validation.errors;
-  const draftBlockCount = countWorkflowBlocks(program.blocks);
-  const draftInputCount = Array.isArray(program.inputs) ? program.inputs.length : 0;
-
   async function load(id: string) {
     const loaded = await fetchWorkflow(id);
     setDefinition(loaded);
@@ -157,7 +153,7 @@ export function WorkflowEditorPage() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  async function save(publish = false) {
+  async function save() {
     if (!definition || saving) return;
     setSaving(true);
     try {
@@ -166,10 +162,10 @@ export function WorkflowEditorPage() {
         name: name.trim(),
         description: description.trim() === "" ? null : description.trim(),
         draft: cleanProgram(draft),
-        publish,
+        publish: true,
       });
       setDefinition(updated);
-      setNotice(publish ? `Published version ${updated.currentVersion}.` : "Draft saved.");
+      setNotice("Saved.");
       setError(null);
       setServerErrors([]);
       await load(updated.id);
@@ -237,7 +233,8 @@ export function WorkflowEditorPage() {
         <div>
           <h1>{definition.name}</h1>
           <p className="workspace-subtitle">
-            {description.trim() === "" ? "User-created workflow" : description} · {dirty ? "Draft changes" : "Draft saved"}
+            {description.trim() === "" ? "User-created workflow" : description}
+            {dirty ? " · Unsaved changes" : ""}
           </p>
         </div>
         <div className="row">
@@ -259,17 +256,13 @@ export function WorkflowEditorPage() {
           >
             History
           </Link>
-          <button type="button" className="btn-primary" onClick={() => void save(false)} disabled={saving || busy}>
-            Save draft
-          </button>
-          <button type="button" onClick={() => void save(true)} disabled={saving || busy || !publishValidation.ok}>
-            Publish
+          <button type="button" className="btn-primary" onClick={() => void save()} disabled={saving || busy || !publishValidation.ok}>
+            Save
           </button>
         </div>
       </header>
       <p>
-        Revision {definition.revision} · published version {definition.currentVersion} · {definition.enabled ? "enabled" : "disabled"} ·{" "}
-        {definition.archived ? "archived" : "active"}
+        Version {definition.currentVersion} · {definition.enabled ? "enabled" : "disabled"} · {definition.archived ? "archived" : "active"}
       </p>
       {error ? (
         <div className="banner banner-error" role="alert">
@@ -335,13 +328,9 @@ export function WorkflowEditorPage() {
           setProgram({ ...program, blocks });
         }}
       />
-      <p>
-        Draft summary: {draftBlockCount} blocks, {draftInputCount} inputs.{" "}
-        {publishValidation.ok ? "Ready to publish." : "Publish is blocked until validation errors are fixed."}
-      </p>
       {displayErrors.length > 0 ? (
         <div className="banner banner-error" role="alert">
-          <p>Draft validation</p>
+          <p>Validation</p>
           <ul>
             {displayErrors.map((issue) => (
               <li key={`${issue.path}:${issue.code}:${issue.message}`}>
@@ -352,29 +341,7 @@ export function WorkflowEditorPage() {
             ))}
           </ul>
         </div>
-      ) : (
-        <p>Draft structure is valid.</p>
-      )}
-      <p>
-        Preview and history open on their own screens. Preview uses the saved draft. Unknown loop totals stay unknown.{" "}
-        <Link
-          to={`/workflows/${definition.id}/preview`}
-          onClick={(event) => {
-            if (!confirmLeave()) event.preventDefault();
-          }}
-        >
-          Open preview
-        </Link>
-        {" · "}
-        <Link
-          to={`/workflows/${definition.id}/history`}
-          onClick={(event) => {
-            if (!confirmLeave()) event.preventDefault();
-          }}
-        >
-          Open history
-        </Link>
-      </p>
+      ) : null}
       <details className="workflow-settings">
         <summary>More actions</summary>
         <div className="row">
@@ -405,7 +372,7 @@ export function WorkflowEditorPage() {
               disabled={busy || saving}
               onClick={() => {
                 if (busy || saving) return;
-                if (!window.confirm("Delete this unused draft? This cannot be undone.")) return;
+                if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
                 setBusy(true);
                 void deleteWorkflow(definition.id)
                   .then(() => navigate("/workflows"))
@@ -413,45 +380,44 @@ export function WorkflowEditorPage() {
                   .finally(() => setBusy(false));
               }}
             >
-              Delete unused draft
+              Delete
             </button>
-          ) : (
-            <p>Published workflows are archived instead of deleted so historical versions stay available.</p>
-          )}
+          ) : null}
         </div>
       </details>
-      <details>
+      <details className="workflow-settings workflow-json">
         <summary>Advanced JSON</summary>
-        <label>
-          Draft JSON
-          <textarea
-            value={jsonText}
-            onChange={(event) => {
-              jsonDirtyRef.current = true;
-              dirtyRef.current = true;
-              setDirty(true);
-              setJsonText(event.target.value);
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          onClick={() => {
-            try {
-              const parsed: unknown = JSON.parse(jsonText);
-              const next = asProgram(parsed, name);
-              markDirty();
-              setProgram(next);
-              if (typeof next.name === "string") setName(next.name);
-              if (typeof next.description === "string") setDescription(next.description);
-              setError(null);
-            } catch {
-              setError("Draft JSON could not be parsed.");
-            }
+        <textarea
+          className="workflow-json-editor"
+          value={jsonText}
+          spellCheck={false}
+          onChange={(event) => {
+            jsonDirtyRef.current = true;
+            dirtyRef.current = true;
+            setDirty(true);
+            setJsonText(event.target.value);
           }}
-        >
-          Apply JSON to draft
-        </button>
+        />
+        <div className="row">
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                const parsed: unknown = JSON.parse(jsonText);
+                const next = asProgram(parsed, name);
+                markDirty();
+                setProgram(next);
+                if (typeof next.name === "string") setName(next.name);
+                if (typeof next.description === "string") setDescription(next.description);
+                setError(null);
+              } catch {
+                setError("JSON could not be parsed.");
+              }
+            }}
+          >
+            Apply JSON
+          </button>
+        </div>
       </details>
       <div className="row">
         <button
@@ -461,13 +427,13 @@ export function WorkflowEditorPage() {
               .then((exported) => {
                 jsonDirtyRef.current = true;
                 setJsonText(JSON.stringify(exported.program, null, 2));
-                downloadJson(`${definition.name || "workflow"}-draft.json`, exported.program);
-                setNotice("Exported the current draft.");
+                downloadJson(`${definition.name || "workflow"}.json`, exported.program);
+                setNotice("Exported the current workflow.");
               })
               .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
           }}
         >
-          Export draft
+          Export
         </button>
         {definition.currentVersion > 0 ? (
           <>
@@ -499,7 +465,6 @@ export function WorkflowEditorPage() {
           </>
         ) : null}
       </div>
-      <p>Published executable workflows can start from the composer. Nested loop and condition controls are available in the builder.</p>
     </section>
   );
 }
@@ -508,7 +473,6 @@ function InputsEditor({ inputs, onChange }: { inputs: WorkflowInput[]; onChange:
   return (
     <section>
       <h2>Inputs</h2>
-      <p>Declared inputs appear in the composer parameter form. Defaults are shown when the workflow is selected.</p>
       {inputs.map((input, index) => (
         <fieldset key={`${input.name}-${index}`} className="workflow-fieldset">
           <legend>Input {index + 1}</legend>

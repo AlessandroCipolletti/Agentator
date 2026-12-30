@@ -59,8 +59,8 @@ export function WorkflowPreviewPage() {
     () => ({
       modes: catalogue?.modes.map((item) => item.id),
       models: catalogue?.models.map((item) => item.id),
-      speedExposed: catalogue?.speedExposed ?? false,
-      effortExposed: catalogue?.effortExposed ?? false,
+      speedExposed: catalogue?.speedExposed ?? true,
+      effortExposed: catalogue?.effortExposed ?? true,
     }),
     [catalogue],
   );

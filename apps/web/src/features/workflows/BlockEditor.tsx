@@ -239,7 +239,6 @@ export function ConditionField({
   return (
     <fieldset className="workflow-fieldset">
       <legend>Condition</legend>
-      <p>Conditions must be boolean. Nest modulo or length inside a comparison when needed.</p>
       <label>
         Every N completed iterations
         <input
@@ -257,7 +256,6 @@ export function ConditionField({
           }}
         />
       </label>
-      <p>Every-N writes completedIterations % N == 0. Place this check after the successful blocks of the current item.</p>
       <label>
         Operator
         <select
@@ -312,6 +310,27 @@ export function ConditionField({
   );
 }
 
+function modelRecord(catalogue: CapabilityCatalogue | null, modelId: string) {
+  return catalogue?.models.find((item) => item.id === modelId) ?? null;
+}
+
+function modelLabel(id: string): string {
+  if (id === "composer-2.5") return "Composer 2.5";
+  if (id === "grok-4.7") return "Grok 4.7";
+  if (id === "grok-4.6") return "Grok 4.6";
+  return id;
+}
+
+function effortLabel(id: string): string {
+  if (id === "xhigh") return "Extra high";
+  if (id === "high") return "High";
+  if (id === "medium") return "Medium";
+  if (id === "low") return "Low";
+  return id;
+}
+
+const FALLBACK_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"];
+
 export function PromptForm({
   block,
   variables,
@@ -323,66 +342,92 @@ export function PromptForm({
   catalogue: CapabilityCatalogue | null;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
-  const advertisedModes = catalogue?.modes.map((item) => item.id) ?? [];
-  const advertisedModels = catalogue?.models.map((item) => item.id) ?? [];
-  const currentMode = typeof block.nativeMode === "string" ? block.nativeMode : "inherit";
-  const currentModel = typeof block.model === "string" ? block.model : "inherit";
-  const modes = ["inherit", ...advertisedModes];
+  const advertisedModes = catalogue?.modes.map((item) => item.id) ?? ["agent", "plan"];
+  const advertisedModels = catalogue?.models?.length ? catalogue.models.map((item) => item.id) : FALLBACK_MODELS;
+  const currentMode = block.nativeMode === "plan" ? "plan" : "agent";
+  const currentModel = typeof block.model === "string" && block.model !== "" && block.model !== "inherit" ? block.model : (catalogue?.defaultModel ?? advertisedModels[0] ?? "grok-4.7");
+  const selectedModel = modelRecord(catalogue, currentModel);
+  const speeds = selectedModel?.speeds?.length ? selectedModel.speeds : ["standard", "fast"];
+  const efforts = selectedModel?.efforts ?? (currentModel === "composer-2.5" ? [] : ["low", "medium", "high", "xhigh"]);
+  const speedExposed = catalogue?.speedExposed ?? true;
+  const effortExposed = catalogue?.effortExposed ?? true;
+  const currentSpeed = typeof block.speed === "string" && block.speed !== "" && block.speed !== "inherit" ? block.speed : (catalogue?.defaultSpeed ?? "standard");
+  const currentEffort = typeof block.effort === "string" && block.effort !== "" && block.effort !== "inherit" ? block.effort : "";
   const attachments = Array.isArray(block.attachments) ? block.attachments : block.attachments ? [block.attachments] : [];
-  const artifacts = Array.isArray(block.expectedArtifacts) ? block.expectedArtifacts.filter((item): item is string => typeof item === "string") : [];
-  const retry = block.retryPolicy && typeof block.retryPolicy === "object" ? (block.retryPolicy as { maxAttempts?: number }) : { maxAttempts: 0 };
   return (
-    <div className="stack">
-      <p>This prompt stays in the current session. It cannot change credential or project scope, spawn another agent, or combine later blocks into one prompt.</p>
+    <div className="stack workflow-prompt-form">
       <label>
-        Native agent mode
-        <select value={currentMode} onChange={(event) => onChange({ nativeMode: event.target.value })}>
-          {modes.map((mode) => (
+        Mode
+        <select value={currentMode} onChange={(event) => onChange({ nativeMode: event.target.value === "plan" ? "plan" : "agent" })}>
+          {advertisedModes.map((mode) => (
             <option key={mode} value={mode}>
-              {mode}
+              {mode === "plan" ? "Plan" : "Agent"}
             </option>
           ))}
-          {currentMode !== "inherit" && !advertisedModes.includes(currentMode) ? (
-            <option value={currentMode} disabled>
-              {currentMode} (unsupported)
-            </option>
-          ) : null}
         </select>
       </label>
-      {currentMode !== "inherit" && advertisedModes.length > 0 && !advertisedModes.includes(currentMode) ? (
-        <p className="banner banner-error" role="alert">
-          Native mode {currentMode} is not currently advertised. Choose inherit or an advertised mode. The stored value is not substituted.
-        </p>
-      ) : null}
       <label>
-        Model override
+        Model
         <select
           value={currentModel}
-          onChange={(event) => onChange({ model: event.target.value === "inherit" ? undefined : event.target.value })}
+          onChange={(event) => {
+            const nextModel = event.target.value;
+            const next = modelRecord(catalogue, nextModel);
+            onChange({
+              model: nextModel,
+              speed: next?.speeds?.includes(currentSpeed) ? currentSpeed : (next?.speeds?.[0] ?? "standard"),
+              effort: next?.efforts?.includes(currentEffort) ? currentEffort : undefined,
+            });
+          }}
         >
-          <option value="inherit">Inherit session model</option>
           {advertisedModels.map((model) => (
             <option key={model} value={model}>
-              {model}
+              {modelLabel(model)}
             </option>
           ))}
-          {currentModel !== "inherit" && !advertisedModels.includes(currentModel) ? (
+          {currentModel && !advertisedModels.includes(currentModel) ? (
             <option value={currentModel} disabled>
-              {currentModel} (unsupported)
+              {modelLabel(currentModel)}
             </option>
           ) : null}
         </select>
       </label>
-      <p>Override is explicit. Inherit keeps the session model. Speed and effort stay inherited. The installed runtime does not expose those overrides.</p>
+      {speedExposed ? (
+        <label>
+          Speed
+          <select value={speeds.includes(currentSpeed) ? currentSpeed : speeds[0]} onChange={(event) => onChange({ speed: event.target.value })}>
+            {speeds.map((speed) => (
+              <option key={speed} value={speed}>
+                {speed === "fast" ? "Fast" : "Standard"}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {effortExposed && efforts.length > 0 ? (
+        <label>
+          Effort
+          <select
+            value={efforts.includes(currentEffort) ? currentEffort : ""}
+            onChange={(event) => onChange({ effort: event.target.value === "" ? undefined : event.target.value })}
+          >
+            <option value="">Default</option>
+            {efforts.map((effort) => (
+              <option key={effort} value={effort}>
+                {effortLabel(effort)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <label>
-        Prompt template
+        Prompt
         <textarea
           value={typeof block.template === "string" ? block.template : ""}
           maxLength={16000}
           onChange={(event) => onChange({ template: event.target.value })}
         />
       </label>
-      <p>In-scope variables: {variables.join(", ")}</p>
       <label>
         Insert variable
         <select
@@ -413,7 +458,7 @@ export function PromptForm({
       {attachments.map((attachment, index) => (
         <div key={`attachment-${index}`} className="stack">
           <ExprField
-            label={`Attachment expression ${index + 1}`}
+            label={`Attachment ${index + 1}`}
             value={attachment}
             variables={variables}
             onChange={(next) => onChange({ attachments: attachments.map((item, itemIndex) => (itemIndex === index ? next : item)) })}
@@ -422,124 +467,13 @@ export function PromptForm({
             type="button"
             onClick={() => onChange({ attachments: attachments.filter((_, itemIndex) => itemIndex !== index) })}
           >
-            Remove attachment expression
+            Remove attachment
           </button>
         </div>
       ))}
       <button type="button" onClick={() => onChange({ attachments: [...attachments, { var: "userAttachments" }] })}>
-        Add attachment expression
+        Add attachment
       </button>
-      <p>Attachments use root-qualified variable refs, not unverified filenames.</p>
-      <label>
-        On failure
-        <select
-          value={typeof retry.maxAttempts === "number" && retry.maxAttempts > 0 ? "retry" : "fail"}
-          onChange={(event) => onChange({ retryPolicy: { maxAttempts: event.target.value === "retry" ? Math.max(1, retry.maxAttempts ?? 1) : 0 } })}
-        >
-          <option value="fail">Fail the step</option>
-          <option value="retry">Retry the step</option>
-        </select>
-      </label>
-      <label>
-        Retry attempts
-        <input
-          type="number"
-          min={0}
-          max={5}
-          value={typeof retry.maxAttempts === "number" ? retry.maxAttempts : 0}
-          onChange={(event) => onChange({ retryPolicy: { maxAttempts: Number(event.target.value) } })}
-        />
-      </label>
-      <p>Retry stays 0 unless you set it. Unsafe ambiguous turns are not retried automatically.</p>
-      <label className="choice">
-        <input type="checkbox" checked={block.waitForUser !== false} onChange={(event) => onChange({ waitForUser: event.target.checked })} />
-        Wait for prompt completion
-      </label>
-      <p>Wait for the owner when a native interaction appears.</p>
-      <label>
-        Result variable
-        <input
-          value={typeof block.saveResultAs === "string" ? block.saveResultAs : ""}
-          onChange={(event) => onChange({ saveResultAs: event.target.value === "" ? undefined : event.target.value })}
-        />
-      </label>
-      <label>
-        Result type
-        <select value={block.resultType === "json" ? "json" : "text"} onChange={(event) => onChange({ resultType: event.target.value })}>
-          <option value="text">text</option>
-          <option value="json">json</option>
-        </select>
-      </label>
-      <p>Use JSON only when this workflow specifically requests a structured result.</p>
-      <label>
-        Expected artifacts
-        <input
-          value={artifacts.join(", ")}
-          onChange={(event) =>
-            onChange({
-              expectedArtifacts: event.target.value
-                .split(",")
-                .map((item) => item.trim())
-                .filter(Boolean),
-            })
-          }
-        />
-      </label>
-      <label>
-        Plan directory
-        <input
-          value={typeof block.planDirectory === "string" ? block.planDirectory : ""}
-          onChange={(event) => onChange({ planDirectory: event.target.value === "" ? undefined : event.target.value })}
-        />
-      </label>
-      <label>
-        Missing or changed attachment
-        <select
-          value={block.attachmentChangePolicy === "ask" || block.attachmentChangePolicy === "reread" ? block.attachmentChangePolicy : "fail"}
-          onChange={(event) => onChange({
-            attachmentChangePolicy: event.target.value === "ask" || event.target.value === "reread" ? event.target.value : "fail",
-          })}
-        >
-          <option value="fail">fail</option>
-          <option value="ask">ask</option>
-          <option value="reread">reread</option>
-        </select>
-      </label>
-      <p>Missing or changed files fail the run by default. Ask waits for the owner. Reread refreshes the same path and records the revision. Neither policy substitutes another file.</p>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={block.acceptanceRequired === true}
-          onChange={(event) => onChange({ acceptanceRequired: event.target.checked })}
-        />
-        Require acceptance of this prompt result
-      </label>
-      <label className="choice">
-        <input type="checkbox" checked={block.requirePlanReview === true} onChange={(event) => onChange({ requirePlanReview: event.target.checked })} />
-        Require native plan review before the next prompt
-      </label>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={block.requireApprovalBeforeNext === true}
-          onChange={(event) => onChange({ requireApprovalBeforeNext: event.target.checked })}
-        />
-        Require application approval before the next prompt
-      </label>
-      <label className="choice">
-        <input type="checkbox" checked={block.autoProgress === true} onChange={(event) => onChange({ autoProgress: event.target.checked })} />
-        Allow automatic progression after this prompt
-      </label>
-      <p>Automatic progression stays off unless you enable it. Native questions and permissions still wait for the owner.</p>
-      <label>
-        Timeout milliseconds
-        <input
-          type="number"
-          min={0}
-          value={typeof block.timeoutMs === "number" ? block.timeoutMs : ""}
-          onChange={(event) => onChange({ timeoutMs: event.target.value === "" ? undefined : Number(event.target.value) })}
-        />
-      </label>
     </div>
   );
 }

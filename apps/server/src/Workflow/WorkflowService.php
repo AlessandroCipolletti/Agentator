@@ -36,6 +36,7 @@ final class WorkflowService
         $description = $this->optionalText($input['description'] ?? null, self::MAX_DESCRIPTION);
         $draft = array_key_exists('draft', $input) ? $input['draft'] : WorkflowValidator::emptyDraft($name);
         $this->assertValid($draft, false);
+        $publishNow = WorkflowValidator::validate($draft, true, $this->catalogue)['ok'];
         $id = Ids::uuid();
         $this->pdo->beginTransaction();
         try {
@@ -43,15 +44,27 @@ final class WorkflowService
                 'INSERT INTO workflow_definitions
                  (id, name, description, current_version, enabled, archived_at, draft_json, revision, created_at, updated_at)
                  VALUES
-                 (:id, :name, :description, 0, 1, NULL, :draft_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                 (:id, :name, :description, :current_version, 1, NULL, :draft_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insert->execute([
                 'id' => $id,
                 'name' => $name,
                 'description' => $description,
+                'current_version' => $publishNow ? 1 : 0,
                 'draft_json' => $this->encode($draft),
             ]);
-            $this->changes->append('workflow', $id, 1, 'created');
+            if ($publishNow) {
+                $version = $this->pdo->prepare(
+                    'INSERT INTO workflow_versions (definition_id, version, schema_version, program_json, created_at)
+                     VALUES (:definition_id, 1, :schema_version, :program_json, UTC_TIMESTAMP())'
+                );
+                $version->execute([
+                    'definition_id' => $id,
+                    'schema_version' => (int) ($draft['schemaVersion'] ?? WorkflowValidator::SCHEMA_VERSION),
+                    'program_json' => $this->encode($draft),
+                ]);
+            }
+            $this->changes->append('workflow', $id, 1, $publishNow ? 'published' : 'created');
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -303,9 +316,11 @@ final class WorkflowService
         $program = $input['program'] ?? $input['draft'] ?? null;
         $this->assertValid($program, false);
         if (isset($input['definitionId']) && is_string($input['definitionId']) && $input['definitionId'] !== '') {
+            $publishCheck = WorkflowValidator::validate($program, true, $this->catalogue);
             return $this->patch($input['definitionId'], [
                 'expectedRevision' => $input['expectedRevision'] ?? null,
                 'draft' => $program,
+                'publish' => $publishCheck['ok'],
             ]);
         }
         $name = $this->requireName($input['name'] ?? ($program['name'] ?? null));

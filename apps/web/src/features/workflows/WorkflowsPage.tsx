@@ -38,7 +38,7 @@ function ImportPreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
 }
 
 function versionLabel(item: WorkflowDefinition): string {
-  return item.currentVersion > 0 ? `v${item.currentVersion}` : "Draft";
+  return item.currentVersion > 0 ? `v${item.currentVersion}` : "Unsaved";
 }
 
 function matchesQuery(item: WorkflowDefinition, query: string): boolean {
@@ -242,9 +242,17 @@ export function WorkflowsPage() {
         { name: name.trim(), description: description.trim() || undefined, draft },
         key,
       );
+      const active =
+        created.currentVersion > 0
+          ? created
+          : await patchWorkflow(created.id, {
+              expectedRevision: created.revision,
+              draft,
+              publish: true,
+            });
       createKeyRef.current = null;
       setCreateOpen(false);
-      navigate(`/workflows/${created.id}`);
+      navigate(`/workflows/${active.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Workflow could not be created.");
     } finally {
@@ -257,7 +265,7 @@ export function WorkflowsPage() {
     setReviewing(true);
     try {
       const parsed: unknown = JSON.parse(importText);
-      const report = await validateWorkflow({ program: parsed, publish: false });
+      const report = await validateWorkflow({ program: parsed, publish: true });
       const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
       setImportReview({
         program: parsed,
@@ -279,18 +287,26 @@ export function WorkflowsPage() {
 
   async function importDraft() {
     if (!importReview || !importReview.valid || writing) {
-      setError("Review the import and fix validation errors before writing a draft.");
+      setError("Review the import and fix validation errors before saving.");
       return;
     }
     setWriting(true);
     try {
       const created = await importWorkflow({ program: importReview.program });
+      const active =
+        created.currentVersion > 0
+          ? created
+          : await patchWorkflow(created.id, {
+              expectedRevision: created.revision,
+              draft: importReview.program,
+              publish: true,
+            });
       setImportText("");
       setImportReview(null);
       setImportOpen(false);
-      navigate(`/workflows/${created.id}`);
+      navigate(`/workflows/${active.id}`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Import writes a draft only and was rejected.");
+      setError(caught instanceof Error ? caught.message : "Import was rejected.");
     } finally {
       setWriting(false);
     }
@@ -315,7 +331,14 @@ export function WorkflowsPage() {
     setBusyId(item.id);
     try {
       const copy = await duplicateWorkflow(item.id);
-      navigate(`/workflows/${copy.id}`);
+      const active =
+        copy.currentVersion > 0
+          ? copy
+          : await patchWorkflow(copy.id, {
+              expectedRevision: copy.revision,
+              publish: true,
+            });
+      navigate(`/workflows/${active.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Duplicate failed.");
     } finally {
@@ -325,7 +348,7 @@ export function WorkflowsPage() {
 
   async function removeDraft(item: WorkflowDefinition) {
     if (busyId || item.currentVersion !== 0) return;
-    if (!window.confirm("Delete this unused draft? This cannot be undone.")) return;
+    if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
     setBusyId(item.id);
     try {
       await deleteWorkflow(item.id);
@@ -437,7 +460,7 @@ export function WorkflowsPage() {
                           </button>
                           {item.currentVersion === 0 ? (
                             <button type="button" disabled={busyId === item.id} onClick={() => void removeDraft(item)}>
-                              Delete unused draft
+                              Delete
                             </button>
                           ) : null}
                         </div>
@@ -454,7 +477,7 @@ export function WorkflowsPage() {
         <Info aria-hidden="true" />
         <p>Workflows are created and maintained by you. Each run stays in a single conversation.</p>
       </div>
-      <p className="muted-copy">Published executable workflows can start from the composer. Nested loop and condition controls are available in the builder.</p>
+      <p className="muted-copy">Saved workflows can start from the composer.</p>
 
       {createOpen ? (
         <div
@@ -588,7 +611,7 @@ export function WorkflowsPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p>Import validation passed. Writing a draft will not publish.</p>
+                  <p>Import validation passed.</p>
                 )}
                 {importReview.preview ? (
                   <div>
@@ -601,7 +624,7 @@ export function WorkflowsPage() {
                   </div>
                 ) : null}
                 <button type="button" onClick={() => void importDraft()} disabled={!importReview.valid || writing}>
-                  {writing ? "Writing draft…" : "Write reviewed draft"}
+                  {writing ? "Saving…" : "Save imported workflow"}
                 </button>
               </div>
               ) : null}

@@ -882,13 +882,14 @@ input[type="radio"] {
 
 .choice {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-height: var(--tap);
 }
 
 .choice input {
-  margin-top: 12px;
+  margin: 0;
+  flex: 0 0 auto;
 }
 
 .row {
@@ -1058,22 +1059,48 @@ textarea {
   font-size: 12px;
 }
 
+.workflow-canvas-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.workflow-canvas-row.selected {
+  border-color: var(--accent);
+  background: #1b2a26;
+}
+
 .workflow-canvas-step {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 10px;
   align-items: center;
   width: 100%;
-  padding: 12px;
+  padding: 8px;
   text-align: left;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
 }
 
 .workflow-canvas-step.selected {
-  border-color: var(--accent);
-  background: #1b2a26;
+  background: transparent;
+}
+
+.workflow-canvas-actions {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.workflow-canvas-actions .icon-button {
+  width: 32px;
+  height: 32px;
 }
 
 .workflow-canvas-step svg {
@@ -1187,6 +1214,25 @@ textarea {
   font-size: 16px;
 }
 
+.workflow-inspector .choice,
+.workflow-inspector-shell .choice,
+.workflow-fieldset .choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-inspector .choice input,
+.workflow-inspector-shell .choice input,
+.workflow-fieldset .choice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
 .workflow-inspector label:not(.choice),
 .workflow-inspector-shell label:not(.choice) {
   display: grid;
@@ -1208,6 +1254,22 @@ textarea {
 .workflow-inspector select,
 .workflow-add-step select {
   width: 100%;
+}
+
+.workflow-inspector textarea,
+.workflow-inspector-shell textarea {
+  width: 100%;
+  min-height: 140px;
+}
+
+.workflow-json-editor {
+  width: 100%;
+  min-height: 280px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  overflow: auto;
 }
 
 .workflow-add-step {

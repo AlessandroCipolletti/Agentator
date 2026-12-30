@@ -104,10 +104,10 @@ $created = $workflows->create([
     'name' => 'WFTEST minimal ' . $suffix,
     'draft' => json_decode((string) file_get_contents($fixtureRoot . '/valid-minimal-prompt.json'), true),
 ]);
-expect(($created['currentVersion'] ?? null) === 0 && ($created['revision'] ?? null) === 1, 'create stores a draft at version 0');
+expect(($created['currentVersion'] ?? null) === 1 && ($created['revision'] ?? null) === 1, 'create stores an active workflow at version 1');
 $changeRow = $pdo->prepare("SELECT event_kind FROM changes WHERE entity_type = 'workflow' AND entity_id = :id ORDER BY cursor_id DESC LIMIT 1");
 $changeRow->execute(['id' => $created['id']]);
-expect($changeRow->fetchColumn() === 'created', 'create commits a workflow change cursor');
+expect($changeRow->fetchColumn() === 'published', 'create commits a workflow change cursor');
 $listed = $workflows->list(['q' => 'WFTEST minimal ' . $suffix]);
 expect(count($listed['items']) === 1, 'list finds the created workflow');
 $wildcard = $workflows->list(['q' => '_']);
@@ -129,8 +129,8 @@ $published = $workflows->patch($created['id'], [
     'expectedRevision' => 2,
     'publish' => true,
 ]);
-expect(($published['currentVersion'] ?? 0) === 1, 'publish creates version 1');
-$v1 = $workflows->version($created['id'], 1);
+expect(($published['currentVersion'] ?? 0) === 2, 'publish creates the next version');
+$v1 = $workflows->version($created['id'], 2);
 $v1Template = $v1['program']['blocks'][0]['template'] ?? '';
 
 $editedDraft = $v1['program'];
@@ -139,20 +139,20 @@ $edited = $workflows->patch($created['id'], [
     'expectedRevision' => 3,
     'draft' => $editedDraft,
 ]);
-$v1Again = $workflows->version($created['id'], 1);
-expect(($v1Again['program']['blocks'][0]['template'] ?? '') === $v1Template, 'published v1 JSON stays unchanged after draft edit');
+$v1Again = $workflows->version($created['id'], 2);
+expect(($v1Again['program']['blocks'][0]['template'] ?? '') === $v1Template, 'published JSON stays unchanged after draft edit');
 expect(($edited['draft']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'draft edit does not rewrite the published version');
 
 $publishedV2 = $workflows->patch($created['id'], [
     'expectedRevision' => 4,
     'publish' => true,
 ]);
-expect(($publishedV2['currentVersion'] ?? 0) === 2, 'second publish creates version 2');
-$v2 = $workflows->version($created['id'], 2);
+expect(($publishedV2['currentVersion'] ?? 0) === 3, 'second publish creates version 3');
+$v2 = $workflows->version($created['id'], 3);
 expect(($v2['program']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'version 2 stores the edited draft');
 
 $copy = $workflows->duplicate($created['id']);
-expect(($copy['id'] ?? '') !== $created['id'] && ($copy['currentVersion'] ?? -1) === 0, 'duplicate gets a new id and no shared published identity');
+expect(($copy['id'] ?? '') !== $created['id'] && ($copy['currentVersion'] ?? -1) === 1, 'duplicate gets a new id and its own published version');
 expect(($copy['name'] ?? '') === 'WFTEST renamed ' . $suffix . ' copy' && ($copy['draft']['name'] ?? '') === ($copy['name'] ?? ''), 'duplicate rewrites the draft name to match the copied definition');
 
 $disabled = $workflows->patch($created['id'], [
@@ -198,7 +198,7 @@ $imported = $workflows->import([
     'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-example.json'), true),
     'name' => 'WFTEST imported ' . $suffix,
 ]);
-expect(($imported['currentVersion'] ?? -1) === 0 && ($imported['draft']['name'] ?? '') === 'Example only', 'import stores a draft and does not publish');
+expect(($imported['currentVersion'] ?? -1) === 1 && ($imported['draft']['name'] ?? '') === 'Example only', 'import stores an active workflow');
 $updatedImport = $imported['draft'];
 $updatedImport['blocks'][0]['template'] = 'Imported edit {{userPrompt}}';
 $reimported = $workflows->import([
@@ -206,7 +206,7 @@ $reimported = $workflows->import([
     'expectedRevision' => $imported['revision'],
     'program' => $updatedImport,
 ]);
-expect(($reimported['currentVersion'] ?? -1) === 0 && ($reimported['draft']['blocks'][0]['template'] ?? '') === 'Imported edit {{userPrompt}}', 'import can update a draft without publishing');
+expect(($reimported['currentVersion'] ?? -1) === 2 && ($reimported['draft']['blocks'][0]['template'] ?? '') === 'Imported edit {{userPrompt}}', 'import can update and save a new active version');
 
 $malformed = false;
 try {
@@ -216,7 +216,7 @@ try {
 }
 expect($malformed, 'malformed import is rejected');
 
-$exported = $workflows->export($created['id'], ['source' => 'version', 'version' => 1]);
+$exported = $workflows->export($created['id'], ['source' => 'version', 'version' => 2]);
 expect(($exported['program']['blocks'][0]['template'] ?? '') === $v1Template, 'export returns the selected published version');
 
 $deleteBlocked = false;
@@ -276,7 +276,7 @@ $publishHttp = $app->handle(
     $publishHeaders,
     json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($publishHttp->status === 200 && ($publishHttp->payload['data']['currentVersion'] ?? 0) === 1, 'HTTP publish creates version 1');
+expect($publishHttp->status === 200 && ($publishHttp->payload['data']['currentVersion'] ?? 0) === 2, 'HTTP publish creates the next version');
 
 $listHeaders = $httpHeaders;
 unset($listHeaders['Idempotency-Key'], $listHeaders[Csrf::HEADER], $listHeaders['Content-Type'], $listHeaders['Origin']);
@@ -318,7 +318,7 @@ $importHttp = $app->handle(
         'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-example.json'), true),
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($importHttp->status === 200 && ($importHttp->payload['data']['currentVersion'] ?? -1) === 0, 'HTTP import creates a draft only');
+expect($importHttp->status === 200 && ($importHttp->payload['data']['currentVersion'] ?? -1) === 1, 'HTTP import creates an active workflow');
 
 $pageHttp = $app->handle('GET', '/api/v1/workflows', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows?limit=1&archive=all&q=WFTEST']);
 expect($pageHttp->status === 200 && count($pageHttp->payload['data']['items'] ?? []) === 1, 'HTTP workflow list is paginated');
@@ -452,7 +452,7 @@ $modePublish = $app->handle(
     $modePublishHeaders,
     json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($modePublish->status === 200 && ($modePublish->payload['data']['currentVersion'] ?? 0) === 1, 'valid three-prompt workflow publishes');
+expect($modePublish->status === 200 && ($modePublish->payload['data']['currentVersion'] ?? 0) === 2, 'valid three-prompt workflow publishes');
 $unsupportedDraft = json_decode((string) file_get_contents($fixtureRoot . '/invalid-unsupported-mode.json'), true);
 $pdo->prepare('UPDATE workflow_definitions SET draft_json = :draft WHERE id = :id')->execute([
     'draft' => json_encode($unsupportedDraft, JSON_UNESCAPED_SLASHES),
@@ -468,8 +468,8 @@ $badPublish = $app->handle(
 );
 expect($badPublish->status === 422 && ($badPublish->payload['error']['code'] ?? '') === 'invalid_workflow', 'unsupported native mode does not publish');
 $modeAfter = $workflows->get($modeId);
-expect(($modeAfter['currentVersion'] ?? 0) === 1, 'failed publish leaves the current published version unchanged');
-$storedMode = $workflows->version($modeId, 1);
+expect(($modeAfter['currentVersion'] ?? 0) === 2, 'failed publish leaves the current published version unchanged');
+$storedMode = $workflows->version($modeId, 2);
 expect(($storedMode['program']['blocks'][0]['nativeMode'] ?? '') === 'plan', 'published version is not rewritten with an unsupported fallback mode');
 
 $restored = json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true);
@@ -486,15 +486,15 @@ $v2Publish = $app->handle(
     $v2Headers,
     json_encode(['expectedRevision' => 2, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($v2Publish->status === 200 && ($v2Publish->payload['data']['currentVersion'] ?? 0) === 2, 'second publish creates version 2');
-$v1AfterV2 = $workflows->version($modeId, 1);
+expect($v2Publish->status === 200 && ($v2Publish->payload['data']['currentVersion'] ?? 0) === 3, 'second publish creates version 3');
+$v1AfterV2 = $workflows->version($modeId, 2);
 expect(($v1AfterV2['program']['blocks'][0]['template'] ?? '') === 'Draft a plan for {{userPrompt}}', 'version 1 stays immutable after version 2 publish');
 
 $dupReimportHeaders = $httpHeaders;
 $dupReimportHeaders['Idempotency-Key'] = 'workflow-reimport-dup-' . $suffix;
 $dupReimport = $app->handle('POST', '/api/v1/workflows/' . $modeId . '/duplicate', $dupReimportHeaders, '{}');
 $dupId = (string) ($dupReimport->payload['data']['id'] ?? '');
-$exportVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $modeId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $modeId . '/export?source=version&version=2']);
+$exportVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $modeId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $modeId . '/export?source=version&version=3']);
 $reimportHeaders = $httpHeaders;
 $reimportHeaders['Idempotency-Key'] = 'workflow-reimport-' . $suffix;
 $reimportedHttp = $app->handle(
@@ -506,7 +506,7 @@ $reimportedHttp = $app->handle(
         'program' => $exportVersionHttp->payload['data']['program'] ?? [],
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($reimportedHttp->status === 200 && ($reimportedHttp->payload['data']['currentVersion'] ?? -1) === 0, 'reimport writes a new draft and does not publish');
+expect($reimportedHttp->status === 200 && ($reimportedHttp->payload['data']['currentVersion'] ?? -1) === 1, 'reimport writes an active workflow');
 $reimportId = (string) ($reimportedHttp->payload['data']['id'] ?? '');
 $reimportPublishHeaders = $httpHeaders;
 $reimportPublishHeaders['Idempotency-Key'] = 'workflow-reimport-publish-' . $suffix;
@@ -516,7 +516,7 @@ $reimportPublish = $app->handle(
     $reimportPublishHeaders,
     json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($reimportPublish->status === 200 && ($reimportPublish->payload['data']['currentVersion'] ?? 0) === 1, 'reimported draft can be published');
+expect($reimportPublish->status === 200 && ($reimportPublish->payload['data']['currentVersion'] ?? 0) === 2, 'reimported workflow can be saved again');
 expect($dupId !== '' && $dupId !== $modeId, 'duplicate still creates a new definition id');
 
 $scriptHeaders = $httpHeaders;

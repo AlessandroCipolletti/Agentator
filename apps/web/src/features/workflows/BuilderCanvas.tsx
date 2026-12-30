@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   CircleDot,
   FileSearch,
   GitBranch,
@@ -7,6 +9,7 @@ import {
   Plus,
   Repeat,
   ShieldCheck,
+  Trash2,
   Variable,
 } from "lucide-react";
 import type { CapabilityCatalogue, WorkflowIssue } from "@agentator/contracts";
@@ -47,8 +50,9 @@ function typeLabel(type: string): string {
 
 function stepSummary(block: WorkflowBlock): string {
   if (block.type === "prompt") {
-    const mode = typeof block.nativeMode === "string" ? block.nativeMode : "inherit";
-    return `Prompt · ${mode === "inherit" ? "Inherit" : mode === "plan" ? "Plan" : "Agent"}`;
+    const mode = block.nativeMode === "plan" ? "Plan" : "Agent";
+    const model = typeof block.model === "string" && block.model !== "" && block.model !== "inherit" ? ` · ${block.model}` : "";
+    return `${mode}${model}`;
   }
   if (block.type === "for_each") {
     const items = block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string"
@@ -91,33 +95,82 @@ function CanvasStep({
   path,
   number,
   selectedId,
+  rootBlocks,
+  readOnly,
   onSelect,
+  onBlocks,
 }: {
   block: WorkflowBlock;
   path: BlockPath;
   number: string;
   selectedId: string | null;
+  rootBlocks: WorkflowBlock[];
+  readOnly: boolean;
   onSelect: (id: string) => void;
+  onBlocks: (next: WorkflowBlock[]) => void;
 }) {
   const selected = selectedId === block.id;
-  const label = typeof block.label === "string" && block.label !== "" ? block.label : block.id;
+  const index = path[path.length - 1]?.index ?? 0;
+  const siblings = listSiblings(rootBlocks, path);
   return (
     <div className={block.type === "for_each" || block.type === "if" ? "workflow-canvas-group" : undefined}>
-      <button
-        type="button"
-        className={selected ? "workflow-canvas-step selected" : "workflow-canvas-step"}
-        data-block-id={block.id}
-        aria-pressed={selected}
-        onClick={() => onSelect(block.id)}
-      >
-        <StepIcon type={block.type} />
-        <span>
-          <strong>
-            {number} · {label}
-          </strong>
-          <span>{stepSummary(block)}</span>
-        </span>
-      </button>
+      <div className={selected ? "workflow-canvas-row selected" : "workflow-canvas-row"}>
+        <button
+          type="button"
+          className={selected ? "workflow-canvas-step selected" : "workflow-canvas-step"}
+          data-block-id={block.id}
+          aria-pressed={selected}
+          onClick={() => onSelect(block.id)}
+        >
+          <StepIcon type={block.type} />
+          <span>
+            <strong>
+              {number} · {typeLabel(block.type)}
+            </strong>
+            <span>{stepSummary(block)}</span>
+          </span>
+        </button>
+        {readOnly ? null : (
+          <div className="workflow-canvas-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Move up"
+              disabled={index === 0}
+              onClick={() => {
+                onBlocks(moveBlock(rootBlocks, path, -1));
+                onSelect(block.id);
+              }}
+            >
+              <ArrowUp aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Move down"
+              disabled={index >= siblings.length - 1}
+              onClick={() => {
+                onBlocks(moveBlock(rootBlocks, path, 1));
+                onSelect(block.id);
+              }}
+            >
+              <ArrowDown aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Delete step"
+              onClick={() => {
+                const next = siblings[index + 1] ?? siblings[index - 1];
+                onBlocks(deleteBlock(rootBlocks, path));
+                onSelect(next?.id ?? "");
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
       {block.type === "for_each" ? (
         <div className="workflow-canvas-children">
           {asBlocks(block.blocks).length === 0 ? <p className="muted-copy">No loop steps yet.</p> : null}
@@ -127,7 +180,10 @@ function CanvasStep({
             branch="blocks"
             prefix={number}
             selectedId={selectedId}
+            rootBlocks={rootBlocks}
+            readOnly={readOnly}
             onSelect={onSelect}
+            onBlocks={onBlocks}
           />
         </div>
       ) : null}
@@ -141,7 +197,10 @@ function CanvasStep({
             branch="then"
             prefix={`${number}.then`}
             selectedId={selectedId}
+            rootBlocks={rootBlocks}
+            readOnly={readOnly}
             onSelect={onSelect}
+            onBlocks={onBlocks}
           />
           <p className="workflow-canvas-branch">Else</p>
           {asBlocks(block.else).length === 0 ? <p className="muted-copy">No else steps.</p> : null}
@@ -151,7 +210,10 @@ function CanvasStep({
             branch="else"
             prefix={`${number}.else`}
             selectedId={selectedId}
+            rootBlocks={rootBlocks}
+            readOnly={readOnly}
             onSelect={onSelect}
+            onBlocks={onBlocks}
           />
         </div>
       ) : null}
@@ -165,14 +227,20 @@ function CanvasList({
   branch,
   prefix,
   selectedId,
+  rootBlocks,
+  readOnly,
   onSelect,
+  onBlocks,
 }: {
   blocks: WorkflowBlock[];
   parentPath: BlockPath;
   branch: BranchKey;
   prefix: string;
   selectedId: string | null;
+  rootBlocks: WorkflowBlock[];
+  readOnly: boolean;
   onSelect: (id: string) => void;
+  onBlocks: (next: WorkflowBlock[]) => void;
 }) {
   return (
     <div className="workflow-canvas-list">
@@ -183,7 +251,10 @@ function CanvasList({
           path={[...parentPath, { key: branch, index }]}
           number={prefix === "" ? String(index + 1) : `${prefix}.${index + 1}`}
           selectedId={selectedId}
+          rootBlocks={rootBlocks}
+          readOnly={readOnly}
           onSelect={onSelect}
+          onBlocks={onBlocks}
         />
       ))}
     </div>
@@ -265,22 +336,13 @@ function Inspector({
 }) {
   const variables = variablesAt(program, path);
   const arrayVariables = arrayVariablesAt(program, path);
-  const index = path[path.length - 1]?.index ?? 0;
-  const parentPath = path.slice(0, -1);
-  const siblings = listSiblings(blocks, path);
   const patch = (next: Record<string, unknown>) => onBlocks(updateBlock(blocks, path, next));
-  const exportVars = Array.isArray(block.exportVars) ? block.exportVars.filter((item): item is string => typeof item === "string") : [];
   const blockErrors = issuesForBlock(errors, validationPathForBlock(blocks, block.id) ?? "") as WorkflowIssue[];
   const stepNumber = stepNumberForBlock(blocks, block.id);
-  const stepName = typeof block.label === "string" && block.label !== "" ? block.label : block.id;
-  const [insertBeforeType, setInsertBeforeType] = useState("prompt");
   const [everyN, setEveryN] = useState("4");
   return (
     <aside className="workflow-inspector">
-      <h2>Step configuration</h2>
-      <p className="workspace-subtitle">
-        {stepNumber ? `${stepNumber} · ${stepName}` : stepName}
-      </p>
+      <h2>{stepNumber ? `${stepNumber} · ${typeLabel(block.type)}` : typeLabel(block.type)}</h2>
       {blockErrors.length > 0 ? (
         <ul className="workflow-inline-error" role="alert">
           {blockErrors.map((issue) => (
@@ -290,33 +352,6 @@ function Inspector({
           ))}
         </ul>
       ) : null}
-      {block.type === "approval" ? <p>Application approval gate. This is not a native permission card or native plan review.</p> : null}
-      <label>
-        Step name
-        <input
-          value={typeof block.label === "string" ? block.label : ""}
-          maxLength={191}
-          onChange={(event) => patch({ label: event.target.value })}
-        />
-      </label>
-      <label>
-        Description
-        <input
-          value={typeof block.description === "string" ? block.description : ""}
-          maxLength={1000}
-          onChange={(event) => patch({ description: event.target.value === "" ? undefined : event.target.value })}
-        />
-      </label>
-      <label>
-        Step type
-        <select value={block.type} disabled>
-          {supportedBlockTypes().map((item) => (
-            <option key={item} value={item}>
-              {typeLabel(item)}
-            </option>
-          ))}
-        </select>
-      </label>
       {block.type === "prompt" ? <PromptForm block={block} variables={variables} catalogue={catalogue} onChange={patch} /> : null}
       {block.type === "discover_files" ? (
         <>
@@ -388,7 +423,6 @@ function Inspector({
               }
             />
           </label>
-          <p>Discovery stays inside the approved root. Unbounded globs such as * are rejected.</p>
         </>
       ) : null}
       {block.type === "set_variable" ? (
@@ -416,7 +450,6 @@ function Inspector({
               ))}
             </select>
           </label>
-          <p>Loop items must be an in-scope array variable, such as a discovered file list.</p>
           <label>
             Item variable
             <input value={typeof block.itemVar === "string" ? block.itemVar : ""} onChange={(event) => patch({ itemVar: event.target.value })} />
@@ -431,21 +464,6 @@ function Inspector({
               onChange={(event) => patch({ maxItems: event.target.value === "" ? undefined : Number(event.target.value) })}
             />
           </label>
-          <label>
-            Export variables
-            <input
-              value={exportVars.join(", ")}
-              onChange={(event) =>
-                patch({
-                  exportVars: event.target.value
-                    .split(",")
-                    .map((item) => item.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          </label>
-          <p>Every-N checks belong on a nested condition after the successful blocks of the current item.</p>
           {readOnly ? null : (
             <>
               <AddStepControls blocks={blocks} containerPath={path} branch="blocks" onBlocks={onBlocks} onSelect={onSelect} label="Insert child in loop" />
@@ -515,62 +533,6 @@ function Inspector({
           </label>
         </>
       ) : null}
-      {readOnly ? null : (
-        <div className="stack">
-          <label>
-            Insert before type
-            <select value={insertBeforeType} onChange={(event) => setInsertBeforeType(event.target.value)}>
-              {supportedBlockTypes().map((item) => (
-                <option key={item} value={item}>
-                  {typeLabel(item)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="row">
-            <button
-              type="button"
-              onClick={() => {
-                const id = allocateBlockId(blocks, insertBeforeType);
-                onBlocks(insertBlock(blocks, parentPath, index, defaultBlockForInsert(blocks, parentPath, index, insertBeforeType, id)));
-                onSelect(id);
-              }}
-            >
-              Insert before
-            </button>
-            <button
-              type="button"
-              disabled={index === 0}
-              onClick={() => {
-                onBlocks(moveBlock(blocks, path, -1));
-                onSelect(block.id);
-              }}
-            >
-              Move up
-            </button>
-            <button
-              type="button"
-              disabled={index >= siblings.length - 1}
-              onClick={() => {
-                onBlocks(moveBlock(blocks, path, 1));
-                onSelect(block.id);
-              }}
-            >
-              Move down
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = siblings[index + 1] ?? siblings[index - 1];
-                onBlocks(deleteBlock(blocks, path));
-                onSelect(next?.id ?? "");
-              }}
-            >
-              Delete block
-            </button>
-          </div>
-        </div>
-      )}
     </aside>
   );
 }
@@ -607,7 +569,6 @@ export function BlockEditor({
   return (
     <fieldset className="workflow-editor workflow-builder-canvas">
       <legend>{readOnly ? "Read-only steps" : "Workflow steps"}</legend>
-      {readOnly ? <p>This published version cannot be edited.</p> : <p>Select a step to edit it. Insert, delete, and move with buttons.</p>}
       <div className="workflow-builder-layout">
         <div className="workflow-canvas">
           {blocks.length === 0 ? <p>No steps yet. Add a step to start this workflow.</p> : null}
@@ -617,7 +578,10 @@ export function BlockEditor({
             branch="blocks"
             prefix=""
             selectedId={selectedId}
+            rootBlocks={blocks}
+            readOnly={readOnly}
             onSelect={setSelectedId}
+            onBlocks={onBlocks}
           />
           {readOnly ? null : (
             <AddStepControls blocks={blocks} containerPath={[]} branch="blocks" onBlocks={onBlocks} onSelect={setSelectedId} label="Add step type" />
@@ -639,8 +603,7 @@ export function BlockEditor({
           </fieldset>
         ) : (
           <aside className="workflow-inspector">
-            <h2>Step configuration</h2>
-            <p>Select a step to edit its fields.</p>
+            <h2>Step</h2>
           </aside>
         )}
       </div>
