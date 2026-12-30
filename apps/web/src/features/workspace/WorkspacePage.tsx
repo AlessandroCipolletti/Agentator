@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { scrollAppPageToTop } from "../../app/navigationScroll";
 import { FolderGit2, Loader2, MessageSquare, Plus, RefreshCw } from "lucide-react";
 import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
 import {
@@ -66,6 +67,14 @@ function folderName(relativePath: string): string {
   return parts[parts.length - 1] ?? relativePath;
 }
 
+function folderMatchesRepositoryQuery(folder: FolderInventoryItem, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const name = folderName(folder.relativePath).toLowerCase();
+  const path = folder.relativePath.toLowerCase();
+  return name.includes(needle) || path.includes(needle);
+}
+
 function inboxAttentionCount(items: { unread: boolean; kind: string }[]): number {
   return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
 }
@@ -101,6 +110,7 @@ function commandResultSummary(result: Record<string, unknown> | null): string | 
 }
 
 export function WorkspacePage() {
+  const location = useLocation();
   const { clearPrivateState } = useAuth();
   const cached = readCache();
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(cached?.workspace ?? null);
@@ -123,7 +133,12 @@ export function WorkspacePage() {
   const [projectCursor, setProjectCursor] = useState<string | null>(null);
   const [sessionCursor, setSessionCursor] = useState<string | null>(null);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
-  const [inventoryRefreshMessage, setInventoryRefreshMessage] = useState<string | null>(null);
+  const [repositoryQuery, setRepositoryQuery] = useState("");
+
+  useLayoutEffect(() => {
+    scrollAppPageToTop();
+    requestAnimationFrame(() => scrollAppPageToTop());
+  }, [location.key]);
 
   const reload = useCallback(async () => {
     try {
@@ -218,15 +233,6 @@ export function WorkspacePage() {
         return refreshCommand.status === "succeeded" ? "updated" : "failed";
       }
 
-      const reach = nextWorkspace.worker?.reachability ?? "offline";
-      if (reach !== "online") {
-        setInventoryRefreshMessage("Refresh queued. Waiting for your Mac worker to come online…");
-      } else if (refreshCommand && ["claimed", "running", "recovering"].includes(refreshCommand.status)) {
-        setInventoryRefreshMessage("Scanning folders on your Mac…");
-      } else {
-        setInventoryRefreshMessage("Refreshing inventory…");
-      }
-
       await new Promise((resolve) => window.setTimeout(resolve, 800));
     }
     return "timeout";
@@ -235,7 +241,6 @@ export function WorkspacePage() {
   async function onRefresh() {
     if (inventoryRefreshing) return;
     setInventoryRefreshing(true);
-    setInventoryRefreshMessage("Requesting inventory refresh…");
     setError(null);
     const baselineRevision = workspace?.workspace?.inventoryRevision ?? 0;
     const baselineAt = workspace?.workspace?.lastInventoryAt ?? null;
@@ -251,7 +256,6 @@ export function WorkspacePage() {
         const latest = await fetchWorkspace();
         await refreshWorkspace(latest.workspace?.inventoryRevision);
       }
-      setInventoryRefreshMessage("Scanning folders on your Mac…");
       const outcome = await waitForInventoryRefresh(baselineRevision, baselineAt);
       if (outcome === "failed") {
         setError("Inventory refresh failed on the worker. Check recent commands in More workspace actions.");
@@ -261,7 +265,6 @@ export function WorkspacePage() {
       await reload();
     } finally {
       setInventoryRefreshing(false);
-      setInventoryRefreshMessage(null);
     }
   }
 
@@ -271,16 +274,19 @@ export function WorkspacePage() {
   const inventoryAt = workspace?.workspace?.lastInventoryAt ?? cachedAt;
   const overviewSessions = activeSessions.filter((session) => !session.projectId);
   const projectCount = new Set(activeSessions.map((session) => session.projectId).filter((id): id is string => !!id)).size;
-  const foldersInSync = folders.length > 0 && folders.every((folder) => folder.status === "available") && reachability === "online";
   const scanLabel =
     reachability === "online"
       ? `Last scanned ${formatRelative(inventoryAt)}`
       : `Cached inventory ${formatRelative(inventoryAt)}`;
+  const filteredFolders = useMemo(
+    () => folders.filter((folder) => folderMatchesRepositoryQuery(folder, repositoryQuery)),
+    [folders, repositoryQuery],
+  );
+  const repositoryFilterActive = repositoryQuery.trim().length > 0;
 
   if (loading) {
     return (
-      <section aria-busy="true" aria-live="polite">
-        <h1>Workspace</h1>
+      <section className="workspace-page" aria-busy="true" aria-live="polite">
         <p>Loading workspace inventory…</p>
       </section>
     );
@@ -288,16 +294,6 @@ export function WorkspacePage() {
 
   return (
     <section className="workspace-page">
-      <header className="workspace-hero">
-        <div>
-          <h1>Workspace</h1>
-          <p className="workspace-subtitle">Manage repositories and conversations on your local Mac.</p>
-        </div>
-        <Link to="/project" className="btn-primary">
-          <Plus aria-hidden="true" />
-          New project
-        </Link>
-      </header>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
@@ -332,13 +328,7 @@ export function WorkspacePage() {
       </div>
       <section className="workspace-section" aria-busy={inventoryRefreshing} aria-labelledby="workspace-folders-heading">
         <div className="section-head">
-          <div>
-            <h2 id="workspace-folders-heading">Local folders</h2>
-            <p className="section-hint">
-              Use Refresh inventory to rescan Git repositories in the first two folder levels on your Mac. Container folders without their
-              own `.git` are skipped. Deleted or moved repos disappear here unless a project still references them.
-            </p>
-          </div>
+          <h2 id="workspace-folders-heading">Local folders</h2>
           <button
             type="button"
             className="btn-secondary"
@@ -350,23 +340,25 @@ export function WorkspacePage() {
             {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
           </button>
         </div>
-        {inventoryRefreshMessage ? (
-          <p className="inventory-refresh-status" role="status" aria-live="polite">
-            <Loader2 className="spinner" aria-hidden="true" />
-            {inventoryRefreshMessage}
-          </p>
-        ) : null}
-        <div className="folder-root card">
-          <span>
-            <FolderGit2 aria-hidden="true" />
-            {workspace?.workspace?.displayLabel ?? "Local workspace"}
-          </span>
-          <span className={`pill ${foldersInSync ? "ok" : reachability === "online" ? "warn" : "err"}`}>
-            {foldersInSync ? "In sync" : reachability === "online" ? "Needs review" : "Cached"}
-          </span>
-        </div>
-        {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
         {folders.length > 0 ? (
+          <div className="workspace-repository-search">
+            <label htmlFor="workspace-repository-filter">Search repositories</label>
+            <input
+              id="workspace-repository-filter"
+              type="search"
+              value={repositoryQuery}
+              onChange={(event) => setRepositoryQuery(event.target.value)}
+              placeholder="Name or path…"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+        ) : null}
+        {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
+        {folders.length > 0 && repositoryFilterActive && filteredFolders.length === 0 ? (
+          <p>No repositories match “{repositoryQuery.trim()}”.</p>
+        ) : null}
+        {filteredFolders.length > 0 ? (
           <div className={inventoryRefreshing ? "table-wrap inventory-table-busy" : "table-wrap"}>
             <table className="table">
               <thead>
@@ -378,7 +370,7 @@ export function WorkspacePage() {
                 </tr>
               </thead>
               <tbody>
-                {folders.map((folder) => (
+                {filteredFolders.map((folder) => (
                   <tr key={folder.stableRootId}>
                     <td>
                       <span className="folder-name">
@@ -447,6 +439,7 @@ export function WorkspacePage() {
               disabled={inventoryRefreshing || (reachability === "offline" && !workspace?.worker)}
               aria-busy={inventoryRefreshing}
             >
+              {inventoryRefreshing ? <Loader2 className="spinner" aria-hidden="true" /> : null}
               {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
             </button>
             <button type="button" onClick={() => void reload()}>

@@ -226,7 +226,7 @@ body {
   font-size: 12px;
 }
 
-.sidebar-worker span {
+.sidebar-worker > div > span {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -234,18 +234,21 @@ body {
   font-size: 11px;
 }
 
-.sidebar-worker-icon {
+.sidebar-worker > .sidebar-worker-icon {
   width: 28px;
   height: 28px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 8px;
   background: var(--elevated);
   color: var(--muted);
   flex-shrink: 0;
+  line-height: 0;
 }
 
-.sidebar-worker-icon svg {
+.sidebar-worker > .sidebar-worker-icon svg {
+  display: block;
   width: 16px;
   height: 16px;
 }
@@ -298,6 +301,17 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.header-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  text-decoration: none;
 }
 
 .mac-chip,
@@ -1488,6 +1502,31 @@ a.btn-secondary svg,
 .inventory-table-busy {
   opacity: 0.72;
   transition: opacity 0.2s ease;
+}
+
+.workspace-repository-search {
+  display: grid;
+  gap: 6px;
+  max-width: 28rem;
+}
+
+.workspace-repository-search label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workspace-repository-search input[type="search"] {
+  width: 100%;
+  min-height: var(--control);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.workspace-repository-search input[type="search"]::-webkit-search-cancel-button {
+  cursor: pointer;
 }
 
 @keyframes spinner-turn {

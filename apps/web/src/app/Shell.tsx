@@ -1,6 +1,6 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Settings, Workflow } from "lucide-react";
+import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Plus, Settings, Workflow } from "lucide-react";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
 import { fetchConversation, fetchInbox, fetchProject, fetchWorkflow, fetchWorkspace } from "../api/client";
@@ -50,6 +50,13 @@ function inboxBadgeCount(items: { unread: boolean; kind: string }[]): number {
   return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
 }
 
+function isPrimaryRouteActive(pathname: string, routePath: string): boolean {
+  if (routePath === "/settings") {
+    return pathname === "/settings" || pathname.startsWith("/settings/");
+  }
+  return pathname === routePath;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { authenticated } = useAuth();
@@ -66,7 +73,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const main = document.getElementById("main");
-    main?.focus();
+    main?.focus({ preventScroll: true });
     const route = PLACEHOLDER_ROUTES.find((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`));
     document.title = location.pathname.startsWith("/settings")
       ? `${breadcrumbFor(location.pathname, location.search)} · Agentator`
@@ -203,7 +210,16 @@ export function Shell({ children }: { children: ReactNode }) {
           {PRIMARY_NAV.map((route) => {
             const Icon = route.icon;
             return (
-              <NavLink key={route.path} to={route.path} className="nav-link">
+              <NavLink
+                key={route.path}
+                to={route.path}
+                className="nav-link"
+                onClick={() => {
+                  if (isPrimaryRouteActive(location.pathname, route.path)) {
+                    scrollAppPageToTop();
+                  }
+                }}
+              >
                 <Icon aria-hidden="true" />
                 {route.label}
                 {route.path === "/inbox" && inboxCount > 0 ? <span className="nav-badge">{inboxCount}</span> : null}
@@ -229,6 +245,12 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="app-header">
           <p className="breadcrumb">{crumb}</p>
           <div className="header-actions">
+            {location.pathname === "/workspace" ? (
+              <Link to="/project" className="btn-primary header-cta">
+                <Plus aria-hidden="true" />
+                New project
+              </Link>
+            ) : null}
             <span className="mac-chip">
               <span className={`status-dot ${reachability}`} aria-hidden="true" />
               {macLabel(reachability)}
