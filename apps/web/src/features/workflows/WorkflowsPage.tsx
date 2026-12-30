@@ -569,20 +569,21 @@ export function WorkflowsPage() {
                 <p>{error}</p>
               </div>
             ) : null}
-            <label>
-              Workflow JSON
-              <textarea
-                value={importText}
-                onChange={(event) => {
-                  setImportText(event.target.value);
-                  setImportReview(null);
-                }}
-              />
-            </label>
-            <button type="button" onClick={() => void reviewImport()} disabled={reviewing || importText.trim() === ""}>
-              {reviewing ? "Reviewing…" : "Review import"}
-            </button>
-            {importReview ? (
+            <div className="stack">
+              <label>
+                Workflow JSON
+                <textarea
+                  value={importText}
+                  onChange={(event) => {
+                    setImportText(event.target.value);
+                    setImportReview(null);
+                  }}
+                />
+              </label>
+              <button type="button" onClick={() => void reviewImport()} disabled={reviewing || importText.trim() === ""}>
+                {reviewing ? "Reviewing…" : "Review import"}
+              </button>
+              {importReview ? (
               <div className="stack">
                 <p>
                   Review: {importReview.name} · schemaVersion {importReview.schemaVersion} · {importReview.blockCount} blocks
@@ -612,7 +613,8 @@ export function WorkflowsPage() {
                   {writing ? "Writing draft…" : "Write reviewed draft"}
                 </button>
               </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}

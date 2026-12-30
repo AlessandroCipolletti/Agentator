@@ -2,22 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import { Link, useLocation } from "react-router-dom";
 import { scrollAppPageToTop } from "../../app/navigationScroll";
 import { FolderGit2, Loader2, MessageSquare, Plus, RefreshCw } from "lucide-react";
-import type { FolderInventoryItem, ProjectRecord, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
+import type { FolderInventoryItem, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
 import {
   fetchChanges,
   fetchFolders,
   fetchInbox,
-  fetchProjectPage,
-  fetchSessionPage,
   fetchSessions,
   fetchWorkspace,
-  patchProject,
-  queueWorkspaceMutation,
   refreshWorkspace,
 } from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { sessionStatusLabel } from "../sessions/conversationHelpers";
-import { sanitizeCloneUrl } from "../../security/urls";
 
 const CACHE_KEY = "agentator.workspace.cache";
 
@@ -94,21 +89,6 @@ function inventoryRefreshFinished(revision: number, lastAt: string | null, basel
   return false;
 }
 
-function commandResultSummary(result: Record<string, unknown> | null): string | null {
-  if (!result) return null;
-  const preferred = ["status", "message", "error", "code", "ok", "count", "path", "relativePath"];
-  const parts: string[] = [];
-  for (const key of preferred) {
-    const value = result[key];
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      parts.push(`${key}: ${String(value)}`);
-    }
-  }
-  if (parts.length > 0) return parts.join(" · ");
-  const keys = Object.keys(result);
-  return keys.length > 0 ? `Result fields: ${keys.slice(0, 6).join(", ")}` : null;
-}
-
 export function WorkspacePage() {
   const location = useLocation();
   const { clearPrivateState } = useAuth();
@@ -119,19 +99,8 @@ export function WorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!cached);
   const [cursor, setCursor] = useState(0);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [globalSessions, setGlobalSessions] = useState<SessionRecord[]>([]);
   const [activeSessions, setActiveSessions] = useState<SessionRecord[]>([]);
   const [attentionCount, setAttentionCount] = useState(0);
-  const [destination, setDestination] = useState("");
-  const [cloneUrl, setCloneUrl] = useState("");
-  const [confirmDestination, setConfirmDestination] = useState(false);
-  const [renameId, setRenameId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [archiveFilter, setArchiveFilter] = useState(() => localStorage.getItem("agentator.sessions.archive") ?? "active");
-  const [projectArchive, setProjectArchive] = useState(() => localStorage.getItem("agentator.projects.archive") ?? "active");
-  const [projectCursor, setProjectCursor] = useState<string | null>(null);
-  const [sessionCursor, setSessionCursor] = useState<string | null>(null);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const [repositoryQuery, setRepositoryQuery] = useState("");
 
@@ -147,20 +116,6 @@ export function WorkspacePage() {
       setFolders(nextFolders);
       writeCache(nextWorkspace, nextFolders);
       setCachedAt(new Date().toISOString());
-      try {
-        const page = await fetchProjectPage(projectArchive);
-        setProjects(page.items);
-        setProjectCursor(page.nextCursor);
-      } catch {
-        // Keep the last successful project list if this refresh fails.
-      }
-      try {
-        const page = await fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20`);
-        setGlobalSessions(page.items);
-        setSessionCursor(page.nextCursor);
-      } catch {
-        // Keep the last successful global session list if this refresh fails.
-      }
       try {
         setActiveSessions(await fetchSessions("archive=active"));
       } catch {
@@ -182,7 +137,7 @@ export function WorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [archiveFilter, clearPrivateState, projectArchive]);
+  }, [clearPrivateState]);
 
   useEffect(() => {
     void reload();
@@ -258,7 +213,7 @@ export function WorkspacePage() {
       }
       const outcome = await waitForInventoryRefresh(baselineRevision, baselineAt);
       if (outcome === "failed") {
-        setError("Inventory refresh failed on the worker. Check recent commands in More workspace actions.");
+        setError("Inventory refresh failed on the worker.");
       } else if (outcome === "timeout") {
         setError("Inventory refresh is still running or queued. The list will update when your Mac finishes the scan.");
       }
@@ -269,8 +224,6 @@ export function WorkspacePage() {
   }
 
   const reachability = workspace?.worker?.reachability ?? "offline";
-  const lastHeartbeat = workspace?.worker?.lastHeartbeatAt ?? null;
-  const commands = workspace?.commands ?? [];
   const inventoryAt = workspace?.workspace?.lastInventoryAt ?? cachedAt;
   const overviewSessions = activeSessions.filter((session) => !session.projectId);
   const projectCount = new Set(activeSessions.map((session) => session.projectId).filter((id): id is string => !!id)).size;
@@ -302,8 +255,8 @@ export function WorkspacePage() {
       {reachability !== "online" && folders.length > 0 ? (
         <div className="notice warn">
           <p>
-            Showing last successful inventory while the worker is {reachability}. Inventory last seen: {formatWhen(inventoryAt)}. Cached
-            inventory timestamp: {formatWhen(cachedAt)}
+            Showing last successful inventory while the worker is {reachability}. Inventory last seen: {formatWhen(inventoryAt)}. Cached inventory timestamp:{" "}
+            {formatWhen(cachedAt)}
           </p>
         </div>
       ) : null}
@@ -326,9 +279,22 @@ export function WorkspacePage() {
           <p className="summary-meta">Awaiting your response</p>
         </Link>
       </div>
-      <section className="workspace-section" aria-busy={inventoryRefreshing} aria-labelledby="workspace-folders-heading">
-        <div className="section-head">
-          <h2 id="workspace-folders-heading">Local folders</h2>
+      <section className="workspace-section" aria-busy={inventoryRefreshing} aria-label="Repositories">
+        <div className="section-head workspace-folders-head">
+          {folders.length > 0 ? (
+            <div className="workspace-repository-search">
+              <input
+                id="workspace-repository-filter"
+                type="search"
+                value={repositoryQuery}
+                onChange={(event) => setRepositoryQuery(event.target.value)}
+                placeholder="Search repositories"
+                aria-label="Search repositories"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          ) : null}
           <button
             type="button"
             className="btn-secondary"
@@ -340,20 +306,6 @@ export function WorkspacePage() {
             {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
           </button>
         </div>
-        {folders.length > 0 ? (
-          <div className="workspace-repository-search">
-            <label htmlFor="workspace-repository-filter">Search repositories</label>
-            <input
-              id="workspace-repository-filter"
-              type="search"
-              value={repositoryQuery}
-              onChange={(event) => setRepositoryQuery(event.target.value)}
-              placeholder="Name or path…"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </div>
-        ) : null}
         {folders.length === 0 ? <p>No folder inventory has been published yet.</p> : null}
         {folders.length > 0 && repositoryFilterActive && filteredFolders.length === 0 ? (
           <p>No repositories match “{repositoryQuery.trim()}”.</p>
@@ -419,220 +371,6 @@ export function WorkspacePage() {
           ))}
         </ul>
       </section>
-      <details className="more-panel card">
-        <summary>More workspace actions</summary>
-        <div className="stack">
-          <p>
-            Worker status: <strong>{reachability}</strong>
-            {reachability !== "online" ? ". Last heartbeat is shown; work is not claimed as started while the Mac is offline." : "."}
-          </p>
-          <p>Last heartbeat: {formatWhen(lastHeartbeat)}</p>
-          <p>Queue length: {commands.length}</p>
-          <p>Workspace: {workspace?.workspace?.displayLabel ?? "Local workspace"}</p>
-          <p>Root reference: {workspace?.workspace?.rootRef ?? "local-workspace"}</p>
-          <p>Inventory last seen: {formatWhen(workspace?.workspace?.lastInventoryAt)}</p>
-          {cachedAt ? <p>Cached inventory timestamp: {formatWhen(cachedAt)}</p> : null}
-          <div className="row">
-            <button
-              type="button"
-              onClick={() => void onRefresh()}
-              disabled={inventoryRefreshing || (reachability === "offline" && !workspace?.worker)}
-              aria-busy={inventoryRefreshing}
-            >
-              {inventoryRefreshing ? <Loader2 className="spinner" aria-hidden="true" /> : null}
-              {inventoryRefreshing ? "Refreshing…" : "Refresh inventory"}
-            </button>
-            <button type="button" onClick={() => void reload()}>
-              Reload
-            </button>
-          </div>
-          {reachability === "offline" ? (
-            <p>Refresh can be queued while the worker is stopped. Execution waits until the worker starts.</p>
-          ) : null}
-          <h2>Recent commands</h2>
-          {commands.length === 0 ? <p>No recent commands.</p> : null}
-          <ul className="device-list">
-            {commands.map((command: QueueCommand) => {
-              const resultSummary = commandResultSummary(command.result);
-              return (
-                <li key={command.id}>
-                  <p>
-                    {command.type}: {command.status}
-                  </p>
-                  {resultSummary ? <p className="muted-copy">{resultSummary}</p> : null}
-                </li>
-              );
-            })}
-          </ul>
-          <h2>Projects</h2>
-          <Link to="/project">Create project</Link>
-          <label>
-            Project archive filter
-            <select
-              value={projectArchive}
-              onChange={(event) => {
-                localStorage.setItem("agentator.projects.archive", event.target.value);
-                setProjectArchive(event.target.value);
-              }}
-            >
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <ul className="device-list">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <Link to={`/project/${project.id}`}>{project.name}</Link>
-                <p>Sort: {project.sortOrder}</p>
-                {project.roots && project.roots.length > 0 ? (
-                  <p>Roots: {project.roots.map((root) => `${root.relativePath}${root.primary ? " (primary)" : ""}`).join(", ")}</p>
-                ) : null}
-                {project.archivedAt ? <p>Archived. Open the project to restore it.</p> : null}
-                {project.brokenRoots ? <p>This project has a broken root. The nearest parent is not used as a fallback.</p> : null}
-                {renameId === project.id ? (
-                  <label>
-                    Rename
-                    <input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
-                  </label>
-                ) : null}
-                <div className="row">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (renameId === project.id) {
-                        void patchProject(project.id, { expectedRevision: project.revision, name: renameValue })
-                          .then(() => {
-                            setRenameId(null);
-                            return reload();
-                          })
-                          .catch(() => setError("Project rename could not be saved."));
-                        return;
-                      }
-                      setRenameId(project.id);
-                      setRenameValue(project.name);
-                    }}
-                  >
-                    {renameId === project.id ? "Save name" : "Rename"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder - 1 })
-                        .then(() => reload())
-                        .catch(() => setError("Project reorder could not be saved."))
-                    }
-                  >
-                    Move up
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void patchProject(project.id, { expectedRevision: project.revision, sortOrder: project.sortOrder + 1 })
-                        .then(() => reload())
-                        .catch(() => setError("Project reorder could not be saved."))
-                    }
-                  >
-                    Move down
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {projectCursor ? (
-            <button
-              type="button"
-              onClick={() => {
-                void fetchProjectPage(projectArchive, projectCursor).then((page) => {
-                  setProjects((current) => [...current, ...page.items]);
-                  setProjectCursor(page.nextCursor);
-                });
-              }}
-            >
-              Load more projects
-            </button>
-          ) : null}
-          <h2>Global conversations</h2>
-          <Link to="/conversation">New global session</Link>
-          <label>
-            Archive filter
-            <select
-              value={archiveFilter}
-              onChange={(event) => {
-                localStorage.setItem("agentator.sessions.archive", event.target.value);
-                setArchiveFilter(event.target.value);
-              }}
-            >
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <ul className="device-list">
-            {globalSessions.map((session) => (
-              <li key={session.id}>
-                <Link to={`/conversation/${session.id}`}>{session.title}</Link>
-                <p>Last activity: {session.lastActivityAt}</p>
-              </li>
-            ))}
-          </ul>
-          {sessionCursor ? (
-            <button
-              type="button"
-              onClick={() => {
-                void fetchSessionPage(`global=true&archive=${encodeURIComponent(archiveFilter)}&limit=20&after=${encodeURIComponent(sessionCursor)}`).then((page) => {
-                  setGlobalSessions((current) => [...current, ...page.items]);
-                  setSessionCursor(page.nextCursor);
-                });
-              }}
-            >
-              Load more sessions
-            </button>
-          ) : null}
-          <h2>Workspace create and clone</h2>
-          <p>Global sessions can create a folder or clone an approved repository into a confined workspace destination. Project agents cannot use this.</p>
-          <label>
-            Destination
-            <input value={destination} onChange={(event) => setDestination(event.target.value)} />
-          </label>
-          <label>
-            Clone URL
-            <input value={cloneUrl} onChange={(event) => setCloneUrl(event.target.value)} />
-          </label>
-          <label>
-            <input type="checkbox" checked={confirmDestination} onChange={(event) => setConfirmDestination(event.target.checked)} /> Confirm destination stays under the workspace
-          </label>
-          <div className="row">
-            <button
-              type="button"
-              disabled={!confirmDestination || destination.trim() === ""}
-              onClick={() => {
-                void queueWorkspaceMutation("create-folder", { destination })
-                  .then(() => reload())
-                  .catch(() => setError("Folder create could not be queued. The destination must stay under the workspace."));
-              }}
-            >
-              Create folder
-            </button>
-            <button
-              type="button"
-              disabled={!confirmDestination || destination.trim() === ""}
-              onClick={() => {
-                const safeUrl = sanitizeCloneUrl(cloneUrl);
-                if (!safeUrl) {
-                  setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination.");
-                  return;
-                }
-                void queueWorkspaceMutation("clone", { destination, url: safeUrl })
-                  .then(() => reload())
-                  .catch(() => setError("Clone could not be queued. Use an approved HTTPS host and a workspace destination."));
-              }}
-            >
-              Clone repository
-            </button>
-          </div>
-        </div>
-      </details>
     </section>
   );
 }

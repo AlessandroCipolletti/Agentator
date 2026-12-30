@@ -490,6 +490,10 @@ textarea:focus-visible,
   border-radius: 8px;
 }
 
+.banner p {
+  margin: 0;
+}
+
 .banner-error,
 .notice.err,
 .recovery-banner {
@@ -1113,6 +1117,56 @@ textarea {
   font-weight: 700;
 }
 
+.workflow-settings > label:not(.choice),
+.workflow-settings .workflow-fieldset label:not(.choice),
+.workflow-settings section {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-settings section {
+  gap: 10px;
+}
+
+.workflow-settings section h2 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-settings section > p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.workflow-settings > label:not(.choice) :is(input, textarea, select),
+.workflow-settings .workflow-fieldset label:not(.choice) :is(input, textarea, select) {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-fieldset label:not(.choice) {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-fieldset label:not(.choice) :is(input, textarea, select) {
+  width: 100%;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-settings > label:not(.choice) :is(input, textarea, select),
+.workflow-settings .workflow-fieldset label:not(.choice) :is(input, textarea, select) {
+  width: 100%;
+}
+
 .workflow-inspector {
   display: grid;
   gap: 12px;
@@ -1127,6 +1181,22 @@ textarea {
   font-size: 16px;
 }
 
+.workflow-inspector label:not(.choice),
+.workflow-inspector-shell label:not(.choice) {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-inspector label:not(.choice) :is(input, textarea, select),
+.workflow-inspector-shell label:not(.choice) :is(input, textarea, select) {
+  width: 100%;
+  font-size: 14px;
+  color: var(--ink);
+}
+
 .workflow-inspector input,
 .workflow-inspector textarea,
 .workflow-inspector select,
@@ -1136,6 +1206,26 @@ textarea {
 
 .workflow-add-step {
   align-items: end;
+  gap: 10px;
+}
+
+.workflow-add-step > label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  flex: 1;
+  min-width: min(100%, 12rem);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-add-step > label :is(select) {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-builder > p {
+  margin: 0;
 }
 
 .workflow-issue-link {
@@ -1151,6 +1241,25 @@ textarea {
   gap: 18px;
 }
 
+.workflows-page > p,
+.workflows-page > .muted-copy {
+  margin: 0;
+}
+
+.workflows-page .workspace-hero h1 {
+  margin: 0;
+}
+
+.workflows-page .workspace-hero > div {
+  display: grid;
+  gap: 4px;
+}
+
+.workflows-page .banner,
+.workflows-page .notice {
+  margin-bottom: 0;
+}
+
 .workflow-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1158,10 +1267,27 @@ textarea {
   align-items: end;
 }
 
+.workflow-toolbar > label:not(.workflow-search) {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-toolbar > label:not(.workflow-search) select {
+  min-width: 9.5rem;
+  width: 100%;
+  font-size: 14px;
+  color: var(--ink);
+}
+
 .workflow-search {
   position: relative;
+  display: block;
   flex: 1;
   min-width: min(100%, 18rem);
+  margin: 0;
 }
 
 .workflow-search svg {
@@ -1227,16 +1353,51 @@ textarea {
   align-items: flex-start;
 }
 
+.workflow-modal-head > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
 .workflow-modal-head h2 {
-  margin: 0 0 4px;
+  margin: 0;
 }
 
 .workflow-modal-actions {
   justify-content: flex-end;
+  width: 100%;
+  margin: 0;
 }
 
 .workflow-import-modal {
   width: min(640px, 100%);
+}
+
+.workflow-modal .banner {
+  margin-bottom: 0;
+}
+
+.workflow-modal label:not(.choice):not(.workflow-search) {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workflow-modal label:not(.choice):not(.workflow-search) :is(input, textarea, select) {
+  width: 100%;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-modal .stack {
+  gap: 12px;
+}
+
+.workflow-modal .stack p,
+.workflow-modal .stack ul {
+  margin: 0;
 }
 
 .workflow-modal input,
@@ -1504,15 +1665,18 @@ a.btn-secondary svg,
   transition: opacity 0.2s ease;
 }
 
-.workspace-repository-search {
-  display: grid;
-  gap: 6px;
-  max-width: 28rem;
+.workspace-folders-head {
+  align-items: center;
 }
 
-.workspace-repository-search label {
-  font-size: 12px;
-  color: var(--muted);
+.workspace-folders-head:not(:has(.workspace-repository-search)) {
+  justify-content: flex-end;
+}
+
+.workspace-folders-head .workspace-repository-search {
+  flex: 1;
+  min-width: min(100%, 18rem);
+  max-width: 28rem;
 }
 
 .workspace-repository-search input[type="search"] {
