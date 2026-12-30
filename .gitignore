@@ -25,4 +25,5 @@ apps/worker/dist/
 packages/contracts/dist/
 apps/server/storage/
 tests/fixtures/.auth-local
+graphify-out/
 
