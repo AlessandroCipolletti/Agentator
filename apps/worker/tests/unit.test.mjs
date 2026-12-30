@@ -23,6 +23,10 @@ import { cleanupStaleStaging, stageBytes, stagingDir } from "../dist/workspace/s
 import { createHash } from "node:crypto";
 import { utimesSync } from "node:fs";
 
+function markGitRepo(dir) {
+  mkdirSync(join(dir, ".git"));
+}
+
 test("poll backoff grows while idle or failing", () => {
   assert.equal(nextPollDelayMs({ baseMs: 2500, idle: false, failing: false, failures: 0, random: () => 0 }), 2500);
   assert.ok(nextPollDelayMs({ baseMs: 2500, idle: true, failing: false, failures: 0, random: () => 0 }) >= 5000);
@@ -37,6 +41,7 @@ test("inventory excludes secrets and rejects traversal and symlink escape", () =
   const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
   mkdirSync(join(root, "RepoA"));
+  markGitRepo(join(root, "RepoA"));
   mkdirSync(join(root, "node_modules"));
   mkdirSync(join(root, ".git"));
   writeFileSync(join(root, ".env"), "SECRET=1\n");
@@ -60,10 +65,11 @@ test("inventory lists only the first two workspace folder levels", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
   mkdirSync(join(root, "Me", "Agentator", "apps"), { recursive: true });
+  markGitRepo(join(root, "Me", "Agentator"));
   const journal = new WorkerJournal(data);
   const folders = scanWorkspace(root, journal);
   assert.equal(INVENTORY_MAX_DEPTH, 2);
-  assert.equal(folders.some((folder) => folder.relativePath === "Me"), true);
+  assert.equal(folders.some((folder) => folder.relativePath === "Me"), false);
   assert.equal(folders.some((folder) => folder.relativePath === "Me/Agentator"), true);
   assert.equal(folders.some((folder) => folder.relativePath === "Me/Agentator/apps"), false);
   journal.rememberFolder(stableFolderId("Me/Agentator/apps"), "Me/Agentator/apps", join(root, "Me", "Agentator", "apps"));
@@ -76,7 +82,9 @@ test("inventory scan stops at the folder cap across sibling directories", () => 
   const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
   for (const name of ["A", "B", "C"]) {
-    mkdirSync(join(root, name, "child"), { recursive: true });
+    const child = join(root, name, "child");
+    mkdirSync(child, { recursive: true });
+    markGitRepo(child);
   }
   const journal = new WorkerJournal(data);
   const folders = scanWorkspace(root, journal, 4, 3);
@@ -84,16 +92,47 @@ test("inventory scan stops at the folder cap across sibling directories", () => 
   journal.close();
 });
 
-test("missing mapped folders stay visible as unavailable broken scopes", () => {
+test("deleted mapped folders are omitted from the scan payload", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
   mkdirSync(join(root, "RepoA"));
+  markGitRepo(join(root, "RepoA"));
   const journal = new WorkerJournal(data);
   const first = scanWorkspace(root, journal);
   assert.equal(first.some((folder) => folder.relativePath === "RepoA" && folder.status === "available"), true);
   rmSync(join(root, "RepoA"), { recursive: true, force: true });
   const second = scanWorkspace(root, journal);
-  assert.equal(second.some((folder) => folder.relativePath === "RepoA" && folder.status === "unavailable"), true);
+  assert.equal(second.some((folder) => folder.relativePath === "RepoA"), false);
+  journal.close();
+});
+
+test("folders moved deeper than the inventory window are omitted from the scan payload", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  const repo = join(root, "hold", "nested", "RepoA");
+  mkdirSync(repo, { recursive: true });
+  markGitRepo(repo);
+  const journal = new WorkerJournal(data);
+  journal.rememberFolder(stableFolderId("RepoA"), "RepoA", repo);
+  const folders = scanWorkspace(root, journal);
+  assert.equal(folders.some((folder) => folder.relativePath === "RepoA"), false);
+  assert.equal(folders.some((folder) => folder.relativePath === "hold"), false);
+  assert.equal(folders.some((folder) => folder.relativePath === "hold/nested"), false);
+  journal.close();
+});
+
+test("inventory skips container folders and lists nested git repositories", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-ws-"));
+  const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
+  mkdirSync(join(root, "Workspace", "Agentator"), { recursive: true });
+  mkdirSync(join(root, "Workspace", "Payvora"), { recursive: true });
+  markGitRepo(join(root, "Workspace", "Agentator"));
+  markGitRepo(join(root, "Workspace", "Payvora"));
+  const journal = new WorkerJournal(data);
+  const folders = scanWorkspace(root, journal);
+  assert.equal(folders.some((folder) => folder.relativePath === "Workspace"), false);
+  assert.equal(folders.some((folder) => folder.relativePath === "Workspace/Agentator"), true);
+  assert.equal(folders.some((folder) => folder.relativePath === "Workspace/Payvora"), true);
   journal.close();
 });
 
@@ -370,7 +409,7 @@ test("global create and fixture clone stay confined and refresh inventory", () =
   });
   assert.equal(created.status, "succeeded");
   assert.equal(existsSync(join(root, "CreatedFolder")), true);
-  assert.equal(created.folders?.some((folder) => folder.relativePath === "CreatedFolder"), true);
+  assert.equal(created.folders?.some((folder) => folder.relativePath === "CreatedFolder"), false);
   const cloned = executeWorkspaceCommand({
     type: "workspace.clone_repo",
     payload: {
@@ -386,6 +425,7 @@ test("global create and fixture clone stay confined and refresh inventory", () =
   });
   assert.equal(cloned.status, "succeeded");
   assert.equal(existsSync(join(root, "ClonedRepo", "README.md")), true);
+  assert.equal(cloned.folders?.some((folder) => folder.relativePath === "ClonedRepo"), true);
   const escaped = executeWorkspaceCommand({
     type: "workspace.create_folder",
     payload: { destination: "../outside", authorized: true },
@@ -630,10 +670,12 @@ test("project sessions do not receive the global workspace root", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-scope-root-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-data-"));
   mkdirSync(join(root, "RepoA"));
+  markGitRepo(join(root, "RepoA"));
   mkdirSync(join(root, "GlobalOnly"));
   const journal = new WorkerJournal(data);
   const folders = scanWorkspace(root, journal);
   const repo = folders.find((folder) => folder.relativePath === "RepoA");
+  assert.ok(repo);
   const snapshot = parseScopeSnapshot({
     kind: "project",
     workspaceId: "ws",

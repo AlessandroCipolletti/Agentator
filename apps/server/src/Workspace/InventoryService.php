@@ -103,8 +103,7 @@ final class InventoryService
                      SET status = 'unavailable', inventory_revision = :inventory_revision
                      WHERE workspace_id = :workspace_id AND stable_root_id IN (" . $inList . ")
                        AND (
-                         relative_path NOT LIKE '%/%/%'
-                         OR id IN (SELECT folder_id FROM project_roots)
+                         id IN (SELECT folder_id FROM project_roots)
                          OR id IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL)
                        )"
                 );
@@ -116,12 +115,20 @@ final class InventoryService
                 $drop = $this->pdo->prepare(
                     "DELETE FROM folder_inventory
                      WHERE workspace_id = :workspace_id AND stable_root_id IN (" . $inList . ")
-                       AND relative_path LIKE '%/%/%'
                        AND id NOT IN (SELECT folder_id FROM project_roots)
                        AND id NOT IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL)"
                 );
                 $drop->execute($dropParams);
             }
+
+            $purge = $this->pdo->prepare(
+                "DELETE FROM folder_inventory
+                 WHERE workspace_id = :workspace_id
+                   AND status = 'unavailable'
+                   AND id NOT IN (SELECT folder_id FROM project_roots)
+                   AND id NOT IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL)"
+            );
+            $purge->execute(['workspace_id' => $workspaceId]);
 
             $touch = $this->pdo->prepare(
                 'UPDATE workspaces
@@ -171,16 +178,21 @@ final class InventoryService
     {
         $workspaceId = $this->workspaceId($workerRowId);
         $limit = max(1, min(100, $limit));
+        $visibility = "(status = 'available'
+            OR id IN (SELECT folder_id FROM project_roots)
+            OR id IN (SELECT local_root_id FROM attachments WHERE local_root_id IS NOT NULL))";
         if ($after !== null && $after !== '') {
             $statement = $this->pdo->prepare(
-                'SELECT * FROM folder_inventory
-                 WHERE workspace_id = :workspace_id AND relative_path > :after
-                 ORDER BY relative_path ASC LIMIT :limit'
+                "SELECT * FROM folder_inventory
+                 WHERE workspace_id = :workspace_id AND relative_path > :after AND {$visibility}
+                 ORDER BY relative_path ASC LIMIT :limit"
             );
             $statement->execute(['workspace_id' => $workspaceId, 'after' => $after, 'limit' => $limit]);
         } else {
             $statement = $this->pdo->prepare(
-                'SELECT * FROM folder_inventory WHERE workspace_id = :workspace_id ORDER BY relative_path ASC LIMIT :limit'
+                "SELECT * FROM folder_inventory
+                 WHERE workspace_id = :workspace_id AND {$visibility}
+                 ORDER BY relative_path ASC LIMIT :limit"
             );
             $statement->execute(['workspace_id' => $workspaceId, 'limit' => $limit]);
         }

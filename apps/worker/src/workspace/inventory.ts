@@ -46,11 +46,29 @@ export function scanWorkspace(root: string, journal: WorkerJournal, maxDepth = I
   for (const mapped of journal.listMappings()) {
     if (seen.has(mapped.stableId) || folders.length >= maxFolders) continue;
     if (relativeFolderDepth(mapped.relativePath) > maxDepth) continue;
+    if (!existsSync(mapped.canonicalPath)) {
+      continue;
+    }
+    let canonical: string;
+    try {
+      canonical = realpathSync(mapped.canonicalPath);
+    } catch {
+      continue;
+    }
+    if (!isInsideRoot(canonicalRoot, canonical)) continue;
+    const currentRelative = displayRelative(canonicalRoot, canonical);
+    if (!currentRelative || currentRelative.startsWith("..") || relativeFolderDepth(currentRelative) > maxDepth) {
+      continue;
+    }
+    if (!isGitRepository(canonical)) {
+      continue;
+    }
+    const git = readGitMetadata(canonical);
     folders.push({
       stableRootId: mapped.stableId,
       relativePath: mapped.relativePath,
-      gitBranch: null,
-      gitRemoteAlias: null,
+      gitBranch: git.branch,
+      gitRemoteAlias: git.remote,
       status: "unavailable",
     });
   }
@@ -103,15 +121,17 @@ function walk(
     if (!relativePath || relativePath.startsWith("..")) continue;
     const stableRootId = stableFolderId(relativePath);
     journal.rememberFolder(stableRootId, relativePath, canonical);
-    const git = readGitMetadata(canonical);
-    folders.push({
-      stableRootId,
-      relativePath,
-      gitBranch: git.branch,
-      gitRemoteAlias: git.remote,
-      status: "available",
-    });
-    if (folders.length >= maxFolders) return;
+    if (isGitRepository(canonical)) {
+      const git = readGitMetadata(canonical);
+      folders.push({
+        stableRootId,
+        relativePath,
+        gitBranch: git.branch,
+        gitRemoteAlias: git.remote,
+        status: "available",
+      });
+      if (folders.length >= maxFolders) return;
+    }
     walk(root, canonical, depth + 1, maxDepth, folders, journal, maxFolders);
     if (folders.length >= maxFolders) return;
   }
@@ -126,8 +146,12 @@ function gitRead(path: string, args: string[]): string {
   }).trim();
 }
 
+function isGitRepository(path: string): boolean {
+  return existsSync(join(path, ".git"));
+}
+
 function readGitMetadata(path: string): { branch: string | null; remote: string | null } {
-  if (!existsSync(join(path, ".git"))) {
+  if (!isGitRepository(path)) {
     return { branch: null, remote: null };
   }
   let branch: string | null = null;

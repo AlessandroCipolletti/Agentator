@@ -12,6 +12,7 @@ use Agentator\Server\Workspace\InventoryService;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
+require_once __DIR__ . '/bootstrap.php';
 
 if (!isset($failures)) {
     $failures = 0;
@@ -111,13 +112,13 @@ $inventory->publish($workerId, [[
     'status' => 'available',
 ]]);
 $afterMissing = $inventory->folders($workerId, null, 50);
-$repoA = null;
+$repoAGone = true;
 foreach ($afterMissing as $folder) {
     if (($folder['relativePath'] ?? '') === 'RepoA') {
-        $repoA = $folder;
+        $repoAGone = false;
     }
 }
-expect(is_array($repoA) && ($repoA['status'] ?? '') === 'unavailable', 'missing folders become a visible broken scope');
+expect($repoAGone, 'unreferenced inventory rows leave the list when they are no longer published');
 $inventory->publish($workerId, [
     ['stableRootId' => 'deep1', 'relativePath' => 'Me', 'status' => 'available'],
     ['stableRootId' => 'deep2', 'relativePath' => 'Me/Agentator', 'status' => 'available'],
@@ -135,6 +136,19 @@ foreach ($afterDeep as $folder) {
     }
 }
 expect($deepGone, 'unreferenced folders deeper than two levels leave the inventory');
+
+$inventory->publish($workerId, [[
+    'stableRootId' => 'ghost999',
+    'relativePath' => 'GhostRepo',
+    'status' => 'unavailable',
+]]);
+$ghostListed = false;
+foreach ($inventory->folders($workerId, null, 50) as $folder) {
+    if (($folder['relativePath'] ?? '') === 'GhostRepo') {
+        $ghostListed = true;
+    }
+}
+expect($ghostListed === false, 'unreferenced unavailable folders are purged and omitted from the folder list');
 
 $app = new App($config, $root . '/migrations');
 $workerHeaders = [
