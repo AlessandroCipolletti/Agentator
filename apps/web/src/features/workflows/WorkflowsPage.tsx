@@ -76,7 +76,6 @@ export function WorkflowsPage() {
   const [archive, setArchive] = useState("active");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [defaultMode, setDefaultMode] = useState<"agent" | "plan">("agent");
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -202,7 +201,6 @@ export function WorkflowsPage() {
   function openCreate() {
     setName("");
     setDescription("");
-    setDefaultMode("agent");
     createKeyRef.current = null;
     setError(null);
     setCreateOpen(true);
@@ -235,7 +233,7 @@ export function WorkflowsPage() {
           type: "prompt",
           label: "Prompt",
           template: "{{userPrompt}}",
-          nativeMode: defaultMode,
+          nativeMode: "agent",
           waitForUser: true,
           retryPolicy: { maxAttempts: 0 },
         },
@@ -512,13 +510,6 @@ export function WorkflowsPage() {
                   placeholder="Describe what this workflow does..."
                   onChange={(event) => setDescription(event.target.value)}
                 />
-              </label>
-              <label>
-                Default native mode
-                <select value={defaultMode} onChange={(event) => setDefaultMode(event.target.value === "plan" ? "plan" : "agent")}>
-                  <option value="agent">Agent</option>
-                  <option value="plan">Plan</option>
-                </select>
               </label>
               <div className="row workflow-modal-actions">
                 <button type="button" disabled={creating} onClick={() => setCreateOpen(false)}>

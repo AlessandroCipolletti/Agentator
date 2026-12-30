@@ -16,6 +16,7 @@ import {
   asBlocks,
   blockAt,
   defaultBlock,
+  defaultBlockForInsert,
   deleteBlock,
   blockIdForIssuePath,
   findBlockPath,
@@ -222,7 +223,15 @@ function AddStepControls({
         className="btn-secondary"
         onClick={() => {
           const id = allocateBlockId(blocks, type);
-          onBlocks(insertBlock(blocks, nestedListPath(containerPath, branch), Number.MAX_SAFE_INTEGER, defaultBlock(type, id)));
+          const parentPath = nestedListPath(containerPath, branch);
+          onBlocks(
+            insertBlock(
+              blocks,
+              parentPath,
+              Number.MAX_SAFE_INTEGER,
+              defaultBlockForInsert(blocks, parentPath, Number.MAX_SAFE_INTEGER, type, id),
+            ),
+          );
           onSelect(id);
         }}
       >
@@ -523,7 +532,7 @@ function Inspector({
               type="button"
               onClick={() => {
                 const id = allocateBlockId(blocks, insertBeforeType);
-                onBlocks(insertBlock(blocks, parentPath, index, defaultBlock(insertBeforeType, id)));
+                onBlocks(insertBlock(blocks, parentPath, index, defaultBlockForInsert(blocks, parentPath, index, insertBeforeType, id)));
                 onSelect(id);
               }}
             >

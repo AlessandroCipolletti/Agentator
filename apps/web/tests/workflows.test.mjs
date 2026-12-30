@@ -7,7 +7,21 @@ import { decodeComposerSelection, encodeComposerSelection, previewWorkflowProgra
 import { defaultParamValues, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../src/features/workflows/params.ts";
 import { asProgram } from "../src/features/workflows/program.ts";
 import { previewTableRows, previewTotalLabel, runProgressLabel } from "../src/features/workflows/previewRows.ts";
-import { allocateBlockId, blockIdForIssuePath, defaultBlock, deleteBlock, findBlockPath, insertBlock, issuesForBlock, moveBlock, updateBlock, validationPathForBlock, variablesAt } from "../src/features/workflows/tree.ts";
+import {
+  allocateBlockId,
+  blockIdForIssuePath,
+  defaultBlock,
+  defaultBlockForInsert,
+  deleteBlock,
+  findBlockPath,
+  insertBlock,
+  issuesForBlock,
+  moveBlock,
+  nativeModeForNewPrompt,
+  updateBlock,
+  validationPathForBlock,
+  variablesAt,
+} from "../src/features/workflows/tree.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -27,6 +41,18 @@ test("composer selection keeps native mode ids distinct from workflow ids", () =
     version: 2,
   });
   assert.equal(decodeComposerSelection("agent"), null);
+});
+
+test("prompt blocks default to agent and copy mode from the previous prompt in the same list", () => {
+  const first = defaultBlock("prompt", "p1");
+  assert.equal(first.nativeMode, "agent");
+  let blocks = [{ ...first, nativeMode: "plan" }];
+  assert.equal(nativeModeForNewPrompt(blocks, [], 1), "plan");
+  blocks = insertBlock(blocks, [], 1, defaultBlock("approval", "a1"));
+  const second = defaultBlockForInsert(blocks, [], 2, "prompt", "p2");
+  assert.equal(second.nativeMode, "plan");
+  blocks = insertBlock(blocks, [], 2, second);
+  assert.equal(nativeModeForNewPrompt(blocks, [], 3), "plan");
 });
 
 test("block tree insert, move, and delete work without drag and drop", () => {
@@ -220,15 +246,15 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(list, /Create workflow/);
   assert.match(list, /New workflow/);
   assert.match(list, /Search workflows/);
-  assert.match(list, /Default native mode/);
-  assert.match(list, /option value="agent"/);
-  assert.match(list, /option value="plan"/);
+  assert.equal(list.includes("Default native mode"), false);
+  assert.match(list, /nativeMode: "agent"/);
   assert.match(list, /Archive filter/);
   assert.match(list, /Delete unused draft/);
   assert.match(list, /Duplicate/);
   assert.match(list, /workflow-table/);
   assert.match(list, /No workflow definitions yet/);
-  assert.match(list, /nativeMode: defaultMode/);
+  assert.match(blocks, /Native agent mode/);
+  assert.match(blocks, /defaultBlockForInsert/);
   assert.match(list, /fetchWorkflowRunPage/);
   assert.match(list, /More/);
   assert.match(list, /Enable/);

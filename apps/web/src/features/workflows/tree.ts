@@ -75,10 +75,36 @@ export function defaultBlock(type: string, id: string): WorkflowBlock {
     type: "prompt",
     label: "Prompt",
     template: "{{userPrompt}}",
-    nativeMode: "inherit",
+    nativeMode: "agent",
     waitForUser: true,
     retryPolicy: { maxAttempts: 0 },
   };
+}
+
+function insertIndexInList(list: WorkflowBlock[], index: number): number {
+  if (!Number.isFinite(index) || index >= list.length) return list.length;
+  return Math.max(0, index);
+}
+
+/** Native mode for a new prompt: previous prompt in the same list, else agent. */
+export function nativeModeForNewPrompt(blocks: unknown, parentPath: BlockPath, index: number): "agent" | "plan" {
+  const list = listAt(asBlocks(blocks), parentPath);
+  const at = insertIndexInList(list, index);
+  for (let i = at - 1; i >= 0; i -= 1) {
+    const block = list[i];
+    if (block?.type !== "prompt") continue;
+    const mode = typeof block.nativeMode === "string" ? block.nativeMode : "inherit";
+    if (mode === "plan" || mode === "agent") return mode;
+  }
+  return "agent";
+}
+
+export function defaultBlockForInsert(blocks: unknown, parentPath: BlockPath, index: number, type: string, id: string): WorkflowBlock {
+  const block = defaultBlock(type, id);
+  if (block.type === "prompt") {
+    block.nativeMode = nativeModeForNewPrompt(blocks, parentPath, index);
+  }
+  return block;
 }
 
 function cloneBlocks(blocks: WorkflowBlock[]): WorkflowBlock[] {
