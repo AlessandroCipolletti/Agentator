@@ -100,14 +100,15 @@ $nestedPublish = WorkflowValidator::validate(json_decode((string) file_get_conte
 expect($nestedPublish['ok'] === true, 'nested file-ref workflow validates for publish');
 
 $suffix = bin2hex(random_bytes(4));
+$minimal = json_decode((string) file_get_contents($fixtureRoot . '/valid-minimal-prompt.json'), true);
 $created = $workflows->create([
     'name' => 'WFTEST minimal ' . $suffix,
-    'draft' => json_decode((string) file_get_contents($fixtureRoot . '/valid-minimal-prompt.json'), true),
+    'program' => $minimal,
 ]);
-expect(($created['currentVersion'] ?? null) === 1 && ($created['revision'] ?? null) === 1, 'create stores an active workflow at version 1');
+expect(($created['saved'] ?? false) === true && ($created['revision'] ?? null) === 1, 'create stores a saved workflow program');
 $changeRow = $pdo->prepare("SELECT event_kind FROM changes WHERE entity_type = 'workflow' AND entity_id = :id ORDER BY cursor_id DESC LIMIT 1");
 $changeRow->execute(['id' => $created['id']]);
-expect($changeRow->fetchColumn() === 'published', 'create commits a workflow change cursor');
+expect($changeRow->fetchColumn() === 'updated', 'create with program commits an update cursor');
 $listed = $workflows->list(['q' => 'WFTEST minimal ' . $suffix]);
 expect(count($listed['items']) === 1, 'list finds the created workflow');
 $wildcard = $workflows->list(['q' => '_']);
@@ -125,38 +126,33 @@ $renamed = $workflows->patch($created['id'], [
 ]);
 expect(($renamed['name'] ?? '') === 'WFTEST renamed ' . $suffix && ($renamed['revision'] ?? 0) === 2, 'rename increments revision');
 
-$published = $workflows->patch($created['id'], [
-    'expectedRevision' => 2,
-    'publish' => true,
-]);
-expect(($published['currentVersion'] ?? 0) === 2, 'publish creates the next version');
-$v1 = $workflows->version($created['id'], 2);
-$v1Template = $v1['program']['blocks'][0]['template'] ?? '';
-
-$editedDraft = $v1['program'];
-$editedDraft['blocks'][0]['template'] = 'Edited {{userPrompt}}';
+$editedProgram = $created['program'] ?? $minimal;
+$editedProgram['blocks'][0]['template'] = 'Edited {{userPrompt}}';
 $edited = $workflows->patch($created['id'], [
-    'expectedRevision' => 3,
-    'draft' => $editedDraft,
+    'expectedRevision' => 2,
+    'program' => $editedProgram,
 ]);
-$v1Again = $workflows->version($created['id'], 2);
-expect(($v1Again['program']['blocks'][0]['template'] ?? '') === $v1Template, 'published JSON stays unchanged after draft edit');
-expect(($edited['draft']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'draft edit does not rewrite the published version');
+expect(($edited['program']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'patch replaces the stored program');
 
-$publishedV2 = $workflows->patch($created['id'], [
-    'expectedRevision' => 4,
-    'publish' => true,
-]);
-expect(($publishedV2['currentVersion'] ?? 0) === 3, 'second publish creates version 3');
-$v2 = $workflows->version($created['id'], 3);
-expect(($v2['program']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'version 2 stores the edited draft');
+$emptyOnly = $workflows->create(['name' => 'WFTEST empty ' . $suffix]);
+expect(($emptyOnly['saved'] ?? true) === false, 'create without a program leaves the workflow unsaved');
+$emptySaveRejected = false;
+try {
+    $workflows->patch($emptyOnly['id'], [
+        'expectedRevision' => (int) $emptyOnly['revision'],
+        'program' => WorkflowValidator::emptyDraft('empty'),
+    ]);
+} catch (WorkflowInvalidException) {
+    $emptySaveRejected = true;
+}
+expect($emptySaveRejected, 'incomplete programs are not saved');
 
 $copy = $workflows->duplicate($created['id']);
-expect(($copy['id'] ?? '') !== $created['id'] && ($copy['currentVersion'] ?? -1) === 1, 'duplicate gets a new id and its own published version');
-expect(($copy['name'] ?? '') === 'WFTEST renamed ' . $suffix . ' copy' && ($copy['draft']['name'] ?? '') === ($copy['name'] ?? ''), 'duplicate rewrites the draft name to match the copied definition');
+expect(($copy['id'] ?? '') !== $created['id'] && ($copy['saved'] ?? false) === true, 'duplicate gets a new id and copies the program');
+expect(($copy['name'] ?? '') === 'WFTEST renamed ' . $suffix . ' copy' && ($copy['program']['name'] ?? '') === ($copy['name'] ?? ''), 'duplicate rewrites the program name to match the copied definition');
 
 $disabled = $workflows->patch($created['id'], [
-    'expectedRevision' => 5,
+    'expectedRevision' => 3,
     'enabled' => false,
 ]);
 expect(($disabled['enabled'] ?? true) === false, 'workflow can be disabled');
@@ -168,12 +164,10 @@ $disabledIds = array_column($disabledOnly['items'], 'id');
 expect(in_array($created['id'], $disabledIds, true), 'disabled filter returns the disabled workflow');
 
 $archived = $workflows->patch($created['id'], [
-    'expectedRevision' => 6,
+    'expectedRevision' => 4,
     'archived' => true,
 ]);
 expect(($archived['archived'] ?? false) === true, 'workflow can be archived');
-$archivedVersion = $workflows->version($created['id'], 1);
-expect(($archivedVersion['version'] ?? 0) === 1, 'archive preserves historical versions');
 
 $stale = false;
 try {
@@ -198,15 +192,15 @@ $imported = $workflows->import([
     'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-example.json'), true),
     'name' => 'WFTEST imported ' . $suffix,
 ]);
-expect(($imported['currentVersion'] ?? -1) === 1 && ($imported['draft']['name'] ?? '') === 'Example only', 'import stores an active workflow');
-$updatedImport = $imported['draft'];
+expect(($imported['saved'] ?? false) === true && ($imported['program']['name'] ?? '') === 'Example only', 'import stores a saved workflow');
+$updatedImport = $imported['program'];
 $updatedImport['blocks'][0]['template'] = 'Imported edit {{userPrompt}}';
 $reimported = $workflows->import([
     'definitionId' => $imported['id'],
     'expectedRevision' => $imported['revision'],
     'program' => $updatedImport,
 ]);
-expect(($reimported['currentVersion'] ?? -1) === 2 && ($reimported['draft']['blocks'][0]['template'] ?? '') === 'Imported edit {{userPrompt}}', 'import can update and save a new active version');
+expect(($reimported['saved'] ?? false) === true && ($reimported['program']['blocks'][0]['template'] ?? '') === 'Imported edit {{userPrompt}}', 'import can update the stored program');
 
 $malformed = false;
 try {
@@ -216,20 +210,11 @@ try {
 }
 expect($malformed, 'malformed import is rejected');
 
-$exported = $workflows->export($created['id'], ['source' => 'version', 'version' => 2]);
-expect(($exported['program']['blocks'][0]['template'] ?? '') === $v1Template, 'export returns the selected published version');
+$exported = $workflows->export($created['id'], []);
+expect(($exported['program']['blocks'][0]['template'] ?? '') === 'Edited {{userPrompt}}', 'export returns the stored program');
 
-$deleteBlocked = false;
-try {
-    $workflows->delete($created['id']);
-} catch (WorkflowInvalidException $error) {
-    $deleteBlocked = $error->getMessage() === 'archive_required';
-}
-expect($deleteBlocked, 'published workflows cannot be hard-deleted');
-
-$unpublished = $workflows->create(['name' => 'WFTEST unpublished ' . $suffix]);
-$workflows->delete($unpublished['id']);
-expect($workflows->get($unpublished['id']) === null, 'unpublished unused definitions can be deleted');
+$workflows->delete($emptyOnly['id']);
+expect($workflows->get($emptyOnly['id']) === null, 'unused workflows without runs can be deleted');
 
 $app = new App($config, $root . '/migrations');
 $unauth = $app->handle('GET', '/api/v1/workflows');
@@ -256,7 +241,7 @@ $httpHeaders = [
 ];
 $createBody = json_encode([
     'name' => 'WFTEST http ' . $suffix,
-    'draft' => json_decode((string) file_get_contents($fixtureRoot . '/valid-minimal-prompt.json'), true),
+    'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-minimal-prompt.json'), true),
 ], JSON_UNESCAPED_SLASHES);
 $createdHttp = $app->handle('POST', '/api/v1/workflows', $httpHeaders, $createBody ?: '{}');
 $replayHttp = $app->handle('POST', '/api/v1/workflows', $httpHeaders, $createBody ?: '{}');
@@ -268,20 +253,10 @@ $getHttp = $app->handle('GET', '/api/v1/workflows/' . (string) ($createdHttp->pa
 expect($getHttp->status === 200 && ($getHttp->payload['data']['id'] ?? '') === ($createdHttp->payload['data']['id'] ?? ''), 'HTTP GET workflow returns the draft');
 
 $httpId = (string) ($createdHttp->payload['data']['id'] ?? '');
-$publishHeaders = $httpHeaders;
-$publishHeaders['Idempotency-Key'] = 'workflow-publish-' . $suffix;
-$publishHttp = $app->handle(
-    'PATCH',
-    '/api/v1/workflows/' . $httpId,
-    $publishHeaders,
-    json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
-);
-expect($publishHttp->status === 200 && ($publishHttp->payload['data']['currentVersion'] ?? 0) === 2, 'HTTP publish creates the next version');
+expect(($createdHttp->payload['data']['saved'] ?? false) === true, 'HTTP workflow create stores a runnable program');
 
 $listHeaders = $httpHeaders;
 unset($listHeaders['Idempotency-Key'], $listHeaders[Csrf::HEADER], $listHeaders['Content-Type'], $listHeaders['Origin']);
-$versionHttp = $app->handle('GET', '/api/v1/workflows/' . $httpId . '/versions/1', $listHeaders);
-expect($versionHttp->status === 200 && ($versionHttp->payload['data']['version'] ?? 0) === 1, 'HTTP GET published version succeeds');
 
 $staleHeaders = $httpHeaders;
 $staleHeaders['Idempotency-Key'] = 'workflow-stale-' . $suffix;
@@ -318,7 +293,7 @@ $importHttp = $app->handle(
         'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-example.json'), true),
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($importHttp->status === 200 && ($importHttp->payload['data']['currentVersion'] ?? -1) === 1, 'HTTP import creates an active workflow');
+expect($importHttp->status === 200 && ($importHttp->payload['data']['saved'] ?? false) === true, 'HTTP import creates a saved workflow');
 
 $pageHttp = $app->handle('GET', '/api/v1/workflows', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows?limit=1&archive=all&q=WFTEST']);
 expect($pageHttp->status === 200 && count($pageHttp->payload['data']['items'] ?? []) === 1, 'HTTP workflow list is paginated');
@@ -356,8 +331,8 @@ expect($deleteHttp->status === 200 && ($deleteHttp->payload['data']['deleted'] ?
 $deletedGet = $app->handle('GET', '/api/v1/workflows/' . $unpublishedHttp['id'], $listHeaders);
 expect($deletedGet->status === 404, 'deleted unpublished workflow is no longer readable');
 
-$exportHttp = $app->handle('GET', '/api/v1/workflows/' . $httpId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $httpId . '/export?source=version&version=1']);
-expect($exportHttp->status === 200 && ($exportHttp->payload['data']['program']['blocks'][0]['id'] ?? '') === 'p1', 'HTTP export returns the selected published version');
+$exportHttp = $app->handle('GET', '/api/v1/workflows/' . $httpId . '/export', $listHeaders);
+expect($exportHttp->status === 200 && ($exportHttp->payload['data']['program']['blocks'][0]['id'] ?? '') === 'p1', 'HTTP export returns the stored program');
 
 $archiveHeaders = $httpHeaders;
 $archiveHeaders['Idempotency-Key'] = 'workflow-archive-' . $suffix;
@@ -365,11 +340,9 @@ $archiveHttp = $app->handle(
     'PATCH',
     '/api/v1/workflows/' . $httpId,
     $archiveHeaders,
-    json_encode(['expectedRevision' => 2, 'archived' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+    json_encode(['expectedRevision' => 1, 'archived' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 expect($archiveHttp->status === 200 && ($archiveHttp->payload['data']['archived'] ?? false) === true, 'HTTP archive succeeds');
-$archivedVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $httpId . '/versions/1', $listHeaders);
-expect($archivedVersionHttp->status === 200 && ($archivedVersionHttp->payload['data']['version'] ?? 0) === 1, 'archived workflow still returns historical versions');
 
 $enabledHttp = $app->handle('GET', '/api/v1/workflows', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows?enabled=1&archive=all&q=WFTEST']);
 expect($enabledHttp->status === 200, 'HTTP workflow list accepts the enabled filter');
@@ -440,61 +413,41 @@ $modeCreate = $app->handle(
     $modeHeaders,
     json_encode([
         'name' => 'WFTEST mode ' . $suffix,
-        'draft' => json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true),
+        'program' => json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true),
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
 $modeId = (string) ($modeCreate->payload['data']['id'] ?? '');
-$modePublishHeaders = $httpHeaders;
-$modePublishHeaders['Idempotency-Key'] = 'workflow-mode-publish-' . $suffix;
-$modePublish = $app->handle(
-    'PATCH',
-    '/api/v1/workflows/' . $modeId,
-    $modePublishHeaders,
-    json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
-);
-expect($modePublish->status === 200 && ($modePublish->payload['data']['currentVersion'] ?? 0) === 2, 'valid three-prompt workflow publishes');
+expect(($modeCreate->payload['data']['saved'] ?? false) === true, 'valid three-prompt workflow is saved on create');
 $unsupportedDraft = json_decode((string) file_get_contents($fixtureRoot . '/invalid-unsupported-mode.json'), true);
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :draft WHERE id = :id')->execute([
-    'draft' => json_encode($unsupportedDraft, JSON_UNESCAPED_SLASHES),
-    'id' => $modeId,
-]);
-$badPublishHeaders = $httpHeaders;
-$badPublishHeaders['Idempotency-Key'] = 'workflow-mode-bad-' . $suffix;
-$badPublish = $app->handle(
+$badSaveHeaders = $httpHeaders;
+$badSaveHeaders['Idempotency-Key'] = 'workflow-mode-bad-' . $suffix;
+$badSave = $app->handle(
     'PATCH',
     '/api/v1/workflows/' . $modeId,
-    $badPublishHeaders,
-    json_encode(['expectedRevision' => 2, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+    $badSaveHeaders,
+    json_encode(['expectedRevision' => 1, 'program' => $unsupportedDraft], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($badPublish->status === 422 && ($badPublish->payload['error']['code'] ?? '') === 'invalid_workflow', 'unsupported native mode does not publish');
+expect($badSave->status === 422 && ($badSave->payload['error']['code'] ?? '') === 'invalid_workflow', 'unsupported native mode cannot be saved');
 $modeAfter = $workflows->get($modeId);
-expect(($modeAfter['currentVersion'] ?? 0) === 2, 'failed publish leaves the current published version unchanged');
-$storedMode = $workflows->version($modeId, 2);
-expect(($storedMode['program']['blocks'][0]['nativeMode'] ?? '') === 'plan', 'published version is not rewritten with an unsupported fallback mode');
+expect(($modeAfter['program']['blocks'][0]['nativeMode'] ?? '') === 'plan', 'failed save leaves the stored program unchanged');
 
 $restored = json_decode((string) file_get_contents($fixtureRoot . '/valid-three-prompt.json'), true);
 $restored['blocks'][0]['template'] = 'Updated {{userPrompt}}';
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :draft WHERE id = :id')->execute([
-    'draft' => json_encode($restored, JSON_UNESCAPED_SLASHES),
-    'id' => $modeId,
-]);
-$v2Headers = $httpHeaders;
-$v2Headers['Idempotency-Key'] = 'workflow-mode-v2-' . $suffix;
-$v2Publish = $app->handle(
+$saveHeaders = $httpHeaders;
+$saveHeaders['Idempotency-Key'] = 'workflow-mode-save-' . $suffix;
+$saveHttp = $app->handle(
     'PATCH',
     '/api/v1/workflows/' . $modeId,
-    $v2Headers,
-    json_encode(['expectedRevision' => 2, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
+    $saveHeaders,
+    json_encode(['expectedRevision' => 1, 'program' => $restored], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($v2Publish->status === 200 && ($v2Publish->payload['data']['currentVersion'] ?? 0) === 3, 'second publish creates version 3');
-$v1AfterV2 = $workflows->version($modeId, 2);
-expect(($v1AfterV2['program']['blocks'][0]['template'] ?? '') === 'Draft a plan for {{userPrompt}}', 'version 1 stays immutable after version 2 publish');
+expect($saveHttp->status === 200 && ($saveHttp->payload['data']['program']['blocks'][0]['template'] ?? '') === 'Updated {{userPrompt}}', 'HTTP PATCH replaces the stored program');
 
 $dupReimportHeaders = $httpHeaders;
 $dupReimportHeaders['Idempotency-Key'] = 'workflow-reimport-dup-' . $suffix;
 $dupReimport = $app->handle('POST', '/api/v1/workflows/' . $modeId . '/duplicate', $dupReimportHeaders, '{}');
 $dupId = (string) ($dupReimport->payload['data']['id'] ?? '');
-$exportVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $modeId . '/export', $listHeaders, null, ['REQUEST_URI' => '/api/v1/workflows/' . $modeId . '/export?source=version&version=3']);
+$exportVersionHttp = $app->handle('GET', '/api/v1/workflows/' . $modeId . '/export', $listHeaders);
 $reimportHeaders = $httpHeaders;
 $reimportHeaders['Idempotency-Key'] = 'workflow-reimport-' . $suffix;
 $reimportedHttp = $app->handle(
@@ -506,17 +459,7 @@ $reimportedHttp = $app->handle(
         'program' => $exportVersionHttp->payload['data']['program'] ?? [],
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($reimportedHttp->status === 200 && ($reimportedHttp->payload['data']['currentVersion'] ?? -1) === 1, 'reimport writes an active workflow');
-$reimportId = (string) ($reimportedHttp->payload['data']['id'] ?? '');
-$reimportPublishHeaders = $httpHeaders;
-$reimportPublishHeaders['Idempotency-Key'] = 'workflow-reimport-publish-' . $suffix;
-$reimportPublish = $app->handle(
-    'PATCH',
-    '/api/v1/workflows/' . $reimportId,
-    $reimportPublishHeaders,
-    json_encode(['expectedRevision' => 1, 'publish' => true], JSON_UNESCAPED_SLASHES) ?: '{}',
-);
-expect($reimportPublish->status === 200 && ($reimportPublish->payload['data']['currentVersion'] ?? 0) === 2, 'reimported workflow can be saved again');
+expect($reimportedHttp->status === 200 && ($reimportedHttp->payload['data']['saved'] ?? false) === true, 'reimport writes a saved workflow');
 expect($dupId !== '' && $dupId !== $modeId, 'duplicate still creates a new definition id');
 
 $scriptHeaders = $httpHeaders;
@@ -537,30 +480,14 @@ $storedValidate = $app->handle(
     $storedValidateHeaders,
     json_encode([
         'definitionId' => $httpId,
-        'source' => 'draft',
         'publish' => true,
         'sampleResults' => new stdClass(),
     ], JSON_UNESCAPED_SLASHES) ?: '{}',
 );
-expect($storedValidate->status === 200 && ($storedValidate->payload['data']['valid'] ?? false) === true, 'validate can check a stored draft by definition id');
+expect($storedValidate->status === 200 && ($storedValidate->payload['data']['valid'] ?? false) === true, 'validate can check a stored program by definition id');
 expect(($storedValidate->payload['data']['preview']['createdRun'] ?? true) === false, 'stored-draft preview does not claim a run');
 
-$versionValidateHeaders = $httpHeaders;
-$versionValidateHeaders['Idempotency-Key'] = 'workflow-validate-version-' . $suffix;
-$versionValidate = $app->handle(
-    'POST',
-    '/api/v1/workflows/validate',
-    $versionValidateHeaders,
-    json_encode([
-        'definitionId' => $httpId,
-        'source' => 'version',
-        'version' => 1,
-        'publish' => true,
-    ], JSON_UNESCAPED_SLASHES) ?: '{}',
-);
-expect($versionValidate->status === 200 && ($versionValidate->payload['data']['valid'] ?? false) === true, 'validate can check a stored published version');
-
-$ids = $pdo->query("SELECT id, current_version FROM workflow_definitions WHERE name LIKE 'WFTEST %'")->fetchAll();
+$ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'WFTEST %'")->fetchAll();
 foreach ($ids as $row) {
     if (!is_array($row)) {
         continue;
@@ -576,7 +503,6 @@ foreach ($ids as $row) {
         $pdo->prepare('DELETE FROM workflow_block_runs WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }
 $leftover = (int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name LIKE 'WFTEST %'")->fetchColumn();

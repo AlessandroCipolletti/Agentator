@@ -990,28 +990,20 @@ export type WorkflowDefinition = {
   id: string;
   name: string;
   description: string | null;
-  currentVersion: number;
+  saved: boolean;
   enabled: boolean;
   archived: boolean;
   revision: number;
   createdAt: string;
   updatedAt: string;
+  program?: WorkflowProgram;
+  /** @deprecated Read `program` instead. */
   draft?: WorkflowProgram;
-};
-
-export type WorkflowVersionRecord = {
-  definitionId: string;
-  version: number;
-  schemaVersion: number;
-  program: WorkflowProgram;
-  createdAt: string;
 };
 
 export type WorkflowExport = {
   schemaVersion: number;
   definitionId: string;
-  source: "draft" | "version";
-  version: number;
   program: WorkflowProgram;
 };
 
@@ -1023,7 +1015,6 @@ export type NativeComposerSelection = {
 export type WorkflowComposerSelection = {
   kind: "workflow";
   definitionId: string;
-  version: number;
 };
 
 export type ComposerSelection = NativeComposerSelection | WorkflowComposerSelection;
@@ -1034,7 +1025,7 @@ export function isWorkflowDefinition(value: unknown): value is WorkflowDefinitio
   return (
     typeof data.id === "string" &&
     typeof data.name === "string" &&
-    typeof data.currentVersion === "number" &&
+    typeof data.saved === "boolean" &&
     typeof data.enabled === "boolean" &&
     typeof data.archived === "boolean" &&
     typeof data.revision === "number"
@@ -1045,16 +1036,10 @@ export function isWorkflowPage(value: unknown): value is CursorPage<WorkflowDefi
   return isCursorPage(value);
 }
 
-export function isWorkflowVersionRecord(value: unknown): value is WorkflowVersionRecord {
-  if (!value || typeof value !== "object") return false;
-  const data = value as Record<string, unknown>;
-  return typeof data.definitionId === "string" && typeof data.version === "number" && !!data.program && typeof data.program === "object";
-}
-
 export function isWorkflowExport(value: unknown): value is WorkflowExport {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
-  return typeof data.definitionId === "string" && (data.source === "draft" || data.source === "version") && !!data.program;
+  return typeof data.definitionId === "string" && !!data.program && typeof data.program === "object";
 }
 
 export function isWorkflowDeleted(value: unknown): value is { deleted: true; id: string } {
@@ -1076,7 +1061,7 @@ export function isWorkflowValidateResult(value: unknown): value is WorkflowValid
 }
 
 export function encodeComposerSelection(selection: ComposerSelection): string {
-  return selection.kind === "native" ? `native:${selection.mode}` : `workflow:${selection.definitionId}:${selection.version}`;
+  return selection.kind === "native" ? `native:${selection.mode}` : `workflow:${selection.definitionId}`;
 }
 
 export type AttachmentRecord = {
@@ -1194,7 +1179,11 @@ export function decodeComposerSelection(value: string): ComposerSelection | null
     const mode = value.slice("native:".length);
     return mode === "" ? null : { kind: "native", mode };
   }
-  const match = /^workflow:([0-9a-f-]{36}):([1-9][0-9]*)$/i.exec(value);
-  if (!match) return null;
-  return { kind: "workflow", definitionId: match[1] ?? "", version: Number(match[2]) };
+  const bare = /^workflow:([0-9a-f-]{36})$/i.exec(value);
+  if (bare) {
+    return { kind: "workflow", definitionId: bare[1] ?? "" };
+  }
+  const legacy = /^workflow:([0-9a-f-]{36}):([1-9][0-9]*)$/i.exec(value);
+  if (!legacy) return null;
+  return { kind: "workflow", definitionId: legacy[1] ?? "" };
 }

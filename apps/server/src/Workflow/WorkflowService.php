@@ -34,37 +34,28 @@ final class WorkflowService
     {
         $name = $this->requireName($input['name'] ?? null);
         $description = $this->optionalText($input['description'] ?? null, self::MAX_DESCRIPTION);
-        $draft = array_key_exists('draft', $input) ? $input['draft'] : WorkflowValidator::emptyDraft($name);
-        $this->assertValid($draft, false);
-        $publishNow = WorkflowValidator::validate($draft, true, $this->catalogue)['ok'];
+        $program = $this->programFromInput($input);
+        $encodedProgram = null;
+        if ($program !== null) {
+            $this->assertValid($program, true);
+            $encodedProgram = $this->encode($program);
+        }
         $id = Ids::uuid();
         $this->pdo->beginTransaction();
         try {
             $insert = $this->pdo->prepare(
                 'INSERT INTO workflow_definitions
-                 (id, name, description, current_version, enabled, archived_at, draft_json, revision, created_at, updated_at)
+                 (id, name, description, enabled, archived_at, draft_json, revision, created_at, updated_at)
                  VALUES
-                 (:id, :name, :description, :current_version, 1, NULL, :draft_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                 (:id, :name, :description, 1, NULL, :draft_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insert->execute([
                 'id' => $id,
                 'name' => $name,
                 'description' => $description,
-                'current_version' => $publishNow ? 1 : 0,
-                'draft_json' => $this->encode($draft),
+                'draft_json' => $encodedProgram,
             ]);
-            if ($publishNow) {
-                $version = $this->pdo->prepare(
-                    'INSERT INTO workflow_versions (definition_id, version, schema_version, program_json, created_at)
-                     VALUES (:definition_id, 1, :schema_version, :program_json, UTC_TIMESTAMP())'
-                );
-                $version->execute([
-                    'definition_id' => $id,
-                    'schema_version' => (int) ($draft['schemaVersion'] ?? WorkflowValidator::SCHEMA_VERSION),
-                    'program_json' => $this->encode($draft),
-                ]);
-            }
-            $this->changes->append('workflow', $id, 1, $publishNow ? 'published' : 'created');
+            $this->changes->append('workflow', $id, 1, $encodedProgram !== null ? 'updated' : 'created');
             $this->pdo->commit();
         } catch (\Throwable $error) {
             if ($this->pdo->inTransaction()) {
@@ -99,6 +90,9 @@ final class WorkflowService
             } elseif ($enabled === '0' || $enabled === 'false' || $enabled === false || $enabled === 0) {
                 $sql .= ' AND enabled = 0';
             }
+        }
+        if (isset($query['saved']) && ($query['saved'] === '1' || $query['saved'] === 'true' || $query['saved'] === true)) {
+            $sql .= ' AND draft_json IS NOT NULL';
         }
         if ($search !== '') {
             $sql .= ' AND name LIKE :search ESCAPE \'\\\\\'';
@@ -154,50 +148,35 @@ final class WorkflowService
         $description = array_key_exists('description', $input)
             ? $this->optionalText($input['description'], self::MAX_DESCRIPTION)
             : ($row['description'] !== null ? (string) $row['description'] : null);
-        $draft = $this->decode((string) $row['draft_json']);
-        if (array_key_exists('draft', $input)) {
-            $this->assertValid($input['draft'], false);
-            $draft = $input['draft'];
+        $program = $this->storedProgram($row);
+        if ($this->hasProgramInput($input)) {
+            $program = $this->programFromInput($input);
+            if ($program === null) {
+                throw new \InvalidArgumentException('invalid_workflow');
+            }
+            $this->assertValid($program, true);
         }
         $enabled = array_key_exists('enabled', $input) ? (($input['enabled'] ?? false) === true ? 1 : 0) : (int) $row['enabled'];
         $archivedAt = $row['archived_at'];
         if (array_key_exists('archived', $input)) {
             $archivedAt = ($input['archived'] ?? false) === true ? gmdate('Y-m-d H:i:s') : null;
         }
-        $publish = ($input['publish'] ?? false) === true;
-        if ($publish) {
-            $this->assertValid($draft, true);
-        }
+        $encodedProgram = $program === null ? null : $this->encode($program);
         $this->pdo->beginTransaction();
         try {
             $revision = (int) $row['revision'] + 1;
-            $currentVersion = (int) $row['current_version'];
-            if ($publish) {
-                $currentVersion++;
-                $insert = $this->pdo->prepare(
-                    'INSERT INTO workflow_versions (definition_id, version, schema_version, program_json, created_at)
-                     VALUES (:definition_id, :version, :schema_version, :program_json, UTC_TIMESTAMP())'
-                );
-                $insert->execute([
-                    'definition_id' => $id,
-                    'version' => $currentVersion,
-                    'schema_version' => (int) ($draft['schemaVersion'] ?? WorkflowValidator::SCHEMA_VERSION),
-                    'program_json' => $this->encode($draft),
-                ]);
-            }
             $update = $this->pdo->prepare(
                 'UPDATE workflow_definitions
-                 SET name = :name, description = :description, current_version = :current_version, enabled = :enabled,
+                 SET name = :name, description = :description, enabled = :enabled,
                      archived_at = :archived_at, draft_json = :draft_json, revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND revision = :expected'
             );
             $update->execute([
                 'name' => $name,
                 'description' => $description,
-                'current_version' => $currentVersion,
                 'enabled' => $enabled,
                 'archived_at' => $archivedAt,
-                'draft_json' => $this->encode($draft),
+                'draft_json' => $encodedProgram,
                 'revision' => $revision,
                 'id' => $id,
                 'expected' => (int) $row['revision'],
@@ -205,7 +184,7 @@ final class WorkflowService
             if ($update->rowCount() !== 1) {
                 throw new \RuntimeException('conflict');
             }
-            $kind = $publish ? 'published' : ((($input['archived'] ?? null) === true) ? 'archived' : 'updated');
+            $kind = (($input['archived'] ?? null) === true) ? 'archived' : 'updated';
             $this->changes->append('workflow', $id, $revision, $kind);
             $this->pdo->commit();
         } catch (\Throwable $error) {
@@ -222,26 +201,31 @@ final class WorkflowService
     {
         $row = $this->requireRow($id);
         $name = mb_substr((string) $row['name'] . ' copy', 0, self::MAX_NAME);
-        $draft = $this->decode((string) $row['draft_json']);
-        $draft['name'] = $name;
-        return $this->create([
+        $program = $this->storedProgram($row);
+        $payload = [
             'name' => $name,
             'description' => $row['description'],
-            'draft' => $draft,
-        ]);
+        ];
+        if ($program !== null) {
+            $program['name'] = $name;
+            $payload['program'] = $program;
+        }
+        return $this->create($payload);
     }
 
     public function delete(string $id): void
     {
         $row = $this->requireRow($id);
-        if ((int) $row['current_version'] > 0) {
+        $runs = $this->pdo->prepare('SELECT COUNT(*) FROM workflow_runs WHERE definition_id = :id');
+        $runs->execute(['id' => $id]);
+        if ((int) $runs->fetchColumn() > 0) {
             throw new WorkflowInvalidException([
-                ['path' => '', 'code' => 'archive_required', 'message' => 'Published workflows must be archived so historical versions stay available'],
+                ['path' => '', 'code' => 'archive_required', 'message' => 'Workflows with runs must be archived instead of deleted'],
             ], 'archive_required');
         }
         $this->pdo->beginTransaction();
         try {
-            $delete = $this->pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id AND current_version = 0');
+            $delete = $this->pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id');
             $delete->execute(['id' => $id]);
             $this->changes->append('workflow', $id, (int) $row['revision'] + 1, 'deleted');
             $this->pdo->commit();
@@ -253,29 +237,6 @@ final class WorkflowService
         }
     }
 
-    /** @return array<string, mixed> */
-    public function version(string $id, int $version): array
-    {
-        $this->requireRow($id);
-        $statement = $this->pdo->prepare(
-            'SELECT definition_id, version, schema_version, program_json, created_at
-             FROM workflow_versions WHERE definition_id = :id AND version = :version'
-        );
-        $statement->execute(['id' => $id, 'version' => $version]);
-        $row = $statement->fetch();
-        if (!is_array($row)) {
-            throw new \InvalidArgumentException('missing');
-        }
-        $program = $this->decode((string) $row['program_json']);
-        return [
-            'definitionId' => (string) $row['definition_id'],
-            'version' => (int) $row['version'],
-            'schemaVersion' => (int) $row['schema_version'],
-            'program' => $program,
-            'createdAt' => (string) $row['created_at'],
-        ];
-    }
-
     /**
      * @param array<string, mixed> $query
      * @return array<string, mixed>
@@ -283,27 +244,14 @@ final class WorkflowService
     public function export(string $id, array $query): array
     {
         $row = $this->requireRow($id);
-        $source = isset($query['source']) && is_string($query['source']) ? $query['source'] : 'draft';
-        if ($source === 'draft') {
-            return [
-                'schemaVersion' => 1,
-                'definitionId' => $id,
-                'source' => 'draft',
-                'version' => (int) $row['current_version'],
-                'program' => $this->decode((string) $row['draft_json']),
-            ];
-        }
-        $version = isset($query['version']) ? (int) $query['version'] : (int) $row['current_version'];
-        if ($version < 1) {
+        $program = $this->storedProgram($row);
+        if ($program === null) {
             throw new \InvalidArgumentException('missing');
         }
-        $published = $this->version($id, $version);
         return [
             'schemaVersion' => 1,
             'definitionId' => $id,
-            'source' => 'version',
-            'version' => $published['version'],
-            'program' => $published['program'],
+            'program' => $program,
         ];
     }
 
@@ -314,26 +262,37 @@ final class WorkflowService
     public function import(array $input): array
     {
         $program = $input['program'] ?? $input['draft'] ?? null;
-        $this->assertValid($program, false);
+        if ($program === null) {
+            throw new \InvalidArgumentException('invalid_workflow');
+        }
+        $this->assertValid($program, true);
         if (isset($input['definitionId']) && is_string($input['definitionId']) && $input['definitionId'] !== '') {
-            $publishCheck = WorkflowValidator::validate($program, true, $this->catalogue);
             return $this->patch($input['definitionId'], [
                 'expectedRevision' => $input['expectedRevision'] ?? null,
-                'draft' => $program,
-                'publish' => $publishCheck['ok'],
+                'program' => $program,
             ]);
         }
         $name = $this->requireName($input['name'] ?? ($program['name'] ?? null));
         return $this->create([
             'name' => $name,
             'description' => $input['description'] ?? ($program['description'] ?? null),
-            'draft' => $program,
+            'program' => $program,
         ]);
     }
 
     public function definitionCount(): int
     {
         return (int) $this->pdo->query('SELECT COUNT(*) FROM workflow_definitions')->fetchColumn();
+    }
+
+    /** @return array<string, mixed>|null */
+    public function storedProgramRow(string $id): ?array
+    {
+        $row = $this->find($id);
+        if ($row === null) {
+            return null;
+        }
+        return $this->storedProgram($row);
     }
 
     /** @return array<string, mixed> */
@@ -399,22 +358,16 @@ final class WorkflowService
      */
     public function validateRequest(array $input): array
     {
-        $program = $input['program'] ?? null;
+        $program = $input['program'] ?? $input['draft'] ?? null;
         if ($program === null && isset($input['definitionId']) && is_string($input['definitionId']) && $input['definitionId'] !== '') {
-            $source = isset($input['source']) && is_string($input['source']) ? $input['source'] : 'draft';
-            if ($source === 'version') {
-                $version = isset($input['version']) ? (int) $input['version'] : 0;
-                $program = $this->version($input['definitionId'], $version)['program'];
-            } else {
-                $row = $this->requireRow($input['definitionId']);
-                $program = $this->decode((string) $row['draft_json']);
-            }
+            $row = $this->requireRow($input['definitionId']);
+            $program = $this->storedProgram($row);
         }
         if ($program === null) {
             throw new \InvalidArgumentException('invalid_workflow');
         }
-        $publish = ($input['publish'] ?? false) === true;
-        $result = WorkflowValidator::validate($program, $publish, $this->catalogue);
+        $strict = ($input['strict'] ?? false) === true || ($input['publish'] ?? false) === true;
+        $result = WorkflowValidator::validate($program, $strict, $this->catalogue);
         $errors = $result['errors'];
         if (array_key_exists('sampleInputs', $input)) {
             $errors = array_merge($errors, WorkflowValidator::validateSampleInputs($program, $input['sampleInputs']));
@@ -442,25 +395,62 @@ final class WorkflowService
         return is_array($decoded) ? $decoded : [];
     }
 
+    /** @param array<string, mixed> $input */
+    private function hasProgramInput(array $input): bool
+    {
+        return array_key_exists('program', $input) || array_key_exists('draft', $input);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function programFromInput(array $input): ?array
+    {
+        if (!$this->hasProgramInput($input)) {
+            return null;
+        }
+        $program = $input['program'] ?? $input['draft'] ?? null;
+        return is_array($program) ? $program : null;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function storedProgram(array $row): ?array
+    {
+        if (!isset($row['draft_json']) || $row['draft_json'] === null) {
+            return null;
+        }
+        $raw = (string) $row['draft_json'];
+        if ($raw === '') {
+            return null;
+        }
+        return $this->decode($raw);
+    }
+
     /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function publicDefinition(array $row, bool $includeDraft): array
+    private function publicDefinition(array $row, bool $includeProgram): array
     {
+        $saved = $this->storedProgram($row) !== null;
         $payload = [
             'id' => (string) $row['id'],
             'name' => (string) $row['name'],
             'description' => $row['description'] !== null ? (string) $row['description'] : null,
-            'currentVersion' => (int) $row['current_version'],
+            'saved' => $saved,
             'enabled' => ((int) $row['enabled']) === 1,
             'archived' => $row['archived_at'] !== null,
             'revision' => (int) $row['revision'],
             'createdAt' => (string) $row['created_at'],
             'updatedAt' => (string) $row['updated_at'],
         ];
-        if ($includeDraft) {
-            $payload['draft'] = $this->decode((string) $row['draft_json']);
+        if ($includeProgram) {
+            $program = $this->storedProgram($row);
+            if ($program !== null) {
+                $payload['program'] = $program;
+            }
+            // Back-compat for clients still reading `draft` until they migrate.
+            if ($program !== null) {
+                $payload['draft'] = $program;
+            }
         }
         return $payload;
     }

@@ -98,7 +98,7 @@ export function PromptQueue({
         <div className="prompt-queue-run">
           <div>
             <strong>{workflowName || "Workflow"}</strong>
-            <p>User-created workflow · v{session.workflowRun.version}</p>
+            <p>Custom workflow run</p>
           </div>
           <span className={`pill ${statusClass(status)}`}>{status}</span>
         </div>

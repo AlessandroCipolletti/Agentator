@@ -52,7 +52,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'acceptance suite uses the attachments transcription schema');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'acceptance suite uses the attachments transcription schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Acceptance test worker', '0.0.0');
@@ -95,11 +95,7 @@ $inbox = new InboxService($pdo, $workers);
 $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
-    $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    if ((int) ($created['currentVersion'] ?? 0) > 0) {
-        return $created;
-    }
-    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
+    return $workflows->create(['name' => $name, 'program' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {
@@ -109,7 +105,6 @@ $startInput = static function (array $session, array $definition, string $text, 
         'selection' => [
             'kind' => 'workflow',
             'definitionId' => $definition['id'],
-            'version' => $definition['currentVersion'],
             'inputs' => [],
         ],
         'model' => ['id' => 'fixture', 'speed' => 'standard'],
@@ -703,7 +698,7 @@ $missingDef = $publish('ACC26 missing ' . $suffix, [
         ],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_versions SET program_json = :program_json WHERE definition_id = :id AND version = :version')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program_json WHERE id = :id')->execute([
     'program_json' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Missing items',
@@ -721,7 +716,6 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program_json WHERE d
         ],
     ], JSON_UNESCAPED_SLASHES),
     'id' => $missingDef['id'],
-    'version' => $missingDef['currentVersion'],
 ]);
 $missingSession = $sessions->create($workspaceId, $workerId, ['title' => 'Acceptance missing ' . $suffix]);
 $missingStart = $runs->start($missingSession, $startInput($missingSession, $missingDef, 'missing', 'acc-missing-' . $suffix));
@@ -805,8 +799,7 @@ $pinStart = $runs->start($pinSession, $startInput($pinSession, $pinDef, 'pin', '
 $pinRunId = (string) ($pinStart['run']['id'] ?? '');
 $updated = $workflows->patch($pinDef['id'], [
     'expectedRevision' => $pinDef['revision'],
-    'publish' => true,
-    'draft' => [
+    'program' => [
         'schemaVersion' => 1,
         'name' => 'Pinned version',
         'inputs' => [],
@@ -816,7 +809,7 @@ $updated = $workflows->patch($pinDef['id'], [
     ],
 ]);
 $pinRun = $runs->get($pinRunId) ?? [];
-expect((int) ($pinRun['version'] ?? 0) === 1, 'A16 existing run stays on the pinned version');
+expect(str_contains((string) (($pinRun['program']['blocks'][0]['template'] ?? '')), 'Version one'), 'A16 existing run keeps the snapshot program from start');
 $pinClaim = $claimFor($pinSession['id']);
 expect(is_array($pinClaim) && str_contains((string) ($pinClaim['payload']['text'] ?? ''), 'Version one'), 'A16 in-progress run still uses version one text');
 $finish($pinClaim, 'succeeded', 'acc-pin-1-' . $suffix, 'one');
@@ -824,7 +817,7 @@ $pinSecond = $claimFor($pinSession['id']);
 $finish($pinSecond, 'succeeded', 'acc-pin-2-' . $suffix, 'two');
 $newSession = $sessions->create($workspaceId, $workerId, ['title' => 'Acceptance pin new ' . $suffix]);
 $newStart = $runs->start($newSession, $startInput($newSession, $updated, 'pin new', 'acc-pin-new-' . $suffix));
-expect((int) (($newStart['run']['version'] ?? 0)) === 2, 'A16 new invocation selects the published version');
+expect(str_contains((string) (($newStart['run']['program']['blocks'][0]['template'] ?? '')), 'Version two'), 'A16 new invocation uses the updated saved program');
 $newClaim = $claimFor($newSession['id']);
 expect(is_array($newClaim) && str_contains((string) ($newClaim['payload']['text'] ?? ''), 'Version two'), 'A16 new run uses version two text');
 $finish($newClaim, 'succeeded', 'acc-pin-new-ok-' . $suffix, 'new');
@@ -970,7 +963,7 @@ $createHttp = $app->handle('POST', '/api/v1/workflows', [
     'Idempotency-Key' => 'acc-a13-' . $suffix,
 ], json_encode([
     'name' => 'ACC26 custom ' . $suffix,
-    'draft' => [
+    'program' => [
         'schemaVersion' => 1,
         'name' => 'Custom acceptance',
         'inputs' => [],
@@ -981,28 +974,16 @@ $createHttp = $app->handle('POST', '/api/v1/workflows', [
 ], JSON_UNESCAPED_SLASHES));
 expect($createHttp->status === 200, 'A13 custom workflow can be created through the API');
 $createdId = (string) ($createHttp->payload['data']['id'] ?? '');
-$publishHttp = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
+expect($createHttp->status === 200 && ($createHttp->payload['data']['saved'] ?? false) === true, 'A13 custom workflow is saved after create');
+$saveHttp = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
     'Origin' => $origin,
     'Content-Type' => 'application/json',
     Csrf::HEADER => $browser['csrf'],
-    'Idempotency-Key' => 'acc-a13-pub-' . $suffix,
+    'Idempotency-Key' => 'acc-a13-save-' . $suffix,
 ], json_encode([
     'expectedRevision' => 1,
-    'publish' => true,
-], JSON_UNESCAPED_SLASHES));
-expect($createHttp->status === 200 && (int) ($createHttp->payload['data']['currentVersion'] ?? 0) === 1, 'A13 custom workflow is active after create');
-expect($publishHttp->status === 200 && (int) ($publishHttp->payload['data']['currentVersion'] ?? 0) === 2, 'A13 custom workflow publishes independently');
-$publishV2 = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
-    'Cookie' => Cookies::NAME . '=' . $browser['token'],
-    'Origin' => $origin,
-    'Content-Type' => 'application/json',
-    Csrf::HEADER => $browser['csrf'],
-    'Idempotency-Key' => 'acc-a13-pub2-' . $suffix,
-], json_encode([
-    'expectedRevision' => (int) ($publishHttp->payload['data']['revision'] ?? 0),
-    'publish' => true,
-    'draft' => [
+    'program' => [
         'schemaVersion' => 1,
         'name' => 'Custom acceptance',
         'inputs' => [],
@@ -1011,7 +992,7 @@ $publishV2 = $app->handle('PATCH', '/api/v1/workflows/' . $createdId, [
         ],
     ],
 ], JSON_UNESCAPED_SLASHES));
-expect($publishV2->status === 200 && (int) ($publishV2->payload['data']['currentVersion'] ?? 0) === 3, 'A13 custom workflow is independently versioned');
+expect($saveHttp->status === 200 && ($saveHttp->payload['data']['program']['blocks'][0]['template'] ?? '') === 'Custom v2 {{userPrompt}}', 'A13 custom workflow updates in place');
 $listHttp = $app->handle('GET', '/api/v1/workflows', [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
     'Origin' => $origin,
@@ -1022,7 +1003,7 @@ foreach (($listHttp->payload['data']['items'] ?? []) as $item) {
         $listedCustom = true;
     }
 }
-expect($listedCustom, 'A13 published custom workflow appears in the composer list');
+expect($listedCustom, 'A13 saved custom workflow appears in the composer list');
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name = 'Auto Plan'")->fetchColumn() === 0, 'A13 does not seed Auto Plan');
 
 $ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'ACC26 %'")->fetchAll();
@@ -1042,7 +1023,6 @@ foreach ($ids as $row) {
         $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name LIKE 'ACC26 %'")->fetchColumn() === 0, 'acceptance tests clean up temporary definitions');

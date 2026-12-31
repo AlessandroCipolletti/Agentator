@@ -50,7 +50,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'workflow dispatch migration applied');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'workflow dispatch migration applied');
 $runMigration = (string) file_get_contents($root . '/migrations/20261226_0013_workflow_runs.sql');
 expect(!str_contains(strtolower($runMigration), 'insert into workflow_'), 'run migration inserts zero workflow rows');
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name IN ('Auto Plan', 'Example only')")->fetchColumn() === 0, 'fresh migrate still has no seeded workflow definitions');
@@ -91,11 +91,7 @@ $runs = new WorkflowRunService($pdo, $changes, $turns);
 $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
-    $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    if ((int) ($created['currentVersion'] ?? 0) > 0) {
-        return $created;
-    }
-    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
+    return $workflows->create(['name' => $name, 'program' => $program]);
 };
 
 $sequenceProgram = [
@@ -166,7 +162,6 @@ $startInput = static function (array $session, array $definition, string $text, 
         'selection' => [
             'kind' => 'workflow',
             'definitionId' => $definition['id'],
-            'version' => $definition['currentVersion'],
             'inputs' => $inputs,
         ],
         'model' => ['id' => 'fixture', 'speed' => 'standard'],
@@ -288,8 +283,7 @@ $pinned = $runs->get($pinId) ?? [];
 $v1Json = json_encode($pinned['program'] ?? [], JSON_UNESCAPED_SLASHES);
 $workflows->patch($promptDef['id'], [
     'expectedRevision' => $promptDef['revision'],
-    'publish' => true,
-    'draft' => [
+    'program' => [
         'schemaVersion' => 1,
         'name' => 'Three prompts edited',
         'inputs' => [],
@@ -302,9 +296,8 @@ $workflows->patch($promptDef['id'], [
         ]],
     ],
 ]);
-$afterPublish = $runs->get($pinId) ?? [];
-expect((int) ($afterPublish['version'] ?? 0) === 1, 'publishing v+1 does not change the pinned version');
-expect(json_encode($afterPublish['program'] ?? [], JSON_UNESCAPED_SLASHES) === $v1Json, 'pinned program JSON stays the published version at start');
+$afterEdit = $runs->get($pinId) ?? [];
+expect(json_encode($afterEdit['program'] ?? [], JSON_UNESCAPED_SLASHES) === $v1Json, 'in-flight run keeps the program snapshot from start');
 $promptDef = $workflows->get($promptDef['id']) ?? $promptDef;
 
 $restart = new App($config, $root . '/migrations');
@@ -564,7 +557,6 @@ $unpublished = $workflows->create(['name' => 'WFRUN unpublished ' . $suffix]);
 $unpublishedStart = false;
 $unpublishedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run unpublished ' . $suffix]);
 $unpublishedInput = $startInput($unpublishedSession, $unpublished, 'unpublished', 'unpublished-' . $suffix);
-$unpublishedInput['selection']['version'] = 1;
 try {
     $runs->start($unpublishedSession, $unpublishedInput);
 } catch (InvalidArgumentException $error) {
@@ -722,17 +714,6 @@ try {
 }
 expect($archivedStart, 'archived definitions cannot start');
 
-$staleVersion = false;
-$staleSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run L ' . $suffix]);
-$staleInput = $startInput($staleSession, $promptDef, 'stale version', 'stale-ver-' . $suffix);
-$staleInput['selection']['version'] = 1;
-try {
-    $runs->start($staleSession, $staleInput);
-} catch (InvalidArgumentException $error) {
-    $staleVersion = $error->getMessage() === 'stale_workflow_version';
-}
-expect($staleVersion, 'start requires the exact current published version');
-
 $secretWrite = false;
 try {
     $runs->writeBuiltin($longId, 'apiToken', 'nope');
@@ -814,7 +795,7 @@ $controlDef = $publish('WFRUN control ' . $suffix, [
 $freshPrompt = $workflows->get($promptDef['id']) ?? $promptDef;
 $newSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run new version ' . $suffix]);
 $newStart = $runs->start($newSession, $startInput($newSession, $freshPrompt, 'new version', 'new-version-' . $suffix));
-expect((int) ($newStart['run']['version'] ?? 0) === (int) $freshPrompt['currentVersion'], 'a new invocation uses the current published version');
+expect(($newStart['run']['program']['blocks'][0]['template'] ?? '') === ($freshPrompt['program']['blocks'][0]['template'] ?? ''), 'a new invocation uses the current saved program');
 $runs->cancel((string) $newStart['run']['id'], ['expectedRevision' => $newStart['run']['revision'] ?? 0]);
 
 $pauseSession = $sessions->create($workspaceId, $workerId, ['title' => 'Run pause claim ' . $suffix]);
@@ -1049,7 +1030,6 @@ foreach ($ids as $row) {
         $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name LIKE 'WFRUN %'")->fetchColumn() === 0, 'workflow run tests clean up temporary definitions');

@@ -371,7 +371,7 @@ export function SessionDetails({
             <a href="#workflow-run">Associated run {session.workflowRun.id}</a>
           </p>
           <p>
-            Status {session.workflowRun.status}. Pinned version {session.workflowRun.version}. Cursor index{" "}
+            Status {session.workflowRun.status}. Run snapshot from start. Cursor index{" "}
             {String(session.workflowRun.cursor.index ?? 0)}.
           </p>
           {session.workflowRun.status === "paused_quota" ? (

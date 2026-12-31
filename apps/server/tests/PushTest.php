@@ -71,7 +71,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'push tests use the attachments transcription schema');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'push tests use the attachments transcription schema');
 
 $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 expect(in_array('push_subscriptions', $tables, true), 'push_subscriptions table exists');

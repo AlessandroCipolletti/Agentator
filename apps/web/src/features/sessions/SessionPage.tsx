@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   decodeComposerSelection,
-  encodeComposerSelection,
   type CapabilityCatalogue,
   type CredentialProfile,
   type InteractionRecord,
@@ -27,7 +26,7 @@ import {
   fetchProject,
   fetchQueue,
   fetchWorkflowRun,
-  fetchWorkflowVersion,
+  fetchWorkflow,
   fetchWorkflows,
   fetchWorkspace,
   approveDirtyBaseline,
@@ -214,9 +213,9 @@ export function SessionPage() {
           }
         })
         .catch(() => undefined);
-      void fetchWorkflows("enabled=1&archive=active")
+      void fetchWorkflows("enabled=1&archive=active&saved=1")
         .then((items) => {
-          setWorkflows(items.filter((item) => item.enabled && !item.archived && item.currentVersion > 0));
+          setWorkflows(items.filter((item) => item.enabled && !item.archived && item.saved));
           setWorkflowsLoaded(true);
         })
         .catch(() => undefined);
@@ -505,10 +504,7 @@ export function SessionPage() {
       setError("The selected workflow is no longer available in the composer.");
       return;
     }
-    if (current.currentVersion !== selected.version) {
-      void chooseMode(encodeComposerSelection({ kind: "workflow", definitionId: current.id, version: current.currentVersion }));
-    }
-  }, [workflows, workflowsLoaded, selected?.kind, selected?.kind === "workflow" ? selected.definitionId : "", selected?.kind === "workflow" ? selected.version : 0]);
+  }, [workflows, workflowsLoaded, selected?.kind, selected?.kind === "workflow" ? selected.definitionId : ""]);
 
   async function chooseMode(value: string) {
     const seq = ++chooseSeqRef.current;
@@ -522,19 +518,21 @@ export function SessionPage() {
       return;
     }
     try {
-      const published = await fetchWorkflowVersion(next.definitionId, next.version);
+      const loaded = await fetchWorkflow(next.definitionId);
       if (seq !== chooseSeqRef.current) return;
-      const inputs = publishedInputs(published.program);
+      const workflowProgram = loaded.program ?? loaded.draft;
+      if (!workflowProgram) throw new Error("missing");
+      const inputs = publishedInputs(workflowProgram);
       setWorkflowInputs(inputs);
       setWorkflowParams(defaultParamValues(inputs));
-      setWorkflowDeferred(programHasDeferredBlocks(published.program));
+      setWorkflowDeferred(programHasDeferredBlocks(workflowProgram));
       setError(null);
     } catch {
       if (seq !== chooseSeqRef.current) return;
       setWorkflowInputs([]);
       setWorkflowParams({});
       setWorkflowDeferred(true);
-      setError("The selected workflow version could not be loaded.");
+      setError("The selected workflow could not be loaded.");
     }
   }
 
@@ -637,7 +635,6 @@ export function SessionPage() {
       selection: {
         kind: "workflow",
         definitionId: selected.definitionId,
-        version: selected.version,
         inputs: encodeWorkflowInputs(workflowInputs, workflowParams),
       },
       model: { id: modelId, speed: "standard" },
@@ -981,7 +978,7 @@ export function SessionPage() {
             catalogue={catalogue}
             sending={sending}
             workflowSelected={workflowSelected}
-            selectedWorkflow={selected?.kind === "workflow" ? { definitionId: selected.definitionId, version: selected.version } : null}
+            selectedWorkflow={selected?.kind === "workflow" ? { definitionId: selected.definitionId } : null}
             workflowInputs={workflowInputs}
             workflowParams={workflowParams}
             paramIssues={paramIssues}

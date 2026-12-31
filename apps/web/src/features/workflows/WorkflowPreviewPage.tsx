@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   previewWorkflowProgram,
   validateSampleInputs,
-  validateWorkflowProgram,
-  type CapabilityCatalogue,
   type WorkflowDefinition,
   type WorkflowIssue,
   type WorkflowPreview,
   type WorkflowProgram,
 } from "@agentator/contracts";
-import { fetchCapabilities, fetchChanges, fetchWorkflow, patchWorkflow, validateWorkflow } from "../../api/client";
+import { fetchChanges, fetchWorkflow, validateWorkflow } from "../../api/client";
 import { defaultParamValues, encodeWorkflowInputs, publishedInputs, validateWorkflowParams } from "./params";
 import { asProgram, programWithMeta } from "./program";
 import { previewTableRows, previewTotalLabel } from "./previewRows";
@@ -31,9 +29,7 @@ function parsedObject(text: string): Record<string, unknown> | null {
 
 export function WorkflowPreviewPage() {
   const { workflowId } = useParams();
-  const navigate = useNavigate();
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null);
-  const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [userPrompt, setUserPrompt] = useState("");
   const [sampleText, setSampleText] = useState("{}");
@@ -41,7 +37,6 @@ export function WorkflowPreviewPage() {
   const [preview, setPreview] = useState<WorkflowPreview | null>(null);
   const [errors, setErrors] = useState<WorkflowIssue[]>([]);
   const [valid, setValid] = useState<boolean | null>(null);
-  const [publishReady, setPublishReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,30 +46,20 @@ export function WorkflowPreviewPage() {
   const loadGenRef = useRef(0);
 
   const program = useMemo(
-    () => (definition ? programWithMeta(asProgram(definition.draft, definition.name), definition.name, definition.description ?? "") : asProgram(null, "Untitled workflow")),
+    () =>
+      definition
+        ? programWithMeta(asProgram(definition.program ?? definition.draft, definition.name), definition.name, definition.description ?? "")
+        : asProgram(null, "Untitled workflow"),
     [definition],
   );
   const inputs = publishedInputs(program);
-  const catalogueOptions = useMemo(
-    () => ({
-      modes: catalogue?.modes.map((item) => item.id),
-      models: catalogue?.models.map((item) => item.id),
-      speedExposed: catalogue?.speedExposed ?? true,
-      effortExposed: catalogue?.effortExposed ?? true,
-    }),
-    [catalogue],
-  );
   const rows = preview ? previewTableRows(preview, program, valid !== false) : [];
-
-  useEffect(() => {
-    void fetchCapabilities().then(setCatalogue).catch(() => undefined);
-  }, []);
 
   async function loadDraft(id: string, gen: number, resetSamples: boolean) {
     const loaded = await fetchWorkflow(id);
     if (gen !== loadGenRef.current) return;
     setDefinition(loaded);
-    const next = asProgram(loaded.draft, loaded.name);
+    const next = asProgram(loaded.program ?? loaded.draft, loaded.name);
     if (resetSamples) {
       const defaults = defaultParamValues(publishedInputs(next));
       setParamValues(defaults);
@@ -86,7 +71,6 @@ export function WorkflowPreviewPage() {
       }
       setPreview(previewWorkflowProgram(next, samples));
     }
-    setPublishReady(false);
     setReady(true);
   }
 
@@ -146,7 +130,6 @@ export function WorkflowPreviewPage() {
     const results = parsedObject(sampleResultText);
     if (samples === null) {
       setValid(null);
-      setPublishReady(false);
       setError(validateWorkflowParams(inputs, paramValues)[0]?.message ?? "Sample inputs must be a JSON object.");
       return;
     }
@@ -166,70 +149,10 @@ export function WorkflowPreviewPage() {
       setErrors([...report.errors, ...sampleErrors]);
       setPreview(report.preview ?? previewWorkflowProgram(program, samples, results));
       setValid(report.valid && sampleErrors.length === 0);
-      if (publish) setPublishReady(report.valid && sampleErrors.length === 0);
-      else setPublishReady(false);
       setError(report.valid && sampleErrors.length === 0 ? null : "Server validation found errors.");
       setNotice(report.valid ? "Server validation passed. Preview is not a run." : null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Validation failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function publishVersion() {
-    if (!definition || busy || !publishReady) return;
-    const local = validateWorkflowProgram(program, { ...catalogueOptions, publish: true });
-    if (!local.ok) {
-      setErrors(local.errors);
-      setError("Publish is blocked until validation errors are fixed.");
-      return;
-    }
-    const samples = sampleInputs();
-    const results = parsedObject(sampleResultText);
-    if (samples === null || results === null) {
-      setPublishReady(false);
-      setError("Publish needs the current sample inputs to pass validation again.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const report = await validateWorkflow({
-        program: cleanProgram(program),
-        publish: true,
-        sampleInputs: samples,
-        sampleResults: results,
-      });
-      if (!report.valid) {
-        setErrors(report.errors);
-        setPublishReady(false);
-        setValid(false);
-        setError("Publish is blocked until publish validation succeeds.");
-        setBusy(false);
-        return;
-      }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Publish validation failed.");
-      setBusy(false);
-      return;
-    }
-    try {
-      const updated = await patchWorkflow(definition.id, {
-        expectedRevision: definition.revision,
-        name: definition.name,
-        description: definition.description,
-        draft: cleanProgram(program),
-        publish: true,
-      });
-      setDefinition(updated);
-      setNotice(`Published version ${updated.currentVersion}.`);
-      setError(null);
-      navigate(`/workflows/${updated.id}/history`);
-    } catch (caught) {
-      const status = (caught as Error & { status?: number }).status;
-      const details = (caught as Error & { details?: { errors?: WorkflowIssue[] } }).details;
-      if (Array.isArray(details?.errors)) setErrors(details.errors);
-      setError(status === 409 ? "This workflow changed on another client. Reload before publishing." : caught instanceof Error ? caught.message : "Publish failed.");
     } finally {
       setBusy(false);
     }
@@ -271,12 +194,9 @@ export function WorkflowPreviewPage() {
           <Link to={`/workflows/${definition.id}`} className="btn-secondary">
             Edit workflow
           </Link>
-          <Link to={`/workflows/${definition.id}/history`} className="btn-secondary">
-            History
+          <Link to={`/workflows/${definition.id}/history?tab=runs`} className="btn-secondary">
+            Runs
           </Link>
-          <button type="button" className="btn-primary" disabled={busy || !publishReady} onClick={() => void publishVersion()}>
-            Publish version
-          </button>
         </div>
       </header>
       {error ? (
@@ -341,7 +261,6 @@ export function WorkflowPreviewPage() {
             <textarea
               value={userPrompt}
               onChange={(event) => {
-                setPublishReady(false);
                 setUserPrompt(event.target.value);
               }}
             />
@@ -353,7 +272,6 @@ export function WorkflowPreviewPage() {
                 <select
                   value={paramValues[input.name] ?? "false"}
                   onChange={(event) => {
-                    setPublishReady(false);
                     setParamValues((current) => ({ ...current, [input.name]: event.target.value }));
                   }}
                 >
@@ -364,7 +282,6 @@ export function WorkflowPreviewPage() {
                 <textarea
                   value={paramValues[input.name] ?? ""}
                   onChange={(event) => {
-                    setPublishReady(false);
                     setParamValues((current) => ({ ...current, [input.name]: event.target.value }));
                   }}
                 />
@@ -372,7 +289,6 @@ export function WorkflowPreviewPage() {
                 <input
                   value={paramValues[input.name] ?? ""}
                   onChange={(event) => {
-                    setPublishReady(false);
                     setParamValues((current) => ({ ...current, [input.name]: event.target.value }));
                   }}
                 />
@@ -389,7 +305,6 @@ export function WorkflowPreviewPage() {
               <textarea
                 value={sampleText}
                 onChange={(event) => {
-                  setPublishReady(false);
                   setSampleText(event.target.value);
                 }}
               />
@@ -399,7 +314,6 @@ export function WorkflowPreviewPage() {
               <textarea
                 value={sampleResultText}
                 onChange={(event) => {
-                  setPublishReady(false);
                   setSampleResultText(event.target.value);
                 }}
               />
@@ -410,7 +324,7 @@ export function WorkflowPreviewPage() {
               Validate draft
             </button>
             <button type="button" disabled={busy} onClick={() => void runValidate(true)}>
-              Validate for publish
+              Validate runnable workflow
             </button>
           </div>
         </aside>

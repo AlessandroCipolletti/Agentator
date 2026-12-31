@@ -45,7 +45,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'loop tests use the current schema');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'loop tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow loop test worker', '0.0.0');
@@ -83,11 +83,7 @@ $runs = new WorkflowRunService($pdo, $changes, $turns);
 $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
-    $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    if ((int) ($created['currentVersion'] ?? 0) > 0) {
-        return $created;
-    }
-    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
+    return $workflows->create(['name' => $name, 'program' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId, array $inputs = []) use ($sessions): array {
@@ -97,7 +93,6 @@ $startInput = static function (array $session, array $definition, string $text, 
         'selection' => [
             'kind' => 'workflow',
             'definitionId' => $definition['id'],
-            'version' => $definition['currentVersion'],
             'inputs' => $inputs,
         ],
         'model' => ['id' => 'fixture', 'speed' => 'standard'],
@@ -397,7 +392,7 @@ $unknownDef = $publish('WFLOOP unknown ' . $suffix, [
         ['id' => 'setBad', 'type' => 'set_variable', 'name' => 'copy', 'value' => ['literal' => 'ok']],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_versions SET program_json = :program_json WHERE definition_id = :id AND version = :version')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program_json WHERE id = :id')->execute([
     'program_json' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Unknown var',
@@ -407,7 +402,6 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program_json WHERE d
         ],
     ], JSON_UNESCAPED_SLASHES),
     'id' => $unknownDef['id'],
-    'version' => $unknownDef['currentVersion'],
 ]);
 $unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Loop unknown ' . $suffix]);
 $unknownStart = $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'unknown', 'unknown-' . $suffix));
@@ -1136,7 +1130,6 @@ foreach ($ids as $row) {
         $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name LIKE 'WFLOOP %'")->fetchColumn() === 0, 'loop tests clean up temporary definitions');

@@ -143,7 +143,7 @@ export function WorkflowRunDetailsPage() {
         <div>
           <h1>Workflow run</h1>
           <p className="workspace-subtitle">
-            {workflowName} · version {run.version} · {sessionTitle}
+            {workflowName} · {sessionTitle}
           </p>
         </div>
         <Link to={`/conversation/${run.sessionId}`} className="btn-primary">

@@ -36,7 +36,6 @@ import {
   isWorkflowValidateResult,
   isWorkflowRunRecord,
   isWorkflowRunPage,
-  isWorkflowVersionRecord,
   isAttachmentRecord,
   isAttachmentListing,
   isTranscriptionJob,
@@ -69,7 +68,6 @@ import {
   type WorkflowExport,
   type WorkflowValidateResult,
   type WorkflowRunRecord,
-  type WorkflowVersionRecord,
   type AttachmentRecord,
   type AttachmentListing,
   type TranscriptionJob,
@@ -488,15 +486,8 @@ export async function deleteWorkflow(id: string): Promise<{ deleted: true; id: s
   return mutateJson(`/api/v1/workflows/${id}`, {}, isWorkflowDeleted, "DELETE");
 }
 
-export async function fetchWorkflowVersion(id: string, version: number): Promise<WorkflowVersionRecord> {
-  const response = await fetch(apiUrl(`/api/v1/workflows/${id}/versions/${version}`), { credentials: "include" });
-  return parseEnvelope(response, isWorkflowVersionRecord);
-}
-
-export async function exportWorkflow(id: string, source: "draft" | "version" = "draft", version?: number): Promise<WorkflowExport> {
-  const params = new URLSearchParams({ source });
-  if (version !== undefined) params.set("version", String(version));
-  const response = await fetch(apiUrl(`/api/v1/workflows/${id}/export?${params}`), { credentials: "include" });
+export async function exportWorkflow(id: string): Promise<WorkflowExport> {
+  const response = await fetch(apiUrl(`/api/v1/workflows/${id}/export`), { credentials: "include" });
   return parseEnvelope(response, isWorkflowExport);
 }
 

@@ -30,15 +30,17 @@ test("composer selection keeps native mode ids distinct from workflow ids", () =
   const workflow = encodeComposerSelection({
     kind: "workflow",
     definitionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-    version: 2,
   });
   assert.equal(native, "native:agent");
-  assert.equal(workflow, "workflow:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:2");
+  assert.equal(workflow, "workflow:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
   assert.deepEqual(decodeComposerSelection(native), { kind: "native", mode: "agent" });
   assert.deepEqual(decodeComposerSelection(workflow), {
     kind: "workflow",
     definitionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-    version: 2,
+  });
+  assert.deepEqual(decodeComposerSelection("workflow:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:2"), {
+    kind: "workflow",
+    definitionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
   });
   assert.equal(decodeComposerSelection("agent"), null);
 });
@@ -262,9 +264,9 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(list, /Unarchive/);
   assert.equal(list.includes("Quick review"), false);
   assert.equal(list.includes("Release checklist"), false);
-  assert.match(editor, />\s*Save\s*</);
+  assert.match(editor, /Save pending|Saving|Saved/);
   assert.match(editor, /workflow-builder/);
-  assert.match(editor, /Unsaved changes/);
+  assert.match(editor, /Incomplete \(not saved\)/);
   assert.match(editor, /Workflow settings/);
   assert.match(editor, /More actions/);
   assert.match(editor, /Discard unsaved changes/);
@@ -279,9 +281,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(blocks, /validationPathForBlock/);
   assert.match(blocks, /No then steps/);
   assert.match(blocks, /No loop steps yet/);
-  assert.match(editor, /History/);
-  assert.match(history, /Read-only version/);
-  assert.match(history, /readOnly/);
+  assert.match(editor, /Runs/);
   assert.match(editor, /Duplicate/);
   assert.match(editor, /Disable/);
   assert.match(editor, /Archive/);
@@ -309,7 +309,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(list, /No workflow definitions match this archive filter/);
   assert.match(list, /Delete this workflow/);
   assert.match(list, /matchesQuery/);
-  assert.match(session, /Start pins the published version/);
+  assert.match(session, /current saved workflow/);
   assert.match(session, /cannot start yet/);
   assert.match(session, /Pause waits at the next durable boundary/);
   assert.match(session, /Current block:/);
@@ -321,7 +321,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /generated · \{String\(item\.label \?\? item\.blockId\)\}/);
   assert.match(session, /Completed workflow/);
   assert.match(session, /No invented percentage/);
-  assert.match(history, /Run history/);
+  assert.match(history, /Recent runs/);
   assert.match(client, /\/runs/);
   assert.match(session, /disabled=\{!\["queued", "running", "waiting_interaction"\]\.includes\(session\.workflowRun\.status\)\}/);
   assert.match(session, /disabled=\{session\.workflowRun\.status !== "paused_user"\}/);
@@ -358,10 +358,8 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(preview, /Preview workflow/);
   assert.match(preview, /Execution preview/);
   assert.match(preview, /Sample inputs/);
-  assert.match(preview, /Validate for publish/);
+  assert.match(preview, /Validate runnable workflow/);
   assert.match(preview, /Sample results JSON/);
-  assert.match(preview, /Publish version/);
-  assert.match(preview, /publishReady/);
   assert.match(preview, /Preview is not a run/);
   assert.match(preview, /Estimated prompts: unknown|previewTotalLabel/);
   assert.match(preview, /Unknown loop totals stay unknown/);
@@ -370,16 +368,12 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(preview, /\/history/);
   assert.equal(preview.includes("32 estimated"), false);
   assert.equal(preview.includes("Estimated prompts 32"), false);
-  assert.match(history, /Versions/);
-  assert.match(history, /Published versions/);
-  assert.match(history, /Current/);
+  assert.match(history, /Recent runs/);
   assert.match(history, /Open conversation/);
-  assert.match(history, /does not rewrite an existing run/);
+  assert.match(history, /program snapshot/);
   assert.match(history, /cursorReadyRef/);
   assert.match(history, /loadGenRef/);
-  assert.match(history, /published-versions/);
   assert.match(history, /recent-runs/);
-  assert.match(history, /tab === "versions"/);
   assert.match(runDetails, /Completed prompts/);
   assert.match(runDetails, /Current step/);
   assert.match(runDetails, /Prompt execution history/);
@@ -395,7 +389,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.equal(runDetails.includes("resumeWorkflowRun"), false);
   assert.equal(runDetails.includes("cancelWorkflowRun"), false);
   assert.match(session, /Open run details/);
-  assert.match(editor, /Export published version/);
+  assert.match(editor, />\s*Export\s*</);
   assert.match(editor, /downloadJson/);
   assert.match(list, /Preview is not a run/);
   assert.match(list, /\/preview/);

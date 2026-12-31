@@ -337,7 +337,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.equal(safeReturnPath("/settings/credentials"), "/settings/credentials");
   assert.equal(safeReturnPath("/settings/security"), "/settings/security");
   assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview");
-  assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history/2"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history/2");
+  assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/history");
   assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
   assert.equal(safeReturnPath("/workflow-runs/bbbbbbbb-cccc-dddd-eeee-ffffffffffff"), "/workspace");
   assert.match(settings, /NotificationsPanel/);

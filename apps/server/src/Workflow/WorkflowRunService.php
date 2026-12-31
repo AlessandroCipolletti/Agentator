@@ -124,8 +124,7 @@ final class WorkflowRunService
 
         $selection = isset($input['selection']) && is_array($input['selection']) ? $input['selection'] : [];
         $definitionId = isset($selection['definitionId']) && is_string($selection['definitionId']) ? $selection['definitionId'] : '';
-        $version = isset($selection['version']) ? (int) $selection['version'] : 0;
-        if (preg_match('/^[0-9a-f-]{36}$/i', $definitionId) !== 1 || $version < 1) {
+        if (preg_match('/^[0-9a-f-]{36}$/i', $definitionId) !== 1) {
             throw new \InvalidArgumentException('invalid_workflow');
         }
 
@@ -151,16 +150,14 @@ final class WorkflowRunService
         if ($definition === null) {
             throw new \InvalidArgumentException('missing');
         }
-        if ((int) $definition['enabled'] !== 1 || $definition['archived_at'] !== null || (int) $definition['current_version'] < 1) {
+        if ((int) $definition['enabled'] !== 1 || $definition['archived_at'] !== null) {
             throw new \InvalidArgumentException('workflow_unavailable');
         }
-        if ((int) $definition['current_version'] !== $version) {
-            throw new \InvalidArgumentException('stale_workflow_version');
-        }
-        $program = $this->publishedProgram($definitionId, $version);
+        $program = $this->definitionProgram($definition);
         $this->assertExecutable($program);
         $inputs = $this->normalizeInputs($selection['inputs'] ?? []);
         $resolvedInputs = $this->resolveInputs($program, $inputs);
+        $version = 1;
 
         $payloadHash = hash('sha256', json_encode([
             'text' => $text,
@@ -3182,14 +3179,13 @@ final class WorkflowRunService
         return is_array($row) ? $row : null;
     }
 
-    /** @return array<string, mixed> */
-    private function publishedProgram(string $definitionId, int $version): array
+    /**
+     * @param array<string, mixed> $definition
+     * @return array<string, mixed>
+     */
+    private function definitionProgram(array $definition): array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT program_json FROM workflow_versions WHERE definition_id = :id AND version = :version'
-        );
-        $statement->execute(['id' => $definitionId, 'version' => $version]);
-        $json = $statement->fetchColumn();
+        $json = $definition['draft_json'] ?? null;
         if (!is_string($json) || $json === '') {
             throw new \InvalidArgumentException('workflow_unavailable');
         }

@@ -45,7 +45,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'discover tests use the current schema');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'discover tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow discover test worker', '0.0.0');
@@ -83,11 +83,7 @@ $runs = new WorkflowRunService($pdo, $changes, $turns);
 $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
-    $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    if ((int) ($created['currentVersion'] ?? 0) > 0) {
-        return $created;
-    }
-    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
+    return $workflows->create(['name' => $name, 'program' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {
@@ -97,7 +93,6 @@ $startInput = static function (array $session, array $definition, string $text, 
         'selection' => [
             'kind' => 'workflow',
             'definitionId' => $definition['id'],
-            'version' => $definition['currentVersion'],
             'inputs' => [],
         ],
         'model' => ['id' => 'fixture', 'speed' => 'standard'],
@@ -396,6 +391,5 @@ foreach ($ids as $row) {
         $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }

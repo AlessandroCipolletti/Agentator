@@ -90,7 +90,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'dispatch migration applied');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'dispatch migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow dispatch test worker', '0.0.0');
@@ -129,11 +129,7 @@ $interactions = new InteractionService($pdo, $changes);
 $suffix = substr($enrolled['id'], 0, 8);
 
 $publish = static function (string $name, array $program) use ($workflows): array {
-    $created = $workflows->create(['name' => $name, 'draft' => $program]);
-    if ((int) ($created['currentVersion'] ?? 0) > 0) {
-        return $created;
-    }
-    return $workflows->patch($created['id'], ['expectedRevision' => (int) $created['revision'], 'publish' => true, 'draft' => $program]);
+    return $workflows->create(['name' => $name, 'program' => $program]);
 };
 
 $startInput = static function (array $session, array $definition, string $text, string $clientId) use ($sessions): array {
@@ -143,7 +139,6 @@ $startInput = static function (array $session, array $definition, string $text, 
         'selection' => [
             'kind' => 'workflow',
             'definitionId' => $definition['id'],
-            'version' => $definition['currentVersion'],
             'inputs' => [],
         ],
         'model' => ['id' => 'fixture', 'speed' => 'standard'],
@@ -453,7 +448,7 @@ $badModel = $publish('WFDISP model ' . $suffix, [
         ['id' => 'p1', 'type' => 'prompt', 'label' => 'First', 'template' => 'Hi {{userPrompt}}', 'nativeMode' => 'agent'],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE definition_id = :id AND version = :version')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program WHERE id = :id')->execute([
     'program' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Bad model',
@@ -463,7 +458,6 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE defini
         ],
     ], JSON_UNESCAPED_SLASHES),
     'id' => $badModel['id'],
-    'version' => $badModel['currentVersion'],
 ]);
 $modelSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch model ' . $suffix]);
 $modelStart = $runs->start($modelSession, $startInput($modelSession, $badModel, 'no fallback', 'model-' . $suffix));
@@ -478,7 +472,7 @@ $unknownDef = $publish('WFDISP unknown ' . $suffix, [
         ['id' => 'p1', 'type' => 'prompt', 'label' => 'First', 'template' => 'Hi {{userPrompt}}', 'nativeMode' => 'agent'],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE definition_id = :id AND version = :version')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program WHERE id = :id')->execute([
     'program' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Unknown path',
@@ -488,7 +482,6 @@ $pdo->prepare('UPDATE workflow_versions SET program_json = :program WHERE defini
         ],
     ], JSON_UNESCAPED_SLASHES),
     'id' => $unknownDef['id'],
-    'version' => $unknownDef['currentVersion'],
 ]);
 $unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Dispatch unknown ' . $suffix]);
 $unknownStart = $runs->start($unknownSession, $startInput($unknownSession, $unknownDef, 'reject', 'unk-' . $suffix));
@@ -628,7 +621,6 @@ foreach ($ids as $row) {
         $pdo->prepare('UPDATE turns SET run_id = NULL, block_execution_key = NULL WHERE run_id = :id')->execute(['id' => $run['id']]);
         $pdo->prepare('DELETE FROM workflow_runs WHERE id = :id')->execute(['id' => $run['id']]);
     }
-    $pdo->prepare('DELETE FROM workflow_versions WHERE definition_id = :id')->execute(['id' => $id]);
     $pdo->prepare('DELETE FROM workflow_definitions WHERE id = :id')->execute(['id' => $id]);
 }
 expect((int) $pdo->query("SELECT COUNT(*) FROM workflow_definitions WHERE name LIKE 'WFDISP %'")->fetchColumn() === 0, 'workflow dispatch tests clean up temporary definitions');

@@ -37,8 +37,8 @@ function ImportPreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
   );
 }
 
-function versionLabel(item: WorkflowDefinition): string {
-  return item.currentVersion > 0 ? `v${item.currentVersion}` : "Unsaved";
+function savedLabel(item: WorkflowDefinition): string {
+  return item.saved ? "Ready" : "Incomplete";
 }
 
 function matchesQuery(item: WorkflowDefinition, query: string): boolean {
@@ -239,20 +239,12 @@ export function WorkflowsPage() {
         },
       ];
       const created = await createWorkflow(
-        { name: name.trim(), description: description.trim() || undefined, draft },
+        { name: name.trim(), description: description.trim() || undefined, program: draft },
         key,
       );
-      const active =
-        created.currentVersion > 0
-          ? created
-          : await patchWorkflow(created.id, {
-              expectedRevision: created.revision,
-              draft,
-              publish: true,
-            });
       createKeyRef.current = null;
       setCreateOpen(false);
-      navigate(`/workflows/${active.id}`);
+      navigate(`/workflows/${created.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Workflow could not be created.");
     } finally {
@@ -293,18 +285,10 @@ export function WorkflowsPage() {
     setWriting(true);
     try {
       const created = await importWorkflow({ program: importReview.program });
-      const active =
-        created.currentVersion > 0
-          ? created
-          : await patchWorkflow(created.id, {
-              expectedRevision: created.revision,
-              draft: importReview.program,
-              publish: true,
-            });
       setImportText("");
       setImportReview(null);
       setImportOpen(false);
-      navigate(`/workflows/${active.id}`);
+      navigate(`/workflows/${created.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Import was rejected.");
     } finally {
@@ -331,14 +315,7 @@ export function WorkflowsPage() {
     setBusyId(item.id);
     try {
       const copy = await duplicateWorkflow(item.id);
-      const active =
-        copy.currentVersion > 0
-          ? copy
-          : await patchWorkflow(copy.id, {
-              expectedRevision: copy.revision,
-              publish: true,
-            });
-      navigate(`/workflows/${active.id}`);
+      navigate(`/workflows/${copy.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Duplicate failed.");
     } finally {
@@ -346,8 +323,8 @@ export function WorkflowsPage() {
     }
   }
 
-  async function removeDraft(item: WorkflowDefinition) {
-    if (busyId || item.currentVersion !== 0) return;
+  async function removeWorkflow(item: WorkflowDefinition) {
+    if (busyId) return;
     if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
     setBusyId(item.id);
     try {
@@ -415,7 +392,7 @@ export function WorkflowsPage() {
             <thead>
               <tr>
                 <th>Workflow</th>
-                <th>Version</th>
+                <th>Status</th>
                 <th>Status</th>
                 <th>Runs</th>
                 <th>Edit</th>
@@ -433,7 +410,7 @@ export function WorkflowsPage() {
                       </span>
                     </Link>
                   </td>
-                  <td>{versionLabel(item)}</td>
+                  <td>{savedLabel(item)}</td>
                   <td>
                     <span className={item.enabled ? "pill ok" : "pill"}>{item.enabled ? "Enabled" : "Disabled"}</span>
                     {item.archived ? <span className="pill">Archived</span> : null}
@@ -448,7 +425,7 @@ export function WorkflowsPage() {
                         <summary aria-label={`More actions for ${item.name}`}>More</summary>
                         <div className="workflow-more-menu">
                           <Link to={`/workflows/${item.id}/preview`}>Preview</Link>
-                          <Link to={`/workflows/${item.id}/history`}>History</Link>
+                          <Link to={`/workflows/${item.id}/history?tab=runs`}>Runs</Link>
                           <button type="button" disabled={busyId === item.id} onClick={() => void duplicate(item)}>
                             Duplicate
                           </button>
@@ -458,11 +435,9 @@ export function WorkflowsPage() {
                           <button type="button" disabled={busyId === item.id} onClick={() => void patchFlags(item, { archived: !item.archived })}>
                             {item.archived ? "Unarchive" : "Archive"}
                           </button>
-                          {item.currentVersion === 0 ? (
-                            <button type="button" disabled={busyId === item.id} onClick={() => void removeDraft(item)}>
-                              Delete
-                            </button>
-                          ) : null}
+                          <button type="button" disabled={busyId === item.id} onClick={() => void removeWorkflow(item)}>
+                            Delete
+                          </button>
                         </div>
                       </details>
                     </div>
@@ -565,8 +540,8 @@ export function WorkflowsPage() {
           >
             <header className="workflow-modal-head">
               <div>
-                <h2 id="import-workflow-title">Import a draft</h2>
-                <p className="workspace-subtitle">Import writes a draft only. It does not publish or seed a built-in workflow.</p>
+                <h2 id="import-workflow-title">Import workflow</h2>
+                <p className="workspace-subtitle">Import saves a runnable program when validation passes. Built-in workflows are never seeded.</p>
               </div>
               <button
                 type="button"

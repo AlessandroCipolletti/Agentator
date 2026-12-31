@@ -49,7 +49,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'waiting recovery migration applied');
+expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'waiting recovery migration applied');
 
 $quota = FailureClassifier::classify(['error' => 'quota_exhausted', 'quotaResetAt' => '2026-12-27T00:00:00Z']);
 expect($quota['class'] === 'quota_exhausted' && $quota['quotaResetAt'] !== null, 'confirmed quota reset is recorded');

@@ -106,14 +106,6 @@ export function App() {
                 }
               />
               <Route
-                path="/workflows/:workflowId/history/:version"
-                element={
-                  <RequireAuth>
-                    <WorkflowHistoryPage />
-                  </RequireAuth>
-                }
-              />
-              <Route
                 path="/workflows/:workflowId/history"
                 element={
                   <RequireAuth>

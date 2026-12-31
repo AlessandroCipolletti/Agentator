@@ -53,7 +53,7 @@ export function ConversationComposer({
   catalogue: CapabilityCatalogue | null;
   sending: boolean;
   workflowSelected: boolean;
-  selectedWorkflow: { definitionId: string; version: number } | null;
+  selectedWorkflow: { definitionId: string } | null;
   workflowInputs: WorkflowInput[];
   workflowParams: Record<string, string>;
   paramIssues: Array<{ name: string; message: string }>;
@@ -232,7 +232,7 @@ export function ConversationComposer({
                   </button>
                 ) : null}
                 {workflows.map((item) => {
-                  const value = encodeComposerSelection({ kind: "workflow", definitionId: item.id, version: item.currentVersion });
+                  const value = encodeComposerSelection({ kind: "workflow", definitionId: item.id });
                   return (
                     <button
                       key={item.id}
@@ -251,7 +251,7 @@ export function ConversationComposer({
                     </button>
                   );
                 })}
-                {selected?.kind === "workflow" && !workflows.some((item) => item.id === selected.definitionId && item.currentVersion === selected.version) ? (
+                {selected?.kind === "workflow" && !workflows.some((item) => item.id === selected.definitionId && item.saved) ? (
                   <button type="button" role="option" className="picker-option selected" onClick={() => setModeOpen(false)}>
                     <strong>Selected workflow</strong>
                     <span>workflow</span>
@@ -331,11 +331,11 @@ export function ConversationComposer({
             </optgroup>
             <optgroup label="Custom workflows">
               {workflows.map((item) => (
-                <option key={item.id} value={encodeComposerSelection({ kind: "workflow", definitionId: item.id, version: item.currentVersion })}>
+                <option key={item.id} value={encodeComposerSelection({ kind: "workflow", definitionId: item.id })}>
                   {item.name} · workflow
                 </option>
               ))}
-              {selected?.kind === "workflow" && !workflows.some((item) => item.id === selected.definitionId && item.currentVersion === selected.version) ? (
+              {selected?.kind === "workflow" && !workflows.some((item) => item.id === selected.definitionId && item.saved) ? (
                 <option value={modeChoice}>Selected workflow · workflow</option>
               ) : null}
             </optgroup>
@@ -349,7 +349,7 @@ export function ConversationComposer({
       {workflowSelected && selectedWorkflow ? (
         <section className="stack workflow-composer-inputs">
           <p>
-            Custom workflow {selectedWorkflow.definitionId} version {selectedWorkflow.version}. Native mode ids and workflow ids stay distinct even if labels
+            Custom workflow {selectedWorkflow.definitionId}. Native mode ids and workflow ids stay distinct even if labels
             collide.
           </p>
           <p>Input context uses the composer prompt as userPrompt. Declared inputs are validated before start.</p>
@@ -381,7 +381,7 @@ export function ConversationComposer({
           {workflowDeferred ? (
             <p>This published workflow contains blocks that cannot start yet.</p>
           ) : (
-            <p>Start pins the published version and creates one durable run. Each generated prompt is dispatched as one native turn in this session.</p>
+            <p>Start creates one durable run with the current saved workflow. Each generated prompt is dispatched as one native turn in this session.</p>
           )}
         </section>
       ) : null}

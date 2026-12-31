@@ -10,7 +10,6 @@ import {
   type WorkflowInput,
   type WorkflowIssue,
   type WorkflowProgram,
-  type WorkflowVersionRecord,
 } from "@agentator/contracts";
 import {
   deleteWorkflow,
@@ -19,7 +18,6 @@ import {
   fetchCapabilities,
   fetchChanges,
   fetchWorkflow,
-  fetchWorkflowVersion,
   patchWorkflow,
 } from "../../api/client";
 import { BlockEditor } from "./BlockEditor";
@@ -48,13 +46,12 @@ export function WorkflowEditorPage() {
   const [description, setDescription] = useState("");
   const [program, setProgram] = useState<WorkflowProgram>(asProgram(null, "Untitled workflow"));
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
-  const [versions, setVersions] = useState<WorkflowVersionRecord[]>([]);
   const [jsonText, setJsonText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "pending" | "saving" | "saved">("idle");
   const [serverErrors, setServerErrors] = useState<WorkflowIssue[]>([]);
-  const [exportVersion, setExportVersion] = useState(1);
   const dirtyRef = useRef(false);
   const jsonDirtyRef = useRef(false);
   const cursorRef = useRef(0);
@@ -92,18 +89,13 @@ export function WorkflowEditorPage() {
     setDefinition(loaded);
     setName(loaded.name);
     setDescription(loaded.description ?? "");
-    const nextProgram = asProgram(loaded.draft, loaded.name);
+    const nextProgram = asProgram(loaded.program ?? loaded.draft, loaded.name);
     setProgram(nextProgram);
     dirtyRef.current = false;
     jsonDirtyRef.current = false;
     setDirty(false);
+    setSaveState(loaded.saved ? "saved" : "idle");
     setJsonText(JSON.stringify(programWithMeta(nextProgram, loaded.name, loaded.description ?? ""), null, 2));
-    const history: WorkflowVersionRecord[] = [];
-    for (let version = 1; version <= loaded.currentVersion; version += 1) {
-      history.push(await fetchWorkflowVersion(id, version));
-    }
-    setVersions(history);
-    if (loaded.currentVersion > 0) setExportVersion(loaded.currentVersion);
   }
 
   useEffect(() => {
@@ -153,31 +145,50 @@ export function WorkflowEditorPage() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  async function save() {
-    if (!definition || saving) return;
+  async function persist() {
+    if (!definition || saving || !publishValidation.ok) return;
     setSaving(true);
+    setSaveState("saving");
     try {
       const updated = await patchWorkflow(definition.id, {
         expectedRevision: definition.revision,
         name: name.trim(),
         description: description.trim() === "" ? null : description.trim(),
-        draft: cleanProgram(draft),
-        publish: true,
+        program: cleanProgram(draft),
       });
       setDefinition(updated);
-      setNotice("Saved.");
+      dirtyRef.current = false;
+      setDirty(false);
+      setSaveState("saved");
+      setNotice(null);
       setError(null);
       setServerErrors([]);
-      await load(updated.id);
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
       const details = (caught as Error & { details?: { errors?: WorkflowIssue[] } }).details;
       if (Array.isArray(details?.errors)) setServerErrors(details.errors);
+      setSaveState("pending");
       setError(status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Save failed.");
     } finally {
       setSaving(false);
     }
   }
+
+  useEffect(() => {
+    if (!definition || !dirty) {
+      if (definition?.saved && !dirty) setSaveState("saved");
+      return;
+    }
+    if (!publishValidation.ok) {
+      setSaveState("idle");
+      return;
+    }
+    setSaveState("pending");
+    const timer = window.setTimeout(() => {
+      void persist();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [definition, draft, name, description, dirty, publishValidation.ok]);
 
   async function patchFlags(body: Record<string, unknown>) {
     if (!definition || busy || saving) return;
@@ -234,7 +245,10 @@ export function WorkflowEditorPage() {
           <h1>{definition.name}</h1>
           <p className="workspace-subtitle">
             {description.trim() === "" ? "User-created workflow" : description}
-            {dirty ? " · Unsaved changes" : ""}
+            {saveState === "pending" ? " · Save pending…" : ""}
+            {saveState === "saving" ? " · Saving…" : ""}
+            {saveState === "saved" && !dirty ? " · Saved" : ""}
+            {dirty && !publishValidation.ok ? " · Incomplete (not saved)" : ""}
           </p>
         </div>
         <div className="row">
@@ -248,21 +262,18 @@ export function WorkflowEditorPage() {
             Preview
           </Link>
           <Link
-            to={`/workflows/${definition.id}/history`}
+            to={`/workflows/${definition.id}/history?tab=runs`}
             className="btn-secondary"
             onClick={(event) => {
               if (!confirmLeave()) event.preventDefault();
             }}
           >
-            History
+            Runs
           </Link>
-          <button type="button" className="btn-primary" onClick={() => void save()} disabled={saving || busy || !publishValidation.ok}>
-            Save
-          </button>
         </div>
       </header>
       <p>
-        Version {definition.currentVersion} · {definition.enabled ? "enabled" : "disabled"} · {definition.archived ? "archived" : "active"}
+        {definition.saved ? "Ready to run" : "Not saved yet"} · {definition.enabled ? "enabled" : "disabled"} · {definition.archived ? "archived" : "active"}
       </p>
       {error ? (
         <div className="banner banner-error" role="alert">
@@ -366,23 +377,21 @@ export function WorkflowEditorPage() {
           <button type="button" disabled={busy || saving} onClick={() => void patchFlags({ archived: !definition.archived })}>
             {definition.archived ? "Unarchive" : "Archive"}
           </button>
-          {definition.currentVersion === 0 ? (
-            <button
-              type="button"
-              disabled={busy || saving}
-              onClick={() => {
-                if (busy || saving) return;
-                if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
-                setBusy(true);
-                void deleteWorkflow(definition.id)
-                  .then(() => navigate("/workflows"))
-                  .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              Delete
-            </button>
-          ) : null}
+          <button
+            type="button"
+            disabled={busy || saving}
+            onClick={() => {
+              if (busy || saving) return;
+              if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
+              setBusy(true);
+              void deleteWorkflow(definition.id)
+                .then(() => navigate("/workflows"))
+                .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Delete
+          </button>
         </div>
       </details>
       <details className="workflow-settings workflow-json">
@@ -422,48 +431,20 @@ export function WorkflowEditorPage() {
       <div className="row">
         <button
           type="button"
+          disabled={!definition.saved}
           onClick={() => {
-            void exportWorkflow(definition.id, "draft")
+            void exportWorkflow(definition.id)
               .then((exported) => {
                 jsonDirtyRef.current = true;
                 setJsonText(JSON.stringify(exported.program, null, 2));
                 downloadJson(`${definition.name || "workflow"}.json`, exported.program);
-                setNotice("Exported the current workflow.");
+                setNotice("Exported the workflow.");
               })
               .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
           }}
         >
           Export
         </button>
-        {definition.currentVersion > 0 ? (
-          <>
-            <label>
-              Published version
-              <select value={exportVersion} onChange={(event) => setExportVersion(Number(event.target.value))}>
-                {versions.map((item) => (
-                  <option key={item.version} value={item.version}>
-                    Version {item.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                void exportWorkflow(definition.id, "version", exportVersion)
-                  .then((exported) => {
-                    jsonDirtyRef.current = true;
-                    setJsonText(JSON.stringify(exported.program, null, 2));
-                    downloadJson(`${definition.name || "workflow"}-v${exportVersion}.json`, exported.program);
-                    setNotice(`Exported published version ${exportVersion}.`);
-                  })
-                  .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
-              }}
-            >
-              Export published version
-            </button>
-          </>
-        ) : null}
       </div>
     </section>
   );

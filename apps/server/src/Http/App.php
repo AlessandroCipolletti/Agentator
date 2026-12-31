@@ -1428,7 +1428,7 @@ final class App
                             ? $runs->start($session, $parsed)
                             : $turns->send($session, $parsed);
                     } catch (\InvalidArgumentException $error) {
-                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported', 'attachments_unsupported', 'unknown_root', 'wrong_root'], true)) {
+                        if (in_array($error->getMessage(), ['invalid_workflow', 'workflow_unavailable', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'unresolved_template', 'prompt_too_long', 'attachment_unresolved', 'attachment_unsupported', 'attachments_unsupported', 'unknown_root', 'wrong_root'], true)) {
                             return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                                 'reason' => $error->getMessage(),
                             ]);
@@ -1550,7 +1550,7 @@ final class App
             if ($reason === 'missing' || $reason === 'missing_project') {
                 return Envelope::failure('missing', 'Resource not found', false, $requestId);
             }
-            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'stale_workflow_version', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap', 'rehydration_required'], true)) {
+            if (in_array($reason, ['invalid_workflow', 'workflow_unavailable', 'deferred_block', 'invalid_input', 'unknown_input', 'workflow_unsupported', 'secret_prompt', 'secret_variable', 'invalid_profile', 'profile_disabled', 'profile_auth_failed', 'profile_unavailable', 'profile_scope', 'project_scope', 'budget_max_turns', 'budget_time_cap', 'budget_data_unavailable', 'budget_dollar_cap', 'rehydration_required'], true)) {
                 return Envelope::failure('invalid_workflow', 'Workflow invocation is invalid', false, $requestId, [
                     'reason' => $reason,
                 ]);
@@ -1629,9 +1629,6 @@ final class App
             }
             if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/export$#', $path, $matches) === 1) {
                 return new ApiResult(Envelope::success($workflows->export($matches[1], $query), $requestId), 200, $requestId);
-            }
-            if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/versions/([1-9][0-9]*)$#', $path, $matches) === 1) {
-                return new ApiResult(Envelope::success($workflows->version($matches[1], (int) $matches[2]), $requestId), 200, $requestId);
             }
             if ($method === 'GET' && preg_match('#^/api/v1/workflows/([0-9a-f-]{36})/runs$#', $path, $matches) === 1) {
                 if ($workflows->get($matches[1]) === null) {

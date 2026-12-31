@@ -78,7 +78,7 @@ if ($config->isValid()) {
     expect(Database::ping($config) === true, 'database is reachable');
     $migrator = new Migrator(Database::connect($config), $root . '/migrations');
     $migrator->migrate();
-    expect($migrator->currentVersion() === '20261227_0024_reliability_indexes', 'reliability indexes migration applied');
+    expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'reliability indexes migration applied');
 
     $app = new App($config, $root . '/migrations');
     $health = $app->handle('GET', '/api/v1/health');
@@ -146,7 +146,7 @@ if ($config->isValid()) {
             $emptyHealth = $emptyApp->handle('GET', '/api/v1/health');
             $emptyMigrator = new Migrator(Database::connect($emptyConfig), $root . '/migrations');
             expect($emptyHealth->status === 200 && ($emptyHealth->payload['data']['status'] ?? '') === 'ok', 'health applies pending migrations on an empty database');
-            expect($emptyMigrator->currentVersion() === '20261227_0024_reliability_indexes', 'automatic migration reaches the current schema');
+            expect($emptyMigrator->currentVersion() === '20261231_0025_workflow_single_program', 'automatic migration reaches the current schema');
             expect($emptyMigrator->pending() === [], 'automatic migration leaves no pending files');
             $again = $emptyApp->handle('GET', '/api/v1/sessions');
             expect($again->status === 401, 'automatic migration does not open browser routes without login');
@@ -173,7 +173,7 @@ if ($config->isValid()) {
             $autoMigrator = new Migrator(Database::connect($rootConfig), $root . '/migrations');
             expect($autoCreated, 'first connection creates the missing database from the configured name');
             expect($autoHealth->status === 200 && ($autoHealth->payload['data']['status'] ?? '') === 'ok', 'health migrates the automatically created database');
-            expect($autoMigrator->currentVersion() === '20261227_0024_reliability_indexes', 'automatically created database reaches the current schema');
+            expect($autoMigrator->currentVersion() === '20261231_0025_workflow_single_program', 'automatically created database reaches the current schema');
         } catch (Throwable) {
             expect(false, 'first connection creates the missing database from the configured name');
         } finally {

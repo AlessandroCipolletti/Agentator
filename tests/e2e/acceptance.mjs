@@ -207,30 +207,20 @@ async function stopWorker(cookie, signal = "SIGINT") {
   await waitOffline(cookie);
 }
 
-async function publishWorkflow(owner, name, blocks) {
+async function saveWorkflow(owner, name, blocks) {
   const created = await api("/api/v1/workflows", {
     method: "POST",
     body: {
       name,
-      draft: { schemaVersion: 1, name, inputs: [], blocks },
+      program: { schemaVersion: 1, name, inputs: [], blocks },
     },
     cookie: owner.cookie,
     csrf: owner.csrf,
   });
   assert.equal(created.response.status, 200, JSON.stringify(created.payload));
-  if ((created.payload.data.currentVersion ?? 0) > 0) {
-    createdWorkflows.push(created.payload.data);
-    return created.payload.data;
-  }
-  const published = await api(`/api/v1/workflows/${created.payload.data.id}`, {
-    method: "PATCH",
-    body: { expectedRevision: created.payload.data.revision, publish: true },
-    cookie: owner.cookie,
-    csrf: owner.csrf,
-  });
-  assert.equal(published.response.status, 200, JSON.stringify(published.payload));
-  createdWorkflows.push(published.payload.data);
-  return published.payload.data;
+  assert.equal(created.payload.data.saved, true, "workflow create stores a runnable program");
+  createdWorkflows.push(created.payload.data);
+  return created.payload.data;
 }
 
 async function startWorkflow(owner, sessionId, definition, text, clientMessageId) {
@@ -242,7 +232,6 @@ async function startWorkflow(owner, sessionId, definition, text, clientMessageId
       selection: {
         kind: "workflow",
         definitionId: definition.id,
-        version: definition.currentVersion,
         inputs: [],
       },
       model: { id: "fixture", speed: "standard" },
@@ -289,16 +278,15 @@ try {
   const folderA = folders.find((item) => item.relativePath === "RepoA");
   const folderB = folders.find((item) => item.relativePath === "RepoB");
 
-  const custom = await publishWorkflow(owner, `ACC26 e2e custom ${Date.now()}`, [
+  const custom = await saveWorkflow(owner, `ACC26 e2e custom ${Date.now()}`, [
     { id: "p1", type: "prompt", label: "Custom", template: "Custom {{userPrompt}}", nativeMode: "agent" },
   ]);
   const customFresh = await api(`/api/v1/workflows/${custom.id}`, { cookie: owner.cookie });
-  const customV2 = await api(`/api/v1/workflows/${custom.id}`, {
+  const customUpdated = await api(`/api/v1/workflows/${custom.id}`, {
     method: "PATCH",
     body: {
       expectedRevision: customFresh.payload.data.revision,
-      publish: true,
-      draft: {
+      program: {
         schemaVersion: 1,
         name: custom.name,
         inputs: [],
@@ -308,9 +296,8 @@ try {
     cookie: owner.cookie,
     csrf: owner.csrf,
   });
-  assert.equal(customV2.response.status, 200, JSON.stringify(customV2.payload));
-  assert.equal(customV2.payload.data.currentVersion, 2, "A13 custom workflow is independently versioned");
-  custom.currentVersion = 2;
+  assert.equal(customUpdated.response.status, 200, JSON.stringify(customUpdated.payload));
+  assert.equal(customUpdated.payload.data.program.blocks[0].template, "Custom v2 {{userPrompt}}", "A13 custom workflow updates in place");
   const listed = await api(`/api/v1/workflows?q=${encodeURIComponent(custom.name)}`, { cookie: owner.cookie });
   assert.ok((listed.payload.data.items ?? []).some((item) => item.id === custom.id), "A13 custom workflow appears in the composer list");
 
@@ -325,7 +312,7 @@ try {
       nativeMode: "agent",
     });
   }
-  const longDef = await publishWorkflow(owner, `ACC26 e2e long ${Date.now()}`, serialBlocks);
+  const longDef = await saveWorkflow(owner, `ACC26 e2e long ${Date.now()}`, serialBlocks);
   const longSessionRes = await api("/api/v1/sessions", {
     method: "POST",
     body: { title: "Acceptance long run" },
@@ -448,7 +435,7 @@ try {
   const liveWorker = await api("/api/v1/workspace", { cookie: owner.cookie });
   assert.equal(liveWorker.payload.data.worker?.reachability, "online", "completed run still shows a live worker heartbeat");
 
-  const holdDef = await publishWorkflow(owner, `ACC26 e2e hold ${Date.now()}`, [
+  const holdDef = await saveWorkflow(owner, `ACC26 e2e hold ${Date.now()}`, [
     { id: "h1", type: "prompt", label: "Hold", template: "Hold {{userPrompt}}", nativeMode: "agent" },
     { id: "h2", type: "prompt", label: "Next", template: "Next {{userPrompt}}", nativeMode: "agent" },
   ]);
@@ -890,7 +877,7 @@ try {
     }
   }
 
-  const loopDef = await publishWorkflow(owner, `ACC26 e2e loop ${Date.now()}`, [
+  const loopDef = await saveWorkflow(owner, `ACC26 e2e loop ${Date.now()}`, [
     { id: "setItems", type: "set_variable", name: "items", value: { literal: ["a", "b"] } },
     {
       id: "loop1",
