@@ -254,6 +254,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(list, /workflow-table/);
   assert.match(list, /No workflow definitions yet/);
   assert.match(blocks, /Agent/);
+  assert.match(blocks, /workflow-canvas-prompt-preview/);
   assert.match(blocks, /defaultBlockForInsert/);
   assert.match(list, /fetchWorkflowRunPage/);
   assert.match(list, /More/);

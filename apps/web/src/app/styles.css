@@ -1063,7 +1063,7 @@ textarea {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: center;
+  align-items: start;
   padding: 6px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1077,19 +1077,78 @@ textarea {
 
 .workflow-canvas-step {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
+  gap: 6px;
+  min-width: 0;
   width: 100%;
-  padding: 8px;
-  text-align: left;
-  background: transparent;
-  border: 0;
+  padding: 4px 4px 6px;
   border-radius: 8px;
+}
+
+.workflow-canvas-step--prompt {
+  padding-left: 2px;
 }
 
 .workflow-canvas-step.selected {
   background: transparent;
+}
+
+.workflow-canvas-step-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 6px;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.workflow-canvas-step-head--full {
+  align-items: start;
+}
+
+.workflow-canvas-step-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workflow-canvas-step-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.workflow-canvas-prompt-preview {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  margin: 0 2px 2px;
+  padding: 4px 8px;
+  resize: none;
+  overflow: hidden;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+  background: #101816;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  field-sizing: content;
+}
+
+.workflow-canvas-prompt-preview:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.workflow-canvas-prompt-preview:disabled {
+  opacity: 0.85;
+  cursor: default;
 }
 
 .workflow-canvas-actions {
@@ -1103,21 +1162,11 @@ textarea {
   height: 32px;
 }
 
-.workflow-canvas-step svg {
+.workflow-canvas-step-head svg {
   width: 16px;
   height: 16px;
+  margin-top: 2px;
   color: var(--muted);
-}
-
-.workflow-canvas-step span span {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.workflow-canvas-step strong,
-.workflow-canvas-step span {
-  display: grid;
-  gap: 2px;
 }
 
 .workflow-inspector,

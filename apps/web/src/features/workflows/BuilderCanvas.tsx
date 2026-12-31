@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -77,6 +77,59 @@ function StepIcon({ type }: { type: string }) {
   return <CircleDot aria-hidden="true" />;
 }
 
+function AutoGrowTextarea({
+  className,
+  value,
+  readOnly,
+  maxLength,
+  placeholder,
+  ariaLabel,
+  onChange,
+  onFocusSelect,
+}: {
+  className?: string;
+  value: string;
+  readOnly: boolean;
+  maxLength?: number;
+  placeholder?: string;
+  ariaLabel: string;
+  onChange: (next: string) => void;
+  onFocusSelect?: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const resize = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useLayoutEffect(() => {
+    resize();
+  }, [value, resize]);
+  return (
+    <textarea
+      ref={ref}
+      className={className}
+      value={value}
+      readOnly={readOnly}
+      maxLength={maxLength}
+      placeholder={placeholder}
+      rows={1}
+      aria-label={ariaLabel}
+      onChange={(event) => {
+        onChange(event.target.value);
+        resize();
+      }}
+      onInput={resize}
+      onClick={(event) => event.stopPropagation()}
+      onFocus={(event) => {
+        event.stopPropagation();
+        onFocusSelect?.();
+      }}
+    />
+  );
+}
+
 function listSiblings(blocks: WorkflowBlock[], path: BlockPath): WorkflowBlock[] {
   if (path.length === 0) return blocks;
   let current: unknown = blocks;
@@ -112,24 +165,69 @@ function CanvasStep({
   const selected = selectedId === block.id;
   const index = path[path.length - 1]?.index ?? 0;
   const siblings = listSiblings(rootBlocks, path);
+  const promptTemplate = typeof block.template === "string" ? block.template : "";
   return (
     <div className={block.type === "for_each" || block.type === "if" ? "workflow-canvas-group" : undefined}>
       <div className={selected ? "workflow-canvas-row selected" : "workflow-canvas-row"}>
-        <button
-          type="button"
-          className={selected ? "workflow-canvas-step selected" : "workflow-canvas-step"}
+        <div
+          className={
+            block.type === "prompt"
+              ? selected
+                ? "workflow-canvas-step workflow-canvas-step--prompt selected"
+                : "workflow-canvas-step workflow-canvas-step--prompt"
+              : selected
+                ? "workflow-canvas-step selected"
+                : "workflow-canvas-step"
+          }
           data-block-id={block.id}
-          aria-pressed={selected}
-          onClick={() => onSelect(block.id)}
         >
-          <StepIcon type={block.type} />
-          <span>
-            <strong>
-              {number} · {typeLabel(block.type)}
-            </strong>
-            <span>{stepSummary(block)}</span>
-          </span>
-        </button>
+          {block.type === "prompt" ? (
+            <>
+              <button
+                type="button"
+                className="workflow-canvas-step-head"
+                aria-pressed={selected}
+                onClick={() => onSelect(block.id)}
+              >
+                <StepIcon type={block.type} />
+                <span className="workflow-canvas-step-title">
+                  <strong>
+                    {number} · {typeLabel(block.type)}
+                  </strong>
+                  <span className="workflow-canvas-step-meta">{stepSummary(block)}</span>
+                </span>
+              </button>
+              <AutoGrowTextarea
+                className="workflow-canvas-prompt-preview"
+                value={promptTemplate}
+                readOnly={readOnly}
+                maxLength={16000}
+                placeholder="Prompt text…"
+                ariaLabel={`Prompt for step ${number}`}
+                onFocusSelect={() => onSelect(block.id)}
+                onChange={(next) => {
+                  onBlocks(updateBlock(rootBlocks, path, { template: next }));
+                  onSelect(block.id);
+                }}
+              />
+            </>
+          ) : (
+            <button
+              type="button"
+              className="workflow-canvas-step-head workflow-canvas-step-head--full"
+              aria-pressed={selected}
+              onClick={() => onSelect(block.id)}
+            >
+              <StepIcon type={block.type} />
+              <span className="workflow-canvas-step-title">
+                <strong>
+                  {number} · {typeLabel(block.type)}
+                </strong>
+                <span className="workflow-canvas-step-meta">{stepSummary(block)}</span>
+              </span>
+            </button>
+          )}
+        </div>
         {readOnly ? null : (
           <div className="workflow-canvas-actions">
             <button
