@@ -28,10 +28,10 @@ import {
   issuesForBlock,
   moveBlock,
   nestedListPath,
-  stepNumberForBlock,
   supportedBlockTypes,
   updateBlock,
   validationPathForBlock,
+  workflowStepSummary,
   arrayVariablesAt,
   variablesAt,
   type BlockPath,
@@ -46,25 +46,6 @@ function typeLabel(type: string): string {
   if (type === "if") return "Condition";
   if (type === "approval") return "Approval";
   return "Prompt";
-}
-
-function stepSummary(block: WorkflowBlock): string {
-  if (block.type === "prompt") {
-    const mode = block.nativeMode === "plan" ? "Plan" : "Agent";
-    const model = typeof block.model === "string" && block.model !== "" && block.model !== "inherit" ? ` · ${block.model}` : "";
-    return `${mode}${model}`;
-  }
-  if (block.type === "for_each") {
-    const items = block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string"
-      ? (block.items as { var: string }).var
-      : "items";
-    return `Loop · ${items}`;
-  }
-  if (block.type === "if") return "Condition";
-  if (block.type === "discover_files") return `Discover · ${typeof block.glob === "string" ? block.glob : "files"}`;
-  if (block.type === "set_variable") return `Variable · ${typeof block.name === "string" ? block.name : block.id}`;
-  if (block.type === "approval") return "Application approval";
-  return typeLabel(block.type);
 }
 
 function StepIcon({ type }: { type: string }) {
@@ -146,7 +127,6 @@ function listSiblings(blocks: WorkflowBlock[], path: BlockPath): WorkflowBlock[]
 function CanvasStep({
   block,
   path,
-  number,
   selectedId,
   rootBlocks,
   readOnly,
@@ -155,7 +135,6 @@ function CanvasStep({
 }: {
   block: WorkflowBlock;
   path: BlockPath;
-  number: string;
   selectedId: string | null;
   rootBlocks: WorkflowBlock[];
   readOnly: boolean;
@@ -191,10 +170,7 @@ function CanvasStep({
               >
                 <StepIcon type={block.type} />
                 <span className="workflow-canvas-step-title">
-                  <strong>
-                    {number} · {typeLabel(block.type)}
-                  </strong>
-                  <span className="workflow-canvas-step-meta">{stepSummary(block)}</span>
+                  <span className="workflow-canvas-step-summary">{workflowStepSummary(block)}</span>
                 </span>
               </button>
               <AutoGrowTextarea
@@ -203,7 +179,7 @@ function CanvasStep({
                 readOnly={readOnly}
                 maxLength={16000}
                 placeholder="Prompt text…"
-                ariaLabel={`Prompt for step ${number}`}
+                ariaLabel="Prompt text"
                 onFocusSelect={() => onSelect(block.id)}
                 onChange={(next) => {
                   onBlocks(updateBlock(rootBlocks, path, { template: next }));
@@ -220,10 +196,7 @@ function CanvasStep({
             >
               <StepIcon type={block.type} />
               <span className="workflow-canvas-step-title">
-                <strong>
-                  {number} · {typeLabel(block.type)}
-                </strong>
-                <span className="workflow-canvas-step-meta">{stepSummary(block)}</span>
+                <span className="workflow-canvas-step-summary">{workflowStepSummary(block)}</span>
               </span>
             </button>
           )}
@@ -276,7 +249,6 @@ function CanvasStep({
             blocks={asBlocks(block.blocks)}
             parentPath={nestedListPath(path, "blocks")}
             branch="blocks"
-            prefix={number}
             selectedId={selectedId}
             rootBlocks={rootBlocks}
             readOnly={readOnly}
@@ -293,7 +265,6 @@ function CanvasStep({
             blocks={asBlocks(block.then)}
             parentPath={nestedListPath(path, "then")}
             branch="then"
-            prefix={`${number}.then`}
             selectedId={selectedId}
             rootBlocks={rootBlocks}
             readOnly={readOnly}
@@ -306,7 +277,6 @@ function CanvasStep({
             blocks={asBlocks(block.else)}
             parentPath={nestedListPath(path, "else")}
             branch="else"
-            prefix={`${number}.else`}
             selectedId={selectedId}
             rootBlocks={rootBlocks}
             readOnly={readOnly}
@@ -323,7 +293,6 @@ function CanvasList({
   blocks,
   parentPath,
   branch,
-  prefix,
   selectedId,
   rootBlocks,
   readOnly,
@@ -333,7 +302,6 @@ function CanvasList({
   blocks: WorkflowBlock[];
   parentPath: BlockPath;
   branch: BranchKey;
-  prefix: string;
   selectedId: string | null;
   rootBlocks: WorkflowBlock[];
   readOnly: boolean;
@@ -347,7 +315,6 @@ function CanvasList({
           key={block.id}
           block={block}
           path={[...parentPath, { key: branch, index }]}
-          number={prefix === "" ? String(index + 1) : `${prefix}.${index + 1}`}
           selectedId={selectedId}
           rootBlocks={rootBlocks}
           readOnly={readOnly}
@@ -436,11 +403,13 @@ function Inspector({
   const arrayVariables = arrayVariablesAt(program, path);
   const patch = (next: Record<string, unknown>) => onBlocks(updateBlock(blocks, path, next));
   const blockErrors = issuesForBlock(errors, validationPathForBlock(blocks, block.id) ?? "") as WorkflowIssue[];
-  const stepNumber = stepNumberForBlock(blocks, block.id);
   const [everyN, setEveryN] = useState("4");
   return (
     <aside className="workflow-inspector">
-      <h2>{stepNumber ? `${stepNumber} · ${typeLabel(block.type)}` : typeLabel(block.type)}</h2>
+      <h2 className="workflow-inspector-title">
+        <StepIcon type={block.type} />
+        {workflowStepSummary(block)}
+      </h2>
       {blockErrors.length > 0 ? (
         <ul className="workflow-inline-error" role="alert">
           {blockErrors.map((issue) => (
@@ -674,7 +643,6 @@ export function BlockEditor({
             blocks={blocks}
             parentPath={[]}
             branch="blocks"
-            prefix=""
             selectedId={selectedId}
             rootBlocks={blocks}
             readOnly={readOnly}

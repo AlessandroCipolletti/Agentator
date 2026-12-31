@@ -200,15 +200,14 @@ test("preview totals stay unknown until loop lengths are known", () => {
   assert.equal(unknown.promptCount, null);
   assert.equal(previewTotalLabel(unknown), "Estimated prompts: unknown");
   const unknownRows = previewTableRows(unknown, program, true);
-  assert.equal(unknownRows[0]?.prompt, "For each plan × unknown");
+  assert.equal(unknownRows[0]?.prompt, "Loop · subplans × unknown");
   assert.equal(unknownRows[0]?.status, "Dynamic");
   const known = previewWorkflowProgram(program, { subplans: ["a", "b"] });
   assert.equal(known.estimate, false);
   assert.equal(known.promptCount, 2);
   assert.equal(previewTotalLabel(known), "Prompt total: 2");
   const knownRows = previewTableRows(known, program, true);
-  assert.equal(knownRows[0]?.prompt, "For each plan × 2");
-  assert.equal(knownRows[0]?.order, "1–2");
+  assert.equal(knownRows[0]?.prompt, "Loop · subplans × 2");
   assert.equal(knownRows.length, 1);
   assert.equal(runProgressLabel({ completedPromptCount: 1, knownPromptCount: null, promptCountKnown: false }), "1 / unknown");
   assert.equal(runProgressLabel({ completedPromptCount: 2, knownPromptCount: 2, promptCountKnown: true }), "2 / 2");

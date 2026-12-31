@@ -49,24 +49,95 @@ export function allocateBlockId(blocks: unknown, type: string): string {
   return `${prefix}${index}`;
 }
 
+export function blockStorageLabel(type: string): string {
+  if (type === "discover_files") return "Discover files";
+  if (type === "set_variable") return "Set variable";
+  if (type === "for_each") return "For each";
+  if (type === "if") return "Condition";
+  if (type === "approval") return "Approval";
+  return "Prompt";
+}
+
+export function findWorkflowBlockById(blocks: unknown, id: string): WorkflowBlock | null {
+  for (const block of asBlocks(blocks)) {
+    if (block.id === id) return block;
+    if (block.type === "for_each") {
+      const found = findWorkflowBlockById(block.blocks, id);
+      if (found) return found;
+    }
+    if (block.type === "if") {
+      const thenFound = findWorkflowBlockById(block.then, id);
+      if (thenFound) return thenFound;
+      const elseFound = findWorkflowBlockById(block.else, id);
+      if (elseFound) return elseFound;
+    }
+  }
+  return null;
+}
+
+/** Short UI description of what a block does (not the stored `label`). */
+export function workflowStepSummary(block: WorkflowBlock): string {
+  if (block.type === "prompt") {
+    const mode = block.nativeMode === "plan" ? "Plan" : "Agent";
+    const model =
+      typeof block.model === "string" && block.model !== "" && block.model !== "inherit" ? ` · ${block.model}` : "";
+    return `${mode}${model}`;
+  }
+  if (block.type === "for_each") {
+    const items =
+      block.items && typeof block.items === "object" && typeof (block.items as { var?: unknown }).var === "string"
+        ? (block.items as { var: string }).var
+        : "items";
+    return `Loop · ${items}`;
+  }
+  if (block.type === "if") {
+    if (typeof block.label === "string" && block.label.startsWith("Every ")) return block.label;
+    return "Condition";
+  }
+  if (block.type === "discover_files") return `Discover · ${typeof block.glob === "string" ? block.glob : "files"}`;
+  if (block.type === "set_variable") return `Variable · ${typeof block.name === "string" ? block.name : block.id}`;
+  if (block.type === "approval") return "Application approval";
+  return blockStorageLabel(block.type);
+}
+
+function syncBlockTree(block: WorkflowBlock): WorkflowBlock {
+  const label =
+    block.type === "if" && typeof block.label === "string" && block.label.startsWith("Every ")
+      ? block.label
+      : blockStorageLabel(block.type);
+  const next: WorkflowBlock = { ...block, label };
+  if (block.type === "for_each") {
+    next.blocks = asBlocks(block.blocks).map(syncBlockTree);
+  }
+  if (block.type === "if") {
+    next.then = asBlocks(block.then).map(syncBlockTree);
+    next.else = asBlocks(block.else).map(syncBlockTree);
+  }
+  return next;
+}
+
+export function syncWorkflowBlockLabels(blocks: unknown): WorkflowBlock[] {
+  return asBlocks(blocks).map(syncBlockTree);
+}
+
 export function defaultBlock(type: string, id: string): WorkflowBlock {
   if (type === "discover_files") {
-    return { id, type, label: "Discover files", root: "primary", glob: "plans/*.plan.md", sort: "natural", saveAs: `files${id.slice(1)}`, minItems: 0 };
+    return { id, type, label: blockStorageLabel(type), root: "primary", glob: "plans/*.plan.md", sort: "natural", saveAs: `files${id.slice(1)}`, minItems: 0 };
   }
   if (type === "set_variable") {
-    return { id, type, label: "Set variable", name: `value${id.slice(1)}`, value: { literal: "" } };
+    return { id, type, label: blockStorageLabel(type), name: `value${id.slice(1)}`, value: { literal: "" } };
   }
   if (type === "for_each") {
-    return { id, type, label: "For each", items: { var: "userAttachments" }, itemVar: `item${id.slice(1)}`, blocks: [] };
+    return { id, type, label: blockStorageLabel(type), items: { var: "userAttachments" }, itemVar: `item${id.slice(1)}`, blocks: [] };
   }
   if (type === "if") {
-    return { id, type, label: "If", condition: { op: "present", value: { var: "userPrompt" } }, then: [], else: [] };
+    return { id, type, label: blockStorageLabel(type), condition: { op: "present", value: { var: "userPrompt" } }, then: [], else: [] };
   }
   if (type === "approval") {
     return {
       id,
       type,
-      label: "Approval",
+      label: blockStorageLabel(type),
       template: "Approve this workflow step?",
       saveAs: `approval${id.slice(1)}`,
       decisions: ["approved", "rejected"],
@@ -75,7 +146,7 @@ export function defaultBlock(type: string, id: string): WorkflowBlock {
   return {
     id,
     type: "prompt",
-    label: "Prompt",
+    label: blockStorageLabel("prompt"),
     template: "{{userPrompt}}",
     nativeMode: "agent",
     waitForUser: true,

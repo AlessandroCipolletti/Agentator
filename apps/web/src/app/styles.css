@@ -1175,6 +1175,27 @@ textarea {
   max-width: 100%;
 }
 
+.workflow-inspector-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.workflow-inspector-title svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.workflow-canvas-step-summary {
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .workflow-inspector-shell {
   position: sticky;
   top: calc(var(--header-height) + 16px);

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { SessionQueue, SessionRecord, TranscriptMessage, WorkflowDefinition, WorkflowRunRecord } from "@agentator/contracts";
 import { fetchAllMessages, fetchChanges, fetchConversation, fetchQueue, fetchWorkflow, fetchWorkflowRun } from "../../api/client";
-import { promptOrderLabel, runProgressLabel, runStatusLabel, sequenceStatusLabel } from "./previewRows";
+import { runProgressLabel, runStatusLabel, sequenceStatusLabel } from "./previewRows";
+import { findWorkflowBlockById, workflowStepSummary } from "./tree";
 
 function sequenceTime(value: unknown): string {
   return typeof value === "string" && value !== "" ? value : "—";
@@ -119,14 +120,22 @@ export function WorkflowRunDetailsPage() {
   const currentIndex = sequence.findIndex(
     (item) => item.blockId === progress?.currentBlockId || item.status === "current" || item.status === "running",
   );
-  const currentStepValue =
-    currentIndex >= 0 ? promptOrderLabel(currentIndex) : (progress?.currentBlockLabel ?? progress?.currentBlockId ?? "none");
+  const runProgram = run.program;
+  function blockSummary(blockId: unknown): string {
+    if (typeof blockId !== "string" || blockId === "") return "—";
+    const block = findWorkflowBlockById(runProgram?.blocks, blockId);
+    return block ? workflowStepSummary(block) : blockId;
+  }
+  const currentBlockId = progress?.currentBlockId ?? (currentIndex >= 0 ? sequence[currentIndex]?.blockId : undefined);
+  const currentStepValue = currentBlockId ? blockSummary(currentBlockId) : "—";
   const currentStepMeta =
-    currentIndex >= 0
-      ? String(sequence[currentIndex]?.label ?? progress?.currentBlockLabel ?? "Current prompt")
-      : progress?.currentBlockLabel
-        ? (progress.currentBlockType ?? "Current block")
-        : "No current block";
+    currentIndex >= 0 && sequence[currentIndex]?.iteration
+      ? `Iteration ${String(sequence[currentIndex]?.iteration)}`
+      : progress?.currentBlockType
+        ? String(progress.currentBlockType)
+        : currentBlockId
+          ? "In progress"
+          : "No current block";
 
   return (
     <section className="workflow-run-page">
@@ -200,7 +209,7 @@ export function WorkflowRunDetailsPage() {
                   return (
                     <tr key={`${String(item.frame ?? "")}:${String(item.blockId)}:${index}`}>
                       <td>
-                        {promptOrderLabel(index)} · {String(item.label ?? item.blockId)}
+                        {blockSummary(item.blockId)}
                         {item.iteration ? ` · iteration ${String(item.iteration)}` : ""}
                       </td>
                       <td>

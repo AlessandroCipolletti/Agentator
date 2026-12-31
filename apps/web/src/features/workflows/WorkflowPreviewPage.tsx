@@ -232,8 +232,7 @@ export function WorkflowPreviewPage() {
               <table className="table workflow-table">
                 <thead>
                   <tr>
-                    <th>Order</th>
-                    <th>Prompt</th>
+                    <th>Step</th>
                     <th>Mode</th>
                     <th>Status</th>
                   </tr>
@@ -241,7 +240,6 @@ export function WorkflowPreviewPage() {
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row.key}>
-                      <td>{row.order}</td>
                       <td className={row.depth > 0 ? "workflow-preview-nested" : undefined}>{row.prompt}</td>
                       <td>{row.mode}</td>
                       <td>

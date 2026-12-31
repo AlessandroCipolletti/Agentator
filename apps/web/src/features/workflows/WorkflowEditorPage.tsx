@@ -23,10 +23,12 @@ import {
 } from "../../api/client";
 import { BlockEditor } from "./BlockEditor";
 import { asProgram, programWithMeta } from "./program";
-import { asBlocks } from "./tree";
+import { asBlocks, syncWorkflowBlockLabels } from "./tree";
 
 function cleanProgram(program: WorkflowProgram): WorkflowProgram {
-  return JSON.parse(JSON.stringify(program)) as WorkflowProgram;
+  const cloned = JSON.parse(JSON.stringify(program)) as WorkflowProgram;
+  cloned.blocks = syncWorkflowBlockLabels(cloned.blocks);
+  return cloned;
 }
 
 function downloadJson(filename: string, value: unknown) {
@@ -79,7 +81,10 @@ export function WorkflowEditorPage() {
     return window.confirm("Discard unsaved changes?");
   }
 
-  const draft = useMemo(() => programWithMeta(program, name, description), [program, name, description]);
+  const draft = useMemo(() => {
+    const meta = programWithMeta(program, name, description);
+    return { ...meta, blocks: syncWorkflowBlockLabels(meta.blocks) };
+  }, [program, name, description]);
   const catalogueOptions = useMemo(
     () => ({
       modes: catalogue?.modes.map((item) => item.id),

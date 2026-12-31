@@ -26,7 +26,7 @@ function ImportPreviewSteps({ steps }: { steps: WorkflowPreviewStep[] }) {
     <ol>
       {steps.map((step) => (
         <li key={step.path}>
-          {step.type} · {step.label}
+          {step.type}
           {step.estimate ? " · estimate" : ""}
           {step.iterations != null ? ` · ${step.iterations} items` : ""}
           {step.note ? ` · ${step.note}` : ""}

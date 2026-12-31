@@ -1,49 +1,22 @@
 import type { WorkflowPreview, WorkflowPreviewStep, WorkflowProgram } from "@agentator/contracts";
-import { asBlocks, type WorkflowBlock } from "./tree.ts";
+import { findWorkflowBlockById, workflowStepSummary } from "./tree.ts";
 
 export type PreviewTableRow = {
   key: string;
-  order: string;
   prompt: string;
   mode: string;
   status: string;
   depth: number;
 };
 
-function findBlock(blocks: unknown, id: string): WorkflowBlock | null {
-  for (const block of asBlocks(blocks)) {
-    if (block.id === id) return block;
-    if (block.type === "for_each") {
-      const found = findBlock(block.blocks, id);
-      if (found) return found;
-    }
-    if (block.type === "if") {
-      const thenFound = findBlock(block.then, id);
-      if (thenFound) return thenFound;
-      const elseFound = findBlock(block.else, id);
-      if (elseFound) return elseFound;
-    }
-  }
-  return null;
-}
-
 function promptMode(program: WorkflowProgram, id: string): string {
-  const block = findBlock(program.blocks, id);
+  const block = findWorkflowBlockById(program.blocks, id);
   if (!block || block.type !== "prompt") return "—";
   const mode = typeof block.nativeMode === "string" ? block.nativeMode : "inherit";
   if (mode === "plan") return "Plan";
   if (mode === "agent") return "Agent";
   if (mode === "inherit") return "Inherit";
   return mode;
-}
-
-function countPreviewPrompts(steps: WorkflowPreviewStep[]): number {
-  let count = 0;
-  for (const step of steps) {
-    if (step.type === "prompt") count += 1;
-    if (step.children) count += countPreviewPrompts(step.children);
-  }
-  return count;
 }
 
 function rowStatus(step: WorkflowPreviewStep, valid: boolean, conditional: boolean): string {
@@ -59,47 +32,40 @@ function walkSteps(
   valid: boolean,
   conditional: boolean,
   depth: number,
-  order: { next: number },
+  _order: { next: number },
   rows: PreviewTableRow[],
 ) {
   for (const step of steps) {
+    const block = findWorkflowBlockById(program.blocks, step.id);
+    const summary = block ? workflowStepSummary(block) : step.type;
     if (step.type === "for_each") {
-      const childPrompts = countPreviewPrompts(step.children ?? []);
       const known = step.iterations != null && step.estimate !== true;
-      const span = known ? Math.max(0, (step.iterations ?? 0) * childPrompts) : 0;
-      const start = order.next;
-      const end = span > 0 ? start + span - 1 : start;
       rows.push({
         key: step.path,
-        order: span > 1 ? `${start}–${end}` : span === 1 ? String(start) : "—",
-        prompt: `${step.label} × ${known ? String(step.iterations) : "unknown"}`,
+        prompt: `${summary} × ${known ? String(step.iterations) : "unknown"}`,
         mode: "—",
         status: !valid ? "Blocked" : "Dynamic",
         depth,
       });
-      if (span > 0) order.next += span;
       continue;
     }
     if (step.type === "if") {
       rows.push({
         key: step.path,
-        order: "—",
-        prompt: step.label,
+        prompt: summary,
         mode: "—",
         status: rowStatus(step, valid, true),
         depth,
       });
       if (step.children && step.children.length > 0) {
-        walkSteps(step.children, program, valid, true, depth + 1, order, rows);
+        walkSteps(step.children, program, valid, true, depth + 1, _order, rows);
       }
       continue;
     }
-    const current = order.next;
-    if (step.type === "prompt") order.next += 1;
+    if (step.type === "prompt") _order.next += 1;
     rows.push({
       key: step.path,
-      order: step.type === "prompt" ? String(current) : "—",
-      prompt: step.label,
+      prompt: summary,
       mode: promptMode(program, step.id),
       status: rowStatus(step, valid, conditional),
       depth,
@@ -117,10 +83,6 @@ export function previewTotalLabel(preview: WorkflowPreview | null): string {
   if (!preview) return "Validate to inspect the prompt total.";
   if (preview.estimate || preview.promptCount == null) return "Estimated prompts: unknown";
   return `Prompt total: ${preview.promptCount}`;
-}
-
-export function promptOrderLabel(index: number): string {
-  return String(index + 1).padStart(2, "0");
 }
 
 export function sequenceStatusLabel(status: unknown): string {
