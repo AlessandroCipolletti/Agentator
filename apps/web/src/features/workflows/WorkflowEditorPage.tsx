@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import {
   WORKFLOW_MAX_DESCRIPTION,
   WORKFLOW_MAX_INPUTS,
@@ -51,7 +51,6 @@ export function WorkflowEditorPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "pending" | "saving" | "saved">("idle");
   const [serverErrors, setServerErrors] = useState<WorkflowIssue[]>([]);
   const dirtyRef = useRef(false);
   const jsonDirtyRef = useRef(false);
@@ -103,7 +102,6 @@ export function WorkflowEditorPage() {
     dirtyRef.current = false;
     jsonDirtyRef.current = false;
     setDirty(false);
-    setSaveState(loaded.saved ? "saved" : "idle");
     setJsonText(JSON.stringify(programWithMeta(nextProgram, loaded.name, loaded.description ?? ""), null, 2));
   }
 
@@ -157,7 +155,6 @@ export function WorkflowEditorPage() {
   async function persist() {
     if (!definition || saving || !publishValidation.ok) return;
     setSaving(true);
-    setSaveState("saving");
     try {
       const updated = await patchWorkflow(definition.id, {
         expectedRevision: definition.revision,
@@ -168,7 +165,6 @@ export function WorkflowEditorPage() {
       setDefinition(updated);
       dirtyRef.current = false;
       setDirty(false);
-      setSaveState("saved");
       setNotice(null);
       setError(null);
       setServerErrors([]);
@@ -176,7 +172,6 @@ export function WorkflowEditorPage() {
       const status = (caught as Error & { status?: number }).status;
       const details = (caught as Error & { details?: { errors?: WorkflowIssue[] } }).details;
       if (Array.isArray(details?.errors)) setServerErrors(details.errors);
-      setSaveState("pending");
       setError(status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Save failed.");
     } finally {
       setSaving(false);
@@ -184,15 +179,9 @@ export function WorkflowEditorPage() {
   }
 
   useEffect(() => {
-    if (!definition || !dirty) {
-      if (definition?.saved && !dirty) setSaveState("saved");
+    if (!definition || !dirty || !publishValidation.ok) {
       return;
     }
-    if (!publishValidation.ok) {
-      setSaveState("idle");
-      return;
-    }
-    setSaveState("pending");
     const timer = window.setTimeout(() => {
       void persist();
     }, 500);
@@ -330,14 +319,6 @@ export function WorkflowEditorPage() {
     );
   }
 
-  const saveHint =
-    saveState === "pending"
-      ? "Save pending…"
-      : saveState === "saving"
-        ? "Saving…"
-        : dirty && !publishValidation.ok
-          ? "Incomplete (not saved)"
-          : "";
   const displayName = name.trim() === "" ? "Untitled workflow" : name.trim();
   const showDescription = description.trim() !== "";
 
@@ -359,37 +340,43 @@ export function WorkflowEditorPage() {
       </p>
       <header className="workspace-hero">
         <div className="workflow-editor-title">
-          {editingName ? (
-            <input
-              ref={nameFieldRef}
-              className="workflow-inline-name-input"
-              value={name}
-              maxLength={WORKFLOW_MAX_NAME}
-              aria-label="Workflow name"
-              onChange={(event) => {
-                markDirty();
-                setName(event.target.value);
-              }}
-              onBlur={commitNameEdit}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitNameEdit();
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setName(definition.name);
-                  setEditingName(false);
-                }
-              }}
-            />
-          ) : (
-            <h1>
-              <button type="button" className="workflow-inline-title" onClick={() => setEditingName(true)}>
-                {displayName}
-              </button>
-            </h1>
-          )}
+          <div className="workflow-editor-name-row">
+            {editingName ? (
+              <input
+                ref={nameFieldRef}
+                className="workflow-inline-name-input"
+                value={name}
+                maxLength={WORKFLOW_MAX_NAME}
+                aria-label="Workflow name"
+                onChange={(event) => {
+                  markDirty();
+                  setName(event.target.value);
+                }}
+                onBlur={commitNameEdit}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitNameEdit();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setName(definition.name);
+                    setEditingName(false);
+                  }
+                }}
+              />
+            ) : (
+              <h1>
+                <button type="button" className="workflow-inline-title" onClick={() => setEditingName(true)}>
+                  {displayName}
+                </button>
+              </h1>
+            )}
+            <span className="workflow-save-indicator" role="status" aria-live="polite">
+              {saving ? <Loader2 className="spinner" aria-hidden="true" /> : null}
+              <span className="sr-only">{saving ? "Saving workflow" : ""}</span>
+            </span>
+          </div>
           {showDescription || editingDescription ? (
             editingDescription ? (
               <input
@@ -436,7 +423,6 @@ export function WorkflowEditorPage() {
               ))}
             </div>
           ) : null}
-          {saveHint ? <p className="workspace-subtitle">{saveHint}</p> : null}
         </div>
         <div className="row workflow-editor-actions">
           <Link
@@ -653,7 +639,7 @@ export function WorkflowEditorPage() {
                   checked={inputDraft.required}
                   onChange={(event) => setInputDraft({ ...inputDraft, required: event.target.checked })}
                 />
-                Required
+                <span>Required</span>
               </label>
               <label>
                 Default

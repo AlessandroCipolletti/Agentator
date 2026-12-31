@@ -1393,6 +1393,28 @@ textarea {
   min-width: 0;
 }
 
+.workflow-editor-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.workflow-editor-name-row h1 {
+  margin: 0;
+  min-width: 0;
+}
+
+.workflow-save-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
 .workflow-editor-title h1 {
   margin: 0;
 }
@@ -1614,10 +1636,26 @@ textarea {
   margin: 0;
 }
 
-.workflow-modal input,
+.workflow-modal input:not([type="checkbox"]):not([type="radio"]),
 .workflow-modal textarea,
 .workflow-modal select {
   width: 100%;
+}
+
+.workflow-modal .choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.workflow-modal .choice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
 }
 
 .workflow-more {

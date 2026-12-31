@@ -2239,14 +2239,12 @@ final class WorkflowRunService
     private function resolveAttachments(array $block, array $scope): array
     {
         $refs = [];
-        if (($block['includeUserAttachments'] ?? false) === true) {
-            $user = $scope['userAttachments'] ?? [];
-            if (!is_array($user)) {
-                throw new \InvalidArgumentException('attachment_unresolved');
-            }
-            foreach ($user as $item) {
-                $refs[] = $this->normalizeAttachmentRef($item);
-            }
+        $user = $scope['userAttachments'] ?? [];
+        if (!is_array($user)) {
+            throw new \InvalidArgumentException('attachment_unresolved');
+        }
+        foreach ($user as $item) {
+            $refs[] = $this->normalizeAttachmentRef($item);
         }
         if (array_key_exists('attachments', $block)) {
             $items = is_array($block['attachments']) && array_is_list($block['attachments'])

@@ -447,14 +447,6 @@ export function PromptForm({
           ))}
         </select>
       </label>
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={block.includeUserAttachments === true}
-          onChange={(event) => onChange({ includeUserAttachments: event.target.checked })}
-        />
-        Include user attachments
-      </label>
       {attachments.map((attachment, index) => (
         <div key={`attachment-${index}`} className="stack">
           <ExprField

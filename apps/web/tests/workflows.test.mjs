@@ -96,7 +96,11 @@ test("nested loop and condition editors keep child blocks", () => {
   assert.equal(blocks[0]?.blocks?.[0]?.id, "p1");
   assert.equal(blocks[1]?.then?.[0]?.id, "a1");
   assert.equal(blocks[1]?.else?.[0]?.id, "d1");
-  assert.ok(variablesAt(program, [{ key: "then", index: 1 }, { key: "then", index: 0 }]).includes("userPrompt"));
+  const approvalVars = variablesAt(program, [{ key: "then", index: 1 }, { key: "then", index: 0 }]);
+  assert.ok(approvalVars.includes("userPrompt"));
+  assert.ok(approvalVars.includes("userAttachments"));
+  assert.equal(approvalVars.includes("runId"), false);
+  assert.equal(approvalVars.includes("sessionId"), false);
   const loopVars = variablesAt(program, [{ key: "blocks", index: 0 }, { key: "blocks", index: 0 }]);
   assert.ok(loopVars.includes("item1"));
   assert.ok(loopVars.includes("item1.relativePath"));
@@ -262,9 +266,9 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(list, /Unarchive/);
   assert.equal(list.includes("Quick review"), false);
   assert.equal(list.includes("Release checklist"), false);
-  assert.match(editor, /Save pending|Saving|Incomplete \(not saved\)/);
+  assert.match(editor, /workflow-save-indicator/);
+  assert.match(editor, /Loader2/);
   assert.match(editor, /workflow-builder/);
-  assert.match(editor, /Incomplete \(not saved\)/);
   assert.match(editor, /workflow-inline-title/);
   assert.match(editor, /Add input/);
   assert.match(editor, /workflow-editor-actions/);

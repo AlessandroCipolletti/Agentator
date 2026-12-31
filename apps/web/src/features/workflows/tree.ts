@@ -1,4 +1,6 @@
-import { WORKFLOW_BLOCK_TYPES, WORKFLOW_BUILTINS, WORKFLOW_LOOP_FIELDS, WORKFLOW_REF_FIELDS } from "@agentator/contracts";
+import { WORKFLOW_BLOCK_TYPES, WORKFLOW_LOOP_FIELDS, WORKFLOW_REF_FIELDS } from "@agentator/contracts";
+
+const WORKFLOW_PICKER_BUILTINS = ["userPrompt", "userAttachments"] as const;
 
 export type WorkflowBlock = Record<string, unknown> & {
   id: string;
@@ -278,7 +280,7 @@ function pickerPaths(names: Iterable<string>, refs: Set<string>): string[] {
 }
 
 export function variablesAt(program: { inputs?: unknown; blocks?: unknown }, path: BlockPath): string[] {
-  const names = new Set<string>(WORKFLOW_BUILTINS);
+  const names = new Set<string>(WORKFLOW_PICKER_BUILTINS);
   const refs = new Set<string>();
   const arrays = new Set<string>(["userAttachments"]);
   if (Array.isArray(program.inputs)) {
