@@ -1332,6 +1332,9 @@ final class WorkflowRunService
         $choice = $this->resolveTurnConfig($run, $block, is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null);
         $attachments = $this->resolveAttachments($block, $scopeVars);
         $nativeFileRef = $attachments === [] ? null : (string) $attachments[0]['relativePath'];
+        if ($nativeFileRef === null || $nativeFileRef === '') {
+            $nativeFileRef = $this->turns->latestPlanArtifactPath($sessionId);
+        }
         $messageId = Ids::uuid();
         $turnId = Ids::uuid();
         $commandId = Ids::uuid();

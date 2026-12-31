@@ -392,6 +392,178 @@ export function placePlanInDirectory(options: {
   };
 }
 
+export function isProjectPlanRelativePath(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (normalized === "" || normalized.includes("..") || normalized.startsWith("/")) {
+    return false;
+  }
+  if (!normalized.toLowerCase().endsWith(".plan.md")) {
+    return false;
+  }
+  return normalized.includes("/plans/") || normalized.startsWith("plans/");
+}
+
+const MENTIONED_PLAN_BASENAME =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*\.plan\.md$/i;
+
+function normalizeMentionedPlanBasename(fragment: string): string | null {
+  const parts = fragment.trim().replace(/\s+/g, " ").split(" ");
+  let chosen: string | null = null;
+  for (let i = 0; i < parts.length; i += 1) {
+    const candidate = parts.slice(i).join(" ");
+    if (MENTIONED_PLAN_BASENAME.test(candidate)) {
+      chosen = candidate;
+    }
+  }
+  return chosen;
+}
+
+/** Mentioned basenames from prompt text (project plans only). */
+export function extractMentionedPlanFilenames(prompt: string): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  const pattern = /([A-Za-z0-9][A-Za-z0-9._-]*(?: [A-Za-z0-9][A-Za-z0-9._-]*)*\.plan\.md)\b/gi;
+  for (const match of prompt.matchAll(pattern)) {
+    const idx = match.index ?? 0;
+    if (idx > 0 && /[A-Za-z0-9._-]/.test(prompt[idx - 1] ?? "")) continue;
+    const raw = normalizeMentionedPlanBasename(match[1]);
+    if (raw === null) continue;
+    const key = raw.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(raw);
+  }
+  return names;
+}
+
+export function promptRefersToPlan(prompt: string): boolean {
+  const text = prompt.toLowerCase();
+  if (/[a-z0-9._ -]+\.plan\.md/i.test(prompt)) return true;
+  return /\b(the\s+)?plan\b/.test(text)
+    || /\bprevious\s+plan\b/.test(text)
+    || /\bthat\s+plan\b/.test(text)
+    || /\bthis\s+plan\b/.test(text)
+    || /\bil\s+plan\b/.test(text)
+    || /\bquel\s+plan\b/.test(text)
+    || /\bquello\s+plan\b/.test(text)
+    || /\bpiano\b/.test(text)
+    || /\bplan\s+precedente\b/.test(text)
+    || /\bplan\s+appena\b/.test(text)
+    || /\bstesso\s+plan\b/.test(text);
+}
+
+/** Newest-first workspace-relative paths under `plans/<project>/`. */
+export function listProjectPlanRelativePaths(workspaceRoot: string, cwd: string, planFolder?: string): string[] {
+  const dir = plansDirectory(cwd, planFolder);
+  const workspace = canonicalizeExisting(workspaceRoot);
+  const found: Array<{ relativePath: string; mtimeMs: number }> = [];
+  collectProjectPlanFiles(dir, workspace, found, 0);
+  found.sort((left, right) => right.mtimeMs - left.mtimeMs);
+  return found.map((item) => item.relativePath);
+}
+
+function collectProjectPlanFiles(
+  dir: string,
+  workspace: string,
+  found: Array<{ relativePath: string; mtimeMs: number }>,
+  depth: number,
+): void {
+  if (depth > 8 || !existsSync(dir)) return;
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name === ".git" || name === "node_modules") continue;
+    const path = join(dir, name);
+    let stats;
+    try {
+      stats = lstatSync(path);
+    } catch {
+      continue;
+    }
+    if (stats.isSymbolicLink()) continue;
+    if (stats.isDirectory()) {
+      collectProjectPlanFiles(path, workspace, found, depth + 1);
+      continue;
+    }
+    if (!stats.isFile() || !name.endsWith(".plan.md")) continue;
+    try {
+      const canonical = canonicalizeExisting(path);
+      if (!isInsideRoot(workspace, canonical)) continue;
+      found.push({
+        relativePath: displayRelative(workspace, canonical),
+        mtimeMs: stats.mtimeMs,
+      });
+    } catch {
+      continue;
+    }
+  }
+}
+
+export function findMentionedProjectPlan(
+  workspaceRoot: string,
+  cwd: string,
+  planFolder: string | undefined,
+  prompt: string,
+): string | null {
+  const available = listProjectPlanRelativePaths(workspaceRoot, cwd, planFolder);
+  if (available.length === 0) return null;
+  const byBase = new Map(available.map((path) => [basename(path).toLowerCase(), path]));
+  for (const mention of extractMentionedPlanFilenames(prompt)) {
+    const hit = byBase.get(mention.toLowerCase());
+    if (hit) return hit;
+  }
+  const lower = prompt.toLowerCase();
+  const normalizedPaths = available
+    .map((path) => path.replace(/\\/g, "/"))
+    .sort((a, b) => b.length - a.length);
+  for (const path of normalizedPaths) {
+    if (lower.includes(path.toLowerCase())) return path;
+    const plansIdx = path.toLowerCase().indexOf("/plans/");
+    const fromPlans = plansIdx >= 0 ? path.slice(plansIdx + 1) : path;
+    if (fromPlans !== path && lower.includes(fromPlans.toLowerCase())) return path;
+  }
+  return null;
+}
+
+/**
+ * Resolves a project plan file for native resource_link without manual attachment.
+ * Prefers explicit filenames in the prompt, then the latest session plan ref, then the newest plan on disk.
+ */
+export function resolveImplicitPlanFileRef(options: {
+  workspaceRoot: string;
+  cwd: string;
+  planFolder?: string;
+  mode: string;
+  promptText: string;
+  sessionPlanRef?: string | null;
+}): string | null {
+  const mentioned = findMentionedProjectPlan(
+    options.workspaceRoot,
+    options.cwd,
+    options.planFolder,
+    options.promptText,
+  );
+  if (mentioned) return mentioned;
+  const sessionRef = typeof options.sessionPlanRef === "string"
+    && options.sessionPlanRef !== ""
+    && isProjectPlanRelativePath(options.sessionPlanRef)
+    ? options.sessionPlanRef
+    : null;
+  const refers = promptRefersToPlan(options.promptText);
+  if (sessionRef !== null && (options.mode === "plan" || refers)) {
+    return sessionRef;
+  }
+  if (refers) {
+    const plans = listProjectPlanRelativePaths(options.workspaceRoot, options.cwd, options.planFolder);
+    return plans[0] ?? null;
+  }
+  return null;
+}
+
 function collectPlanFiles(root: string, snapshot: PlanSnapshot, depth: number): void {
   if (depth > 4) return;
   let entries: string[] = [];

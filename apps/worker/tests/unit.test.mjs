@@ -17,6 +17,10 @@ import { executeWorkspaceCommand } from "../dist/workspace/mutate.js";
 import {
   capturePlanArtifact,
   preparePlanPreview,
+  findMentionedProjectPlan,
+  listProjectPlanRelativePaths,
+  promptRefersToPlan,
+  resolveImplicitPlanFileRef,
   resolvePlanFileName,
   resolvePlanFolder,
   snapshotPlans,
@@ -491,6 +495,44 @@ test("plan artifacts are copied into a workspace-qualified path", () => {
     if (previous === undefined) delete process.env.AGENTATOR_PLAN_HOME;
     else process.env.AGENTATOR_PLAN_HOME = previous;
   }
+});
+
+test("implicit plan refs resolve project plan mentions and session continuity", () => {
+  const root = mkdtempSync(join(tmpdir(), "agentator-plan-refs-"));
+  const cwd = join(root, "RepoA");
+  mkdirSync(join(cwd, "plans", "Payvora App"), { recursive: true });
+  writeFileSync(join(cwd, "plans", "Payvora App", "checkout.plan.md"), "# One\n");
+  writeFileSync(join(cwd, "plans", "Payvora App", "older.plan.md"), "# Old\n");
+  assert.equal(promptRefersToPlan("Review the plan and add detail"), true);
+  assert.equal(promptRefersToPlan("Implement login only"), false);
+  assert.equal(
+    findMentionedProjectPlan(root, cwd, "Payvora App", "Open checkout.plan.md and extend it"),
+    "RepoA/plans/Payvora App/checkout.plan.md",
+  );
+  const plans = listProjectPlanRelativePaths(root, cwd, "Payvora App");
+  assert.equal(plans.length, 2);
+  assert.equal(
+    resolveImplicitPlanFileRef({
+      workspaceRoot: root,
+      cwd,
+      planFolder: "Payvora App",
+      mode: "plan",
+      promptText: "Extend the plan with API detail",
+      sessionPlanRef: "RepoA/plans/Payvora App/older.plan.md",
+    }),
+    "RepoA/plans/Payvora App/older.plan.md",
+  );
+  assert.equal(
+    resolveImplicitPlanFileRef({
+      workspaceRoot: root,
+      cwd,
+      planFolder: "Payvora App",
+      mode: "plan",
+      promptText: "Use checkout.plan.md for the next pass",
+      sessionPlanRef: "RepoA/plans/Payvora App/older.plan.md",
+    }),
+    "RepoA/plans/Payvora App/checkout.plan.md",
+  );
 });
 
 test("plan file names prefer native plan title hints", () => {

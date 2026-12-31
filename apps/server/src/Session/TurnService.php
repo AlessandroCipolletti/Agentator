@@ -207,7 +207,7 @@ final class TurnService
                         'profileAlias' => $profileAlias,
                         'nativeFileRef' => is_array($resolvedAttachment) && is_string($resolvedAttachment['relativePath'] ?? null) && $resolvedAttachment['relativePath'] !== ''
                             ? $resolvedAttachment['relativePath']
-                            : $this->latestArtifactPath((string) $session['id']),
+                            : $this->latestPlanArtifactPath((string) $session['id']),
                         'attachmentIds' => is_array($resolvedAttachment) ? [$resolvedAttachment['id']] : [],
                         'attachments' => is_array($resolvedAttachment) ? [[
                             'attachmentId' => $resolvedAttachment['id'],
@@ -1471,21 +1471,48 @@ final class TurnService
         return is_array($capabilities) && in_array('fixture', $capabilities, true);
     }
 
-    private function latestArtifactPath(string $sessionId): ?string
+    public function latestPlanArtifactPath(string $sessionId): ?string
     {
         $statement = $this->pdo->prepare(
-            'SELECT artifact_json FROM turns WHERE session_id = :session_id AND artifact_json IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1'
+            'SELECT artifact_json FROM turns WHERE session_id = :session_id AND artifact_json IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 24'
         );
         $statement->execute(['session_id' => $sessionId]);
-        $raw = $statement->fetchColumn();
+        foreach ($statement->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $artifact = $this->decodeArtifactJson($row['artifact_json'] ?? null);
+            if ($artifact === null) {
+                continue;
+            }
+            $path = $artifact['relativePath'];
+            if ($this->isProjectPlanRelativePath($path)) {
+                return substr($path, 0, 191);
+            }
+        }
+        return null;
+    }
+
+    private function isProjectPlanRelativePath(string $path): bool
+    {
+        if ($path === '' || str_contains($path, '..') || str_starts_with($path, '/') || str_contains($path, '\\')) {
+            return false;
+        }
+        $normalized = str_replace('\\', '/', $path);
+        if (!str_ends_with(strtolower($normalized), '.plan.md')) {
+            return false;
+        }
+        return str_contains($normalized, '/plans/') || str_starts_with($normalized, 'plans/');
+    }
+
+    /** @return array{relativePath: string}|null */
+    private function decodeArtifactJson(mixed $raw): ?array
+    {
         $artifact = is_string($raw) ? json_decode($raw, true) : null;
-        $path = is_array($artifact) && isset($artifact['relativePath']) && is_string($artifact['relativePath'])
-            ? $artifact['relativePath']
-            : null;
-        if ($path === null || $path === '' || str_contains($path, '..') || str_starts_with($path, '/')) {
+        if (!is_array($artifact) || !isset($artifact['relativePath']) || !is_string($artifact['relativePath'])) {
             return null;
         }
-        return substr($path, 0, 191);
+        return ['relativePath' => $artifact['relativePath']];
     }
 
     /** @return array<string, mixed>|null */

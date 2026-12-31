@@ -19,6 +19,7 @@ import {
   capturePlanArtifact,
   ensureProjectPlansDirectory,
   preparePlanPreview,
+  resolveImplicitPlanFileRef,
   resolvePlanFileName,
   resolvePlanFolder,
   snapshotPlans,
@@ -275,11 +276,26 @@ export async function runProductionTurn(options: {
           rootsFromPayload(options.payload),
           attachmentPolicyFromPayload(options.payload),
         );
-        const requested = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
+        const payloadPlanRef = typeof options.payload.nativeFileRef === "string" && options.payload.nativeFileRef !== ""
           ? options.payload.nativeFileRef
-          : validated;
-        if (typeof requested === "string" && requested !== "") {
-          nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, requested)}`;
+          : null;
+        let planPath: string | null = null;
+        if (refs.length > 0) {
+          if (typeof validated === "string" && validated !== "") {
+            planPath = validated;
+          }
+        } else {
+          planPath = resolveImplicitPlanFileRef({
+            workspaceRoot: options.workspaceRoot,
+            cwd: scope.cwd,
+            planFolder: resolvePlanFolder(options.payload),
+            mode,
+            promptText: text,
+            sessionPlanRef: payloadPlanRef,
+          });
+        }
+        if (typeof planPath === "string" && planPath !== "") {
+          nativeFileRef = `file://${resolveInsideRoot(options.workspaceRoot, planPath)}`;
         }
         if (refs.length > 0 && nativeFileRef === null) {
           return fail(options, started, "attachment_unsupported", false, native.nativeSessionId, settleGit());
