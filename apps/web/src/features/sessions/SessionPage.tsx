@@ -213,9 +213,9 @@ export function SessionPage() {
           }
         })
         .catch(() => undefined);
-      void fetchWorkflows("enabled=1&archive=active&saved=1")
+      void fetchWorkflows("archive=active&saved=1")
         .then((items) => {
-          setWorkflows(items.filter((item) => item.enabled && !item.archived && item.saved));
+          setWorkflows(items.filter((item) => !item.archived && item.saved));
           setWorkflowsLoaded(true);
         })
         .catch(() => undefined);

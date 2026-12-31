@@ -343,7 +343,6 @@ export function WorkflowsPage() {
       <header className="workspace-hero">
         <div>
           <h1>Workflows</h1>
-          <p className="workspace-subtitle">Create reusable conversation modes with sequential prompts.</p>
         </div>
         <div className="row">
           <button type="button" className="btn-secondary" onClick={openImport}>
@@ -356,7 +355,6 @@ export function WorkflowsPage() {
           </button>
         </div>
       </header>
-      <p className="muted-copy">Custom modes come from definitions you create here. A fresh install has no predefined workflow and no Auto Plan seed.</p>
       {error && !createOpen && !importOpen ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
@@ -374,8 +372,8 @@ export function WorkflowsPage() {
           />
         </label>
         <label>
-          Archive filter
-          <select value={archive} onChange={(event) => setArchive(event.target.value)}>
+          <span className="sr-only">Archive</span>
+          <select value={archive} onChange={(event) => setArchive(event.target.value)} aria-label="Archive">
             <option value="active">Active</option>
             <option value="archived">Archived</option>
             <option value="all">All</option>
@@ -393,7 +391,6 @@ export function WorkflowsPage() {
               <tr>
                 <th>Workflow</th>
                 <th>Status</th>
-                <th>Status</th>
                 <th>Runs</th>
                 <th>Edit</th>
               </tr>
@@ -410,9 +407,8 @@ export function WorkflowsPage() {
                       </span>
                     </Link>
                   </td>
-                  <td>{savedLabel(item)}</td>
                   <td>
-                    <span className={item.enabled ? "pill ok" : "pill"}>{item.enabled ? "Enabled" : "Disabled"}</span>
+                    {savedLabel(item)}
                     {item.archived ? <span className="pill">Archived</span> : null}
                   </td>
                   <td>{runCountLabel(runCounts[item.id])}</td>
@@ -428,9 +424,6 @@ export function WorkflowsPage() {
                           <Link to={`/workflows/${item.id}/history?tab=runs`}>Runs</Link>
                           <button type="button" disabled={busyId === item.id} onClick={() => void duplicate(item)}>
                             Duplicate
-                          </button>
-                          <button type="button" disabled={busyId === item.id} onClick={() => void patchFlags(item, { enabled: !item.enabled })}>
-                            {item.enabled ? "Disable" : "Enable"}
                           </button>
                           <button type="button" disabled={busyId === item.id} onClick={() => void patchFlags(item, { archived: !item.archived })}>
                             {item.archived ? "Unarchive" : "Archive"}
@@ -452,7 +445,6 @@ export function WorkflowsPage() {
         <Info aria-hidden="true" />
         <p>Workflows are created and maintained by you. Each run stays in a single conversation.</p>
       </div>
-      <p className="muted-copy">Saved workflows can start from the composer.</p>
 
       {createOpen ? (
         <div

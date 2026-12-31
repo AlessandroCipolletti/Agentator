@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { X } from "lucide-react";
 import {
   WORKFLOW_MAX_DESCRIPTION,
   WORKFLOW_MAX_INPUTS,
@@ -59,6 +60,14 @@ export function WorkflowEditorPage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [focusIssuePath, setFocusIssuePath] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [inputModal, setInputModal] = useState<null | { mode: "add" } | { mode: "edit"; index: number }>(null);
+  const [inputDraft, setInputDraft] = useState<InputDraft>(emptyInputDraft());
+  const [inputModalError, setInputModalError] = useState<string | null>(null);
+  const nameFieldRef = useRef<HTMLInputElement>(null);
+  const descriptionFieldRef = useRef<HTMLInputElement>(null);
+  const inputNameRef = useRef<HTMLInputElement>(null);
 
   function markDirty() {
     dirtyRef.current = true;
@@ -206,6 +215,103 @@ export function WorkflowEditorPage() {
     }
   }
 
+  useEffect(() => {
+    if (editingName) nameFieldRef.current?.focus();
+  }, [editingName]);
+
+  useEffect(() => {
+    if (editingDescription) descriptionFieldRef.current?.focus();
+  }, [editingDescription]);
+
+  useEffect(() => {
+    if (inputModal) inputNameRef.current?.focus();
+  }, [inputModal]);
+
+  function commitNameEdit() {
+    setEditingName(false);
+    const trimmed = name.trim();
+    if (trimmed === "") {
+      setName(definition?.name ?? "Untitled workflow");
+      return;
+    }
+    if (trimmed !== name) setName(trimmed);
+    if (trimmed !== (definition?.name ?? "")) markDirty();
+  }
+
+  function commitDescriptionEdit() {
+    setEditingDescription(false);
+    const trimmed = description.trim();
+    if (trimmed === "") {
+      setDescription("");
+      if ((definition?.description ?? "") !== "") markDirty();
+      return;
+    }
+    if (trimmed !== description) setDescription(trimmed);
+    if (trimmed !== (definition?.description ?? "")) markDirty();
+  }
+
+  function openAddInputModal() {
+    if (program.inputs.length >= WORKFLOW_MAX_INPUTS) return;
+    setInputModalError(null);
+    setInputDraft(emptyInputDraft(program.inputs.length));
+    setInputModal({ mode: "add" });
+  }
+
+  function openEditInputModal(index: number) {
+    const current = program.inputs[index];
+    if (!current) return;
+    setInputModalError(null);
+    setInputDraft(inputDraftFromWorkflowInput(current));
+    setInputModal({ mode: "edit", index });
+  }
+
+  function closeInputModal() {
+    setInputModal(null);
+    setInputModalError(null);
+  }
+
+  function submitInputModal() {
+    const trimmedName = inputDraft.name.trim();
+    if (trimmedName === "") {
+      setInputModalError("Input name is required.");
+      return;
+    }
+    const duplicate = program.inputs.some((item, index) => item.name === trimmedName && (inputModal?.mode !== "edit" || index !== inputModal.index));
+    if (duplicate) {
+      setInputModalError("An input with this name already exists.");
+      return;
+    }
+    let nextInput: WorkflowInput;
+    try {
+      nextInput = workflowInputFromDraft(inputDraft, trimmedName);
+    } catch (caught) {
+      setInputModalError(caught instanceof Error ? caught.message : "Default value is invalid.");
+      return;
+    }
+    markDirty();
+    if (inputModal?.mode === "edit") {
+      setProgram({
+        ...program,
+        inputs: program.inputs.map((item, index) => (index === inputModal.index ? nextInput : item)),
+      });
+    } else {
+      setProgram({ ...program, inputs: [...program.inputs, nextInput] });
+    }
+    closeInputModal();
+  }
+
+  function runExport() {
+    if (!definition?.saved) return;
+    void exportWorkflow(definition.id)
+      .then((exported) => {
+        jsonDirtyRef.current = true;
+        setJsonText(JSON.stringify(exported.program, null, 2));
+        downloadJson(`${definition.name || "workflow"}.json`, exported.program);
+        setNotice("Exported the workflow.");
+      })
+      .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
+  }
+
   if (!workflowId) {
     return (
       <section>
@@ -224,6 +330,17 @@ export function WorkflowEditorPage() {
     );
   }
 
+  const saveHint =
+    saveState === "pending"
+      ? "Save pending…"
+      : saveState === "saving"
+        ? "Saving…"
+        : dirty && !publishValidation.ok
+          ? "Incomplete (not saved)"
+          : "";
+  const displayName = name.trim() === "" ? "Untitled workflow" : name.trim();
+  const showDescription = description.trim() !== "";
+
   return (
     <section className="workflow-builder">
       <p className="workflow-breadcrumb">
@@ -241,17 +358,87 @@ export function WorkflowEditorPage() {
         <span>Editor</span>
       </p>
       <header className="workspace-hero">
-        <div>
-          <h1>{definition.name}</h1>
-          <p className="workspace-subtitle">
-            {description.trim() === "" ? "User-created workflow" : description}
-            {saveState === "pending" ? " · Save pending…" : ""}
-            {saveState === "saving" ? " · Saving…" : ""}
-            {saveState === "saved" && !dirty ? " · Saved" : ""}
-            {dirty && !publishValidation.ok ? " · Incomplete (not saved)" : ""}
-          </p>
+        <div className="workflow-editor-title">
+          {editingName ? (
+            <input
+              ref={nameFieldRef}
+              className="workflow-inline-name-input"
+              value={name}
+              maxLength={WORKFLOW_MAX_NAME}
+              aria-label="Workflow name"
+              onChange={(event) => {
+                markDirty();
+                setName(event.target.value);
+              }}
+              onBlur={commitNameEdit}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitNameEdit();
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setName(definition.name);
+                  setEditingName(false);
+                }
+              }}
+            />
+          ) : (
+            <h1>
+              <button type="button" className="workflow-inline-title" onClick={() => setEditingName(true)}>
+                {displayName}
+              </button>
+            </h1>
+          )}
+          {showDescription || editingDescription ? (
+            editingDescription ? (
+              <input
+                ref={descriptionFieldRef}
+                className="workflow-inline-description-input"
+                value={description}
+                maxLength={WORKFLOW_MAX_DESCRIPTION}
+                aria-label="Workflow description"
+                onChange={(event) => {
+                  markDirty();
+                  setDescription(event.target.value);
+                }}
+                onBlur={commitDescriptionEdit}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitDescriptionEdit();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setDescription(definition.description ?? "");
+                    setEditingDescription(false);
+                  }
+                }}
+              />
+            ) : (
+              <button type="button" className="workflow-inline-description" onClick={() => setEditingDescription(true)}>
+                {description.trim()}
+              </button>
+            )
+          ) : null}
+          {program.inputs.length > 0 ? (
+            <div className="workflow-input-chips" aria-label="Workflow inputs">
+              {program.inputs.map((input, index) => (
+                <button
+                  key={`${input.name}-${index}`}
+                  type="button"
+                  className="workflow-input-chip"
+                  onClick={() => openEditInputModal(index)}
+                >
+                  {input.name}
+                  <span className="workflow-input-chip-meta">{input.type}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {saveHint ? <p className="workspace-subtitle">{saveHint}</p> : null}
         </div>
-        <div className="row">
+        <div className="row workflow-editor-actions">
           <Link
             to={`/workflows/${definition.id}/preview`}
             className="btn-secondary"
@@ -270,11 +457,59 @@ export function WorkflowEditorPage() {
           >
             Runs
           </Link>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!definition.saved || busy || saving}
+            onClick={runExport}
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || saving || program.inputs.length >= WORKFLOW_MAX_INPUTS}
+            onClick={openAddInputModal}
+          >
+            Add input
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || saving}
+            onClick={() => {
+              if (busy || saving) return;
+              if (!confirmLeave()) return;
+              setBusy(true);
+              void duplicateWorkflow(definition.id)
+                .then((copy) => navigate(`/workflows/${copy.id}`))
+                .catch((caught) => setError(caught instanceof Error ? caught.message : "Duplicate failed."))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Duplicate
+          </button>
+          <button type="button" className="btn-secondary" disabled={busy || saving} onClick={() => void patchFlags({ archived: !definition.archived })}>
+            {definition.archived ? "Unarchive" : "Archive"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || saving}
+            onClick={() => {
+              if (busy || saving) return;
+              if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
+              setBusy(true);
+              void deleteWorkflow(definition.id)
+                .then(() => navigate("/workflows"))
+                .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Delete
+          </button>
         </div>
       </header>
-      <p>
-        {definition.saved ? "Ready to run" : "Not saved yet"} · {definition.enabled ? "enabled" : "disabled"} · {definition.archived ? "archived" : "active"}
-      </p>
       {error ? (
         <div className="banner banner-error" role="alert">
           <p>{error}</p>
@@ -294,38 +529,6 @@ export function WorkflowEditorPage() {
         </div>
       ) : null}
       {notice ? <p>{notice}</p> : null}
-      <details className="workflow-settings">
-        <summary>Workflow settings</summary>
-        <label>
-          Name
-          <input
-            value={name}
-            maxLength={WORKFLOW_MAX_NAME}
-            onChange={(event) => {
-              markDirty();
-              setName(event.target.value);
-            }}
-          />
-        </label>
-        <label>
-          Description
-          <input
-            value={description}
-            maxLength={WORKFLOW_MAX_DESCRIPTION}
-            onChange={(event) => {
-              markDirty();
-              setDescription(event.target.value);
-            }}
-          />
-        </label>
-        <InputsEditor
-          inputs={program.inputs}
-          onChange={(inputs) => {
-            markDirty();
-            setProgram({ ...program, inputs });
-          }}
-        />
-      </details>
       <BlockEditor
         blocks={asBlocks(program.blocks)}
         program={draft}
@@ -353,47 +556,6 @@ export function WorkflowEditorPage() {
           </ul>
         </div>
       ) : null}
-      <details className="workflow-settings">
-        <summary>More actions</summary>
-        <div className="row">
-          <button type="button" disabled={busy || saving} onClick={() => void patchFlags({ enabled: !definition.enabled })}>
-            {definition.enabled ? "Disable" : "Enable"}
-          </button>
-          <button
-            type="button"
-            disabled={busy || saving}
-            onClick={() => {
-              if (busy || saving) return;
-              if (!confirmLeave()) return;
-              setBusy(true);
-              void duplicateWorkflow(definition.id)
-                .then((copy) => navigate(`/workflows/${copy.id}`))
-                .catch((caught) => setError(caught instanceof Error ? caught.message : "Duplicate failed."))
-                .finally(() => setBusy(false));
-            }}
-          >
-            Duplicate
-          </button>
-          <button type="button" disabled={busy || saving} onClick={() => void patchFlags({ archived: !definition.archived })}>
-            {definition.archived ? "Unarchive" : "Archive"}
-          </button>
-          <button
-            type="button"
-            disabled={busy || saving}
-            onClick={() => {
-              if (busy || saving) return;
-              if (!window.confirm("Delete this workflow? This cannot be undone.")) return;
-              setBusy(true);
-              void deleteWorkflow(definition.id)
-                .then(() => navigate("/workflows"))
-                .catch((caught) => setError(caught instanceof Error ? caught.message : "Delete failed."))
-                .finally(() => setBusy(false));
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      </details>
       <details className="workflow-settings workflow-json">
         <summary>Advanced JSON</summary>
         <textarea
@@ -428,106 +590,156 @@ export function WorkflowEditorPage() {
           </button>
         </div>
       </details>
-      <div className="row">
-        <button
-          type="button"
-          disabled={!definition.saved}
+
+      {inputModal ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
           onClick={() => {
-            void exportWorkflow(definition.id)
-              .then((exported) => {
-                jsonDirtyRef.current = true;
-                setJsonText(JSON.stringify(exported.program, null, 2));
-                downloadJson(`${definition.name || "workflow"}.json`, exported.program);
-                setNotice("Exported the workflow.");
-              })
-              .catch((caught) => setError(caught instanceof Error ? caught.message : "Export failed."));
+            closeInputModal();
           }}
         >
-          Export
-        </button>
-      </div>
+          <div
+            className="modal workflow-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workflow-input-modal-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="workflow-modal-head">
+              <div>
+                <h2 id="workflow-input-modal-title">{inputModal.mode === "edit" ? "Edit input" : "Add input"}</h2>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close input editor" onClick={closeInputModal}>
+                <X aria-hidden="true" />
+              </button>
+            </header>
+            {inputModalError ? (
+              <div className="banner banner-error" role="alert">
+                <p>{inputModalError}</p>
+              </div>
+            ) : null}
+            <form
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitInputModal();
+              }}
+            >
+              <label>
+                Name
+                <input
+                  ref={inputNameRef}
+                  value={inputDraft.name}
+                  onChange={(event) => setInputDraft({ ...inputDraft, name: event.target.value })}
+                />
+              </label>
+              <label>
+                Type
+                <select
+                  value={inputDraft.type}
+                  onChange={(event) => setInputDraft({ ...inputDraft, type: event.target.value as WorkflowInput["type"] })}
+                >
+                  <option value="string">string</option>
+                  <option value="bool">bool</option>
+                  <option value="number">number</option>
+                  <option value="array">array</option>
+                  <option value="object">object</option>
+                </select>
+              </label>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={inputDraft.required}
+                  onChange={(event) => setInputDraft({ ...inputDraft, required: event.target.checked })}
+                />
+                Required
+              </label>
+              <label>
+                Default
+                <input
+                  value={inputDraft.defaultRaw}
+                  placeholder={inputDraft.type === "array" || inputDraft.type === "object" ? "JSON value or leave empty" : ""}
+                  onChange={(event) => setInputDraft({ ...inputDraft, defaultRaw: event.target.value })}
+                />
+              </label>
+              <div className="row workflow-modal-actions">
+                {inputModal.mode === "edit" ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      if (!inputModal || inputModal.mode !== "edit") return;
+                      if (!window.confirm(`Remove input "${program.inputs[inputModal.index]?.name ?? ""}"?`)) return;
+                      markDirty();
+                      setProgram({ ...program, inputs: program.inputs.filter((_, index) => index !== inputModal.index) });
+                      closeInputModal();
+                    }}
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button type="button" onClick={closeInputModal}>
+                    Cancel
+                  </button>
+                )}
+                <button type="submit" className="btn-primary">
+                  {inputModal.mode === "edit" ? "Save input" : "Add input"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function InputsEditor({ inputs, onChange }: { inputs: WorkflowInput[]; onChange: (next: WorkflowInput[]) => void }) {
-  return (
-    <section>
-      <h2>Inputs</h2>
-      {inputs.map((input, index) => (
-        <fieldset key={`${input.name}-${index}`} className="workflow-fieldset">
-          <legend>Input {index + 1}</legend>
-          <label>
-            Name
-            <input
-              value={input.name}
-              onChange={(event) => onChange(inputs.map((item, itemIndex) => (itemIndex === index ? { ...item, name: event.target.value } : item)))}
-            />
-          </label>
-          <label>
-            Type
-            <select
-              value={input.type}
-              onChange={(event) =>
-                onChange(inputs.map((item, itemIndex) => (itemIndex === index ? { ...item, type: event.target.value as WorkflowInput["type"] } : item)))
-              }
-            >
-              <option value="string">string</option>
-              <option value="bool">bool</option>
-              <option value="number">number</option>
-              <option value="array">array</option>
-              <option value="object">object</option>
-            </select>
-          </label>
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={input.required}
-              onChange={(event) => onChange(inputs.map((item, itemIndex) => (itemIndex === index ? { ...item, required: event.target.checked } : item)))}
-            />
-            Required
-          </label>
-          <label>
-            Default
-            <input
-              value={input.default === undefined ? "" : typeof input.default === "string" ? input.default : JSON.stringify(input.default)}
-              onChange={(event) => {
-                const raw = event.target.value;
-                onChange(
-                  inputs.map((item, itemIndex) => {
-                    if (itemIndex !== index) return item;
-                    if (raw === "") {
-                      const next = { ...item };
-                      delete next.default;
-                      return next;
-                    }
-                    if (item.type === "bool") return { ...item, default: raw === "true" };
-                    if (item.type === "number") return { ...item, default: Number(raw) };
-                    if (item.type === "array" || item.type === "object") {
-                      try {
-                        return { ...item, default: JSON.parse(raw) as unknown };
-                      } catch {
-                        return { ...item, default: raw };
-                      }
-                    }
-                    return { ...item, default: raw };
-                  }),
-                );
-              }}
-            />
-          </label>
-          <button type="button" onClick={() => onChange(inputs.filter((_, itemIndex) => itemIndex !== index))}>
-            Remove input
-          </button>
-        </fieldset>
-      ))}
-      <button
-        type="button"
-        disabled={inputs.length >= WORKFLOW_MAX_INPUTS}
-        onClick={() => onChange([...inputs, { name: `input${inputs.length + 1}`, type: "string", required: false }])}
-      >
-        Add input
-      </button>
-    </section>
-  );
+type InputDraft = {
+  name: string;
+  type: WorkflowInput["type"];
+  required: boolean;
+  defaultRaw: string;
+};
+
+function emptyInputDraft(sequence = 0): InputDraft {
+  return { name: `input${sequence + 1}`, type: "string", required: false, defaultRaw: "" };
+}
+
+function inputDraftFromWorkflowInput(input: WorkflowInput): InputDraft {
+  return {
+    name: input.name,
+    type: input.type,
+    required: input.required,
+    defaultRaw: input.default === undefined ? "" : typeof input.default === "string" ? input.default : JSON.stringify(input.default),
+  };
+}
+
+function workflowInputFromDraft(draft: InputDraft, name: string): WorkflowInput {
+  const base: WorkflowInput = { name, type: draft.type, required: draft.required };
+  const raw = draft.defaultRaw.trim();
+  if (raw === "") {
+    return base;
+  }
+  if (draft.type === "bool") {
+    if (raw !== "true" && raw !== "false") {
+      throw new Error('Bool default must be "true" or "false".');
+    }
+    return { ...base, default: raw === "true" };
+  }
+  if (draft.type === "number") {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) {
+      throw new Error("Number default must be a finite number.");
+    }
+    return { ...base, default: value };
+  }
+  if (draft.type === "array" || draft.type === "object") {
+    try {
+      return { ...base, default: JSON.parse(raw) as unknown };
+    } catch {
+      throw new Error("Array and object defaults must be valid JSON.");
+    }
+  }
+  return { ...base, default: raw };
 }
