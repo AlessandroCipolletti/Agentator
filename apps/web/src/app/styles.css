@@ -3205,10 +3205,6 @@ a.btn-secondary svg,
   font-size: 13px;
 }
 
-.session-details-roots {
-  margin: 0;
-}
-
 .session-details select,
 .session-details input:not([type="checkbox"]) {
   width: 100%;

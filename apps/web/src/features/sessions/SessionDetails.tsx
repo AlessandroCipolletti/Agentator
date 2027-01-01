@@ -379,16 +379,6 @@ export function SessionDetails({
           </div>
         </dl>
         {snapshot?.instruction ? <p>Instruction: {snapshot.instruction}</p> : null}
-        <ul className="device-list session-details-roots">
-          {snapshot?.roots.map((root) => (
-            <li key={`${root.folderId}:${root.relativePath}`}>
-              <p>
-                {root.relativePath}: {root.access}
-              </p>
-              <p>Location: {root.folderId}:{root.relativePath}</p>
-            </li>
-          ))}
-        </ul>
       </section>
       <section className="session-details-section">
         <h3>Actions</h3>

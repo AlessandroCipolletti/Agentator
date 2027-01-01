@@ -402,6 +402,8 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(session, /Close details/);
   assert.match(session, /canArchive/);
   assert.match(session, /Workspace scope/);
+  assert.equal(session.includes("Location:"), false);
+  assert.equal(session.includes("session-details-roots"), false);
   assert.match(session, /Your prompt is saved and will be dispatched when the Mac reconnects/);
   assert.match(session, /grok-4.6/);
   assert.match(session, /User-created workflow/);
