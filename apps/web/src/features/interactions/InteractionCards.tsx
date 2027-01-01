@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, CircleHelp, FileText, ShieldAlert } from "lucide-react";
 import type { InteractionRecord } from "@agentator/contracts";
 import { answerInteraction } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 import {
   defaultDrafts,
   defaultOptionLabel,
@@ -161,7 +162,7 @@ function InteractionCard({
         <p>Native session: {item.nativeSessionId}</p>
         <p>Native request: {item.nativeRequestId}</p>
         <p>Revision: {item.revision}</p>
-        <p>Issued: {item.issuedAt}</p>
+        <p>Issued: {formatDateTime(item.issuedAt)}</p>
       </details>
       {item.state === "answered" || item.state === "delivering" ? <p>Accepted. The native runtime has not acknowledged this answer yet.</p> : null}
       {item.state === "acknowledged" ? <p>Acknowledged. The same native turn can continue.</p> : null}

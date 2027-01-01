@@ -4,6 +4,7 @@ import { scrollAppPageToTop } from "../../app/navigationScroll";
 import { FolderGit2, Loader2, RefreshCw } from "lucide-react";
 import type { FolderInventoryItem, QueueCommand, WorkspaceData } from "@agentator/contracts";
 import { fetchChanges, fetchFolders, fetchWorkspace, refreshWorkspace } from "../../api/client";
+import { formatDateTime, formatRelativeTime } from "../../formatDate";
 import { useAuth } from "../auth/AuthProvider";
 
 const CACHE_KEY = "agentator.workspace.cache";
@@ -26,27 +27,6 @@ function readCache(): CachedInventory | null {
 function writeCache(workspace: WorkspaceData, folders: FolderInventoryItem[]): void {
   const payload: CachedInventory = { savedAt: new Date().toISOString(), workspace, folders };
   localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
-}
-
-function formatWhen(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
-
-function formatRelative(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.round(hours / 24);
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return date.toISOString();
 }
 
 function folderName(relativePath: string): string {
@@ -203,8 +183,8 @@ export function WorkspacePage() {
   const inventoryAt = workspace?.workspace?.lastInventoryAt ?? cachedAt;
   const scanLabel =
     reachability === "online"
-      ? `Last scanned ${formatRelative(inventoryAt)}`
-      : `Cached inventory ${formatRelative(inventoryAt)}`;
+      ? `Last scanned ${formatRelativeTime(inventoryAt)}`
+      : `Cached inventory ${formatRelativeTime(inventoryAt)}`;
   const filteredFolders = useMemo(
     () => folders.filter((folder) => folderMatchesRepositoryQuery(folder, repositoryQuery)),
     [folders, repositoryQuery],
@@ -229,8 +209,8 @@ export function WorkspacePage() {
       {reachability !== "online" && folders.length > 0 ? (
         <div className="notice warn">
           <p>
-            Showing last successful inventory while the worker is {reachability}. Inventory last seen: {formatWhen(inventoryAt)}. Cached inventory timestamp:{" "}
-            {formatWhen(cachedAt)}
+            Showing last successful inventory while the worker is {reachability}. Inventory last seen: {formatDateTime(inventoryAt)}. Cached inventory timestamp:{" "}
+            {formatDateTime(cachedAt)}
           </p>
         </div>
       ) : null}
@@ -303,7 +283,7 @@ export function WorkspacePage() {
                       </span>
                     </td>
                     <td>{folder.relativePath}</td>
-                    <td>{formatRelative(inventoryAt)}</td>
+                    <td>{formatRelativeTime(inventoryAt)}</td>
                     <td>
                       <span className={`pill ${folder.status === "available" ? "ok" : "err"}`}>
                         {folder.status === "available" ? "Available" : "Unavailable"}

@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchDevices, revokeAllDevices, revokeDevice } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 import { useAuth } from "../auth/AuthProvider";
 import type { AuthSession } from "@agentator/contracts";
-
-function formatWhen(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
 
 export function DevicesPanel() {
   const { session, logout, clearPrivateState } = useAuth();
@@ -72,7 +68,7 @@ export function DevicesPanel() {
         </div>
         {session ? (
           <p className="muted-copy">
-            This device was issued at {formatWhen(session.issuedAt)} and expires at {formatWhen(session.expiresAt)}.
+            This device was issued at {formatDateTime(session.issuedAt)} and expires at {formatDateTime(session.expiresAt)}.
           </p>
         ) : null}
       </div>
@@ -92,9 +88,9 @@ export function DevicesPanel() {
                   {device.deviceAlias}
                   {device.current ? " (this device)" : ""}
                 </strong>
-                <p className="muted-copy">Issued {formatWhen(device.issuedAt)}</p>
-                <p className="muted-copy">Last used {formatWhen(device.lastUsedAt)}</p>
-                <p className="muted-copy">Expires {formatWhen(device.expiresAt)}</p>
+                <p className="muted-copy">Issued {formatDateTime(device.issuedAt)}</p>
+                <p className="muted-copy">Last used {formatDateTime(device.lastUsedAt)}</p>
+                <p className="muted-copy">Expires {formatDateTime(device.expiresAt)}</p>
               </div>
               <div className="row">
                 {device.current ? <span className="pill ok">Current</span> : null}

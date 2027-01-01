@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { SessionQueue, SessionRecord, TranscriptMessage, WorkflowDefinition, WorkflowRunRecord } from "@agentator/contracts";
 import { fetchAllMessages, fetchChanges, fetchConversation, fetchQueue, fetchWorkflow, fetchWorkflowRun } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 import { runProgressLabel, runStatusLabel, sequenceStatusLabel } from "./previewRows";
 import { findWorkflowBlockById, workflowStepSummary } from "./tree";
 
 function sequenceTime(value: unknown): string {
-  return typeof value === "string" && value !== "" ? value : "—";
+  return typeof value === "string" && value !== "" ? formatDateTime(value, "—") : "—";
 }
 
 function takeMessageTime(
@@ -169,8 +170,8 @@ export function WorkflowRunDetailsPage() {
           <p className="summary-label">Status</p>
           <p className="summary-value">{runStatusLabel(run.status)}</p>
           <p className="summary-meta">
-            Started {run.createdAt}
-            {run.finishedAt ? ` · finished ${run.finishedAt}` : ""}
+            Started {formatDateTime(run.createdAt)}
+            {run.finishedAt ? ` · finished ${formatDateTime(run.finishedAt)}` : ""}
           </p>
         </article>
         <article className="card">

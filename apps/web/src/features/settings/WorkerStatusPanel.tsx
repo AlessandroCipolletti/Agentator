@@ -2,12 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { CredentialsData, DiagnosticsData, WorkspaceData } from "@agentator/contracts";
 import { fetchCredentials, fetchDiagnostics, fetchWorkspace } from "../../api/client";
-
-function formatWhen(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
+import { formatDateTime } from "../../formatDate";
 
 function reachabilityClass(value: string): string {
   if (value === "online") return "pill ok";
@@ -56,7 +51,7 @@ export function WorkerStatusPanel() {
       }
       const nextReachability = nextWorkspace.worker?.reachability ?? "offline";
       setCheckStatus(
-        `Connection checked. Worker is ${nextReachability}. Last heartbeat ${formatWhen(nextWorkspace.worker?.lastHeartbeatAt)}.`,
+        `Connection checked. Worker is ${nextReachability}. Last heartbeat ${formatDateTime(nextWorkspace.worker?.lastHeartbeatAt)}.`,
       );
     } finally {
       setChecking(false);
@@ -101,11 +96,11 @@ export function WorkerStatusPanel() {
             <div className="settings-row">
               <div>
                 <strong>{worker?.approvedName || "Local Mac"}</strong>
-                <p className="muted-copy">Last heartbeat {formatWhen(worker?.lastHeartbeatAt)}</p>
+                <p className="muted-copy">Last heartbeat {formatDateTime(worker?.lastHeartbeatAt)}</p>
                 <p className="muted-copy">
                   Reachability: <strong>{reachability}</strong>
                 </p>
-                <p className="muted-copy">Last heartbeat: {formatWhen(worker?.lastHeartbeatAt)}</p>
+                <p className="muted-copy">Last heartbeat: {formatDateTime(worker?.lastHeartbeatAt)}</p>
                 <p className="muted-copy">Epoch: {worker?.epoch ?? "none"}</p>
               </div>
               <span className={reachabilityClass(reachability)}>{reachability}</span>

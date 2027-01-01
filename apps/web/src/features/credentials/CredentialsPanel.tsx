@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CapabilityCatalogue, CredentialProfile, CredentialsData } from "@agentator/contracts";
 import { fetchCapabilities, fetchCredentials, patchCredentialBudget, patchCredentialPolicy, queueCredentialManage } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 
 const VERIFIED_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"];
 const ALIAS_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -8,12 +9,6 @@ const AUTH_TYPES = [
   { id: "cached_login", label: "Cached Grok login" },
   { id: "user_api_key", label: "Supported Grok user API profile" },
 ] as const;
-
-function formatWhen(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
 
 function tokenLine(tokens: CredentialsData["usage"]["tokens"] | undefined): string {
   if (!tokens) return "Token totals: unknown";
@@ -207,7 +202,7 @@ export function CredentialsPanel() {
                   <p className="muted-copy">
                     {profile.maskedIdentifier} · {profile.method}
                     {profile.allowanceKnown ? ` · allowance ${profile.accountAllowanceRef}` : " · allowance unknown"}
-                    {` · last check ${formatWhen(profile.lastCheckAt)}`}
+                    {` · last check ${formatDateTime(profile.lastCheckAt)}`}
                   </p>
                 </td>
                 <td>
@@ -215,7 +210,7 @@ export function CredentialsPanel() {
                 </td>
                 <td>
                   {usageLabel(profile)}
-                  {profile.resetAt ? ` · reset estimate ${formatWhen(profile.resetAt)}` : " · reset estimate unknown"}
+                  {profile.resetAt ? ` · reset estimate ${formatDateTime(profile.resetAt)}` : " · reset estimate unknown"}
                 </td>
                 <td>
                   <button type="button" onClick={() => setExpandedId(expandedId === profile.id ? null : profile.id)}>

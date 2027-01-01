@@ -12,6 +12,7 @@ import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import type { InboxItem, SessionRecord } from "@agentator/contracts";
 import { fetchConversation, fetchInbox, fetchNotifications, fetchSessions, markNotificationRead, patchSession } from "../../api/client";
+import { formatRelativeTime } from "../../formatDate";
 import { SessionPage } from "./SessionPage";
 
 const WIDTH_KEY = "agentator.sessions.railWidth";
@@ -38,21 +39,6 @@ function readStoredWidth(): number {
   } catch {
     return DEFAULT_WIDTH;
   }
-}
-
-function formatWhen(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.round(hours / 24);
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return date.toISOString();
 }
 
 function sessionHasNotice(sessionId: string, inbox: InboxItem[]): boolean {
@@ -301,7 +287,7 @@ export function AgentSessionsPage() {
                     {notice ? <span className="agent-sessions-notice" aria-label="New response" /> : null}
                     <strong>{session.title}</strong>
                   </span>
-                  <span className="muted-copy">{formatWhen(session.lastActivityAt)}</span>
+                  <span className="muted-copy">{formatRelativeTime(session.lastActivityAt)}</span>
                 </NavLink>
               </li>
             );

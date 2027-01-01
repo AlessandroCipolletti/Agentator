@@ -17,6 +17,7 @@ import {
   rehydrateSession,
   resumeWorkflowRun,
 } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 
 type PlanPreview = {
   path: string;
@@ -127,7 +128,7 @@ export function SessionDetails({
             </div>
             <div>
               <dt>Last heartbeat</dt>
-              <dd>{workspace?.worker?.lastHeartbeatAt ?? "never"}</dd>
+              <dd>{formatDateTime(workspace?.worker?.lastHeartbeatAt)}</dd>
             </div>
             <div>
               <dt>Project</dt>
@@ -137,11 +138,11 @@ export function SessionDetails({
             </div>
             <div>
               <dt>Created</dt>
-              <dd>{session.createdAt}</dd>
+              <dd>{formatDateTime(session.createdAt)}</dd>
             </div>
             <div>
               <dt>Last activity</dt>
-              <dd>{session.lastActivityAt}</dd>
+              <dd>{formatDateTime(session.lastActivityAt)}</dd>
             </div>
             <div>
               <dt>Active model</dt>
@@ -317,7 +318,7 @@ export function SessionDetails({
         {session.state === "quota_blocked" ? (
           <p>
             Quota is blocked. Queued jobs are retained.
-            {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
+            {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
           </p>
         ) : null}
         {session.rehydrationRequired ? (
@@ -358,7 +359,7 @@ export function SessionDetails({
         ) : null}
         {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
         {showQueued ? <p>Work is queued. It has not started.</p> : null}
-        {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
+        {session.archivedAt ? <p>Archived: {formatDateTime(session.archivedAt)}</p> : null}
         </section>
       </div>
       <section className="session-details-section">
@@ -468,7 +469,7 @@ export function SessionDetails({
               </p>
               <p>Iteration: {runDetail.progress.iterationKnown ? runDetail.progress.iteration : "unknown"}</p>
               <p>Progress percentage: unknown totals stay unlabeled. No invented percentage is shown.</p>
-              <p>Last activity: {runDetail.progress.lastActivityAt}</p>
+              <p>Last activity: {formatDateTime(runDetail.progress.lastActivityAt)}</p>
               <p>Elapsed: {runDetail.progress.elapsedMs == null ? "n/a" : `${runDetail.progress.elapsedMs} ms`}</p>
               <p>Blocked reason: {runDetail.progress.blockedReason ?? "none"}</p>
               {runDetail.progress.error ? <p>Error: {runDetail.progress.error}</p> : null}

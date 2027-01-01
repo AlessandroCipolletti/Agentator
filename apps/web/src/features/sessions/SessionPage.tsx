@@ -33,6 +33,7 @@ import {
   sendMessage,
   previewWorkflowRun,
 } from "../../api/client";
+import { formatDateTime } from "../../formatDate";
 import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../workflows";
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationHeader } from "./ConversationHeader";
@@ -848,7 +849,7 @@ export function SessionPage() {
                   {session.rehydrationRequired
                     ? " Explicit rehydration is required before another authorized profile can continue."
                     : " No eligible backup is assumed. The next prompt stays saved until a credential becomes available."}
-                  {session.quotaResetAt ? ` Confirmed retry/reset: ${session.quotaResetAt}.` : " No confirmed retry/reset time is recorded."}
+                  {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
                 </p>
                 <div className="row">
                   <Link to="/settings/credentials" className="btn-secondary">
@@ -1052,7 +1053,7 @@ export function SessionPage() {
               </div>
               <div>
                 <dt>Last heartbeat</dt>
-                <dd>{workspace?.worker?.lastHeartbeatAt ?? "never"}</dd>
+                <dd>{formatDateTime(workspace?.worker?.lastHeartbeatAt)}</dd>
               </div>
             </dl>
             <label>

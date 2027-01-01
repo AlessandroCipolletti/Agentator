@@ -1,5 +1,6 @@
 import type { CapabilityCatalogue, SessionRecord, WorkflowDefinition } from "@agentator/contracts";
 import { decodeComposerSelection } from "@agentator/contracts";
+import { formatClock as formatDisplayClock } from "../../formatDate";
 
 export const DRAFT_PREFIX = "agentator.draft.";
 export const PINNED_MODELS = ["grok-4.7", "grok-4.6", "composer-2.5"] as const;
@@ -27,10 +28,7 @@ export function folderName(relativePath: string): string {
 }
 
 export function formatClock(value: string | null | undefined): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return formatDisplayClock(value);
 }
 
 export function sessionStatusLabel(session: SessionRecord | null, reachability: string, creating: boolean): string {

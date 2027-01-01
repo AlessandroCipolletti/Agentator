@@ -13,6 +13,7 @@ import {
   patchProject,
   patchSession,
 } from "../../api/client";
+import { formatDateTime, formatRelativeTime } from "../../formatDate";
 
 const ARCHIVE_KEY = "agentator.sessions.archive";
 
@@ -23,21 +24,6 @@ function readArchiveFilter(): string {
 function folderName(relativePath: string): string {
   const parts = relativePath.split("/").filter(Boolean);
   return parts[parts.length - 1] ?? relativePath;
-}
-
-function formatRelative(value: string | null | undefined): string {
-  if (!value) return "never";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.round(hours / 24);
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return date.toISOString();
 }
 
 function sessionStatus(session: SessionRecord): string {
@@ -535,7 +521,7 @@ export function ProjectPage() {
       <details className="more-panel card">
         <summary>More project settings</summary>
         <div className="stack">
-          {cachedAt ? <p>Cached inventory timestamp: {cachedAt}</p> : null}
+          {cachedAt ? <p>Cached inventory timestamp: {formatDateTime(cachedAt)}</p> : null}
           <p>
             Worker status: <strong>{reachability}</strong>
             {reachability !== "online" ? ". Cached folders can still create a project. Unavailable roots cannot start a session." : "."}
@@ -711,7 +697,7 @@ export function ProjectPage() {
                   <td>
                     <span className={`pill ${statusClass(status)}`}>{status}</span>
                   </td>
-                  <td>{formatRelative(session.lastActivityAt)}</td>
+                  <td>{formatRelativeTime(session.lastActivityAt)}</td>
                   <td>
                     {session.archivedAt ? (
                       <button type="button" onClick={() => void setSessionArchived(session, false)}>
@@ -744,8 +730,8 @@ export function ProjectPage() {
       <details className="more-panel card">
         <summary>More project details</summary>
         <div className="stack">
-          {cachedAt ? <p>Cached inventory timestamp: {cachedAt}</p> : null}
-          <p>Updated: {project.updatedAt}</p>
+          {cachedAt ? <p>Cached inventory timestamp: {formatDateTime(cachedAt)}</p> : null}
+          <p>Updated: {formatDateTime(project.updatedAt)}</p>
           <p>
             Worker status: <strong>{reachability}</strong>
             {reachability !== "online" ? ". Cached folders can still create a project. Unavailable roots cannot start a session." : "."}

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { InboxItem } from "@agentator/contracts";
 import { fetchChanges, fetchInbox, fetchNotifications, markNotificationRead } from "../../api/client";
+import { formatDateTime, formatRelativeTime } from "../../formatDate";
 
 type InboxFilter = "all" | "attention" | "completed";
 type InboxGroup = "response" | "failure" | "completion";
@@ -56,20 +57,6 @@ function actionLabel(group: InboxGroup): string {
   if (group === "response") return "Open request";
   if (group === "completion") return "View summary";
   return "View session";
-}
-
-function formatWhen(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.round(hours / 24);
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return date.toISOString();
 }
 
 function RowIcon({ item }: { item: InboxItem }) {
@@ -208,13 +195,13 @@ export function InboxPage() {
                   </p>
                   <p className="inbox-meta">
                     {item.sessionTitle} · {item.scope === "global" ? "Global" : item.projectName ?? item.projectId ?? "Project"} ·{" "}
-                    {formatWhen(item.issuedAt)}
+                    {formatRelativeTime(item.issuedAt)}
                   </p>
                 </Link>
                 <details className="inbox-details">
                   <summary>Item details</summary>
                   <p className="inbox-meta">{kindLabel(item.kind)}</p>
-                  <p className="inbox-meta">Issued: {item.issuedAt}</p>
+                  <p className="inbox-meta">Issued: {formatDateTime(item.issuedAt)}</p>
                   {group !== "completion" ? <p className="inbox-meta">Blocked reason: {item.blockedReason ?? "none"}</p> : null}
                   {item.title && item.title !== rowTitle(item) ? <p className="inbox-meta">{item.title}</p> : null}
                 </details>
