@@ -263,7 +263,6 @@ test("workflow screens and composer expose authoring without simulated execution
         "src/features/sessions/SessionPage.tsx",
         "src/features/sessions/ConversationComposer.tsx",
         "src/features/sessions/ConversationTranscript.tsx",
-        "src/features/sessions/PromptQueue.tsx",
         "src/features/sessions/SessionDetails.tsx",
       ].map((file) => readFile(resolve(root, file), "utf8")),
     )
@@ -354,7 +353,7 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /Cancel unsent workflow prompts/);
   assert.match(session, /Cancel active turn/);
   assert.match(session, /Cancel unsent leaves an in-flight turn running/);
-  assert.match(session, /generated · \{String\(item\.label \?\? item\.blockId\)\}/);
+  assert.equal(session.includes("generated ·"), false);
   assert.match(session, /Completed workflow/);
   assert.match(session, /No invented percentage/);
   assert.match(history, /Recent runs/);
@@ -443,8 +442,8 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(editor, /focusIssuePath/);
   assert.match(list, /cursorReadyRef/);
   assert.match(session, /stickToBottomRef/);
-  assert.match(session, /Next queue page/);
-  assert.match(session, /queuePage \+ 1\) \* sequencePageSize/);
+  assert.equal(session.includes("Next queue page"), false);
+  assert.equal(session.includes("Prompt queue"), false);
   assert.match(blocks, /Choose an array variable/);
   assert.match(blocks, /label="End"/);
   assert.match(blocks, /literal: 1/);
@@ -454,5 +453,5 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(session, /item.reason/);
   assert.doesNotMatch(session, /File contents stay on the Mac worker/);
   assert.match(session, /Previous sequence page/);
-  assert.match(session, /waiting_dynamic/);
+  assert.equal(session.includes("waiting_dynamic"), false);
 });

@@ -13,7 +13,6 @@ async function readSessionSources() {
     "src/features/sessions/ConversationHeader.tsx",
     "src/features/sessions/ConversationTranscript.tsx",
     "src/features/sessions/ConversationComposer.tsx",
-    "src/features/sessions/PromptQueue.tsx",
     "src/features/sessions/SessionDetails.tsx",
     "src/features/sessions/SessionDetailsFrame.tsx",
     "src/features/sessions/conversationHelpers.ts",
@@ -109,7 +108,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /disabled=\{!canRebind\}/);
   assert.match(session, /Copy prompt/);
   assert.match(session, /Copy result/);
-  assert.match(session, /Stop \/ cancel/);
+  assert.equal(session.includes("Stop / cancel"), false);
   assert.match(session, /Pause/);
   assert.match(session, /agentator\.draft\./);
   assert.match(session, /visibilitychange/);
@@ -130,7 +129,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /Fresh-session handoff/);
   assert.match(session, /Retry verified never started/);
   assert.match(session, /Skip with audit/);
-  assert.match(session, /Recovering:/);
+  assert.match(session, /needs recovery/);
   assert.match(session, /not identical/);
   assert.match(session, /awaiting_answer/);
   assert.match(session, /Waiting for an owner/);
@@ -197,7 +196,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(inbox, /inbox-copy-link/);
   assert.match(app, /InboxPage/);
   assert.match(app, /WorkflowsPage/);
-  assert.match(session, /cancelledUnsent/);
+  assert.equal(session.includes("cancelledUnsent"), false);
   assert.match(session, /resyncRequired/);
   assert.match(session, /same idempotency key/);
   assert.equal(session.includes("thinking"), false);
@@ -390,8 +389,8 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
   assert.match(session, /stickToBottomRef\.current = true/);
   assert.match(session, /conversation-shell/);
-  assert.match(session, /Prompt queue/);
-  assert.match(session, /Queue persists if you close this page/);
+  assert.equal(session.includes("Prompt queue"), false);
+  assert.equal(session.includes("Queue persists if you close this page"), false);
   assert.match(session, /Start a new conversation/);
   assert.equal(session.includes("Create global session"), false);
   assert.equal(session.includes("Create project session"), false);
@@ -416,7 +415,8 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   const tree = await readFile(resolve(root, "src/app/SidebarTree.tsx"), "utf8");
   assert.match(tree, /search.get\("projectId"\)/);
   assert.match(tree, /visibilitychange/);
-  assert.match(css, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*326px/);
+  assert.match(css, /\.conversation-body \{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.equal(css.includes(".prompt-queue"), false);
   assert.match(css, /padding:\s*8px 40px 8px 12px/);
 });
 

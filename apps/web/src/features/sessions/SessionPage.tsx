@@ -6,7 +6,6 @@ import {
   type CredentialProfile,
   type InteractionRecord,
   type ProjectRecord,
-  type SessionQueue,
   type SessionRecord,
   type TranscriptMessage,
   type WorkflowDefinition,
@@ -15,7 +14,6 @@ import {
   type WorkspaceData,
 } from "@agentator/contracts";
 import {
-  cancelSession,
   createSession,
   fetchAllInteractions,
   fetchAllMessages,
@@ -24,14 +22,12 @@ import {
   fetchChanges,
   fetchConversation,
   fetchProject,
-  fetchQueue,
   fetchWorkflowRun,
   fetchWorkflow,
   fetchWorkflows,
   fetchWorkspace,
   approveDirtyBaseline,
   patchSession,
-  pauseSession,
   recoverSession,
   resumeSession,
   sendMessage,
@@ -41,7 +37,6 @@ import { defaultParamValues, encodeWorkflowInputs, programHasDeferredBlocks, pub
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationHeader } from "./ConversationHeader";
 import { ConversationTranscript } from "./ConversationTranscript";
-import { PromptQueue } from "./PromptQueue";
 import { SessionDetails } from "./SessionDetails";
 import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import {
@@ -67,7 +62,6 @@ export function SessionPage() {
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
-  const [queue, setQueue] = useState<SessionQueue | null>(null);
   const [runDetail, setRunDetail] = useState<WorkflowRunRecord | null>(null);
   const [title, setTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
@@ -101,7 +95,6 @@ export function SessionPage() {
   const chooseSeqRef = useRef(0);
   const loadedTitleRef = useRef("");
   const [sequencePage, setSequencePage] = useState(0);
-  const [queuePage, setQueuePage] = useState(0);
   const [planPreview, setPlanPreview] = useState<{
     path: string;
     size?: number;
@@ -114,7 +107,6 @@ export function SessionPage() {
   } | null>(null);
   const [insertDraft, setInsertDraft] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(true);
   const [loadingSession, setLoadingSession] = useState(Boolean(sessionId));
   const sequencePageSize = 20;
   const stickToBottomRef = useRef(true);
@@ -142,7 +134,6 @@ export function SessionPage() {
       setProject(null);
     }
     setMessages(await fetchAllMessages(id));
-    setQueue(await fetchQueue(id));
     setInteractions(await fetchAllInteractions(id));
     if (loaded.workflowRun?.id) {
       setRunDetail(await fetchWorkflowRun(loaded.workflowRun.id));
@@ -254,14 +245,12 @@ export function SessionPage() {
     if (!sessionId) return;
     setSession((current) => (current?.id === sessionId ? current : null));
     setMessages([]);
-    setQueue(null);
     setInteractions([]);
     setRunDetail(null);
     setError(null);
     setCopied(null);
     setCopyFallback(null);
     setPlanPreview(null);
-    setQueuePage(0);
     setSequencePage(0);
     setLoadingSession(true);
     setAttachmentId(null);
@@ -349,21 +338,19 @@ export function SessionPage() {
       return;
     }
     pane.scrollTop = scrollTopRef.current;
-  }, [messages, queue, runDetail, interactions, search]);
+  }, [messages, runDetail, interactions, search]);
 
   useEffect(() => {
     const blockId = search.get("block");
     if (!blockId) return;
-    setQueueOpen(true);
-    const node = document.getElementById(`block-${blockId}`) ?? document.getElementById(`queue-block-${blockId}`);
+    const node = document.getElementById(`block-${blockId}`);
     node?.scrollIntoView({ block: "center" });
-  }, [search, messages, queue, runDetail]);
+  }, [search, messages, runDetail]);
 
   useEffect(() => {
     if (sessionId) return;
     setSession(null);
     setMessages([]);
-    setQueue(null);
     setInteractions([]);
     setRunDetail(null);
     setTitle("");
@@ -687,35 +674,15 @@ export function SessionPage() {
     }
   }
 
-  async function mutateControl(
-    action: "pause" | "resume" | "cancel" | "cancel-unsent",
-    turnId?: string,
-  ) {
+  async function resumeCurrentSession() {
     if (!session) return;
     try {
       const fresh = await fetchConversation(session.id);
-      if (action === "pause") {
-        await pauseSession(fresh.id, fresh.revision);
-      } else if (action === "resume") {
-        await resumeSession(fresh.id, fresh.revision);
-      } else if (action === "cancel-unsent") {
-        await cancelSession(fresh.id, {
-          expectedSessionRevision: fresh.revision,
-          cancelUnsent: true,
-          cancelActive: false,
-          turnIds: turnId ? [turnId] : [],
-        });
-      } else {
-        await cancelSession(fresh.id, {
-          expectedSessionRevision: fresh.revision,
-          cancelUnsent: true,
-          cancelActive: true,
-        });
-      }
+      await resumeSession(fresh.id, fresh.revision);
       await loadSession(session.id);
       setError(null);
     } catch (caught) {
-      setError(requestError(caught, "The queue control request failed. Reload and retry"));
+      setError(requestError(caught, "Resume was rejected. Reload and retry"));
       await loadSession(session.id).catch(() => undefined);
     }
   }
@@ -822,7 +789,7 @@ export function SessionPage() {
       {showNewConversation && project?.archivedAt ? <p className="conversation-banner">Archived projects cannot start a new session.</p> : null}
       {sessionId && loadingSession && !session ? <p className="conversation-banner">Loading conversation…</p> : null}
       {sessionId && !loadingSession && !session ? <p className="conversation-banner">Session could not be loaded.</p> : null}
-      <div className={session && queueOpen ? "conversation-body" : "conversation-body queue-collapsed"}>
+      <div className="conversation-body">
         <div className="conversation-main">
           <div className="conversation-transcript" ref={transcriptRef}>
             <div className="conversation-status-stack">
@@ -889,7 +856,7 @@ export function SessionPage() {
                       Rehydrate explicitly
                     </button>
                   ) : (
-                    <button type="button" onClick={() => void mutateControl("resume")}>
+                    <button type="button" onClick={() => void resumeCurrentSession()}>
                       Retry
                     </button>
                   )}
@@ -904,7 +871,7 @@ export function SessionPage() {
                     Rehydrate explicitly
                   </button>
                 ) : (
-                  <button type="button" onClick={() => void mutateControl("resume")}>
+                  <button type="button" onClick={() => void resumeCurrentSession()}>
                     Resume
                   </button>
                 )}
@@ -1024,25 +991,6 @@ export function SessionPage() {
             }}
           />
         </div>
-        {session ? (
-          <PromptQueue
-            open={queueOpen}
-            session={session}
-            queue={queue}
-            runDetail={runDetail}
-            workflowName={workflows.find((item) => item.id === session.workflowRun?.definitionId)?.name ?? null}
-            reachability={reachability}
-            queuePage={queuePage}
-            sequencePageSize={sequencePageSize}
-            focusBlockId={search.get("block")}
-            onToggle={() => setQueueOpen((open) => !open)}
-            onQueuePage={setQueuePage}
-            onPause={() => void mutateControl("pause")}
-            onResume={() => void mutateControl("resume")}
-            onStop={() => void mutateControl("cancel")}
-            onCancelUnsent={(turnId) => void mutateControl("cancel-unsent", turnId)}
-          />
-        ) : null}
       </div>
       {detailsOpen && session ? (
         <SessionDetails
