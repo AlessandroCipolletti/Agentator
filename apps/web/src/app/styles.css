@@ -1477,21 +1477,25 @@ textarea {
   max-width: 48rem;
 }
 
-.workflow-inline-name-input,
-.workflow-inline-description-input {
+.workflow-inline-name-input {
   width: 100%;
   max-width: 32rem;
   font: inherit;
   color: var(--ink);
-}
-
-.workflow-inline-name-input {
   font-size: clamp(1.5rem, 3vw, 2rem);
   font-weight: 700;
 }
 
 .workflow-inline-description-input {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100px;
+  min-height: 100px;
+  resize: vertical;
+  font: inherit;
   font-size: 14px;
+  color: var(--ink);
 }
 
 .workflow-input-chips {

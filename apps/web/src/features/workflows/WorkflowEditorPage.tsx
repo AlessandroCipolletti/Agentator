@@ -70,7 +70,7 @@ export function WorkflowEditorPage() {
   const [inputDraft, setInputDraft] = useState<InputDraft>(emptyInputDraft());
   const [inputModalError, setInputModalError] = useState<string | null>(null);
   const nameFieldRef = useRef<HTMLInputElement>(null);
-  const descriptionFieldRef = useRef<HTMLInputElement>(null);
+  const descriptionFieldRef = useRef<HTMLTextAreaElement>(null);
   const inputNameRef = useRef<HTMLInputElement>(null);
 
   function markDirty() {
@@ -474,7 +474,7 @@ export function WorkflowEditorPage() {
           </div>
           {showDescription || editingDescription ? (
             editingDescription ? (
-              <input
+              <textarea
                 ref={descriptionFieldRef}
                 className="workflow-inline-description-input"
                 value={description}
@@ -486,10 +486,6 @@ export function WorkflowEditorPage() {
                 }}
                 onBlur={commitDescriptionEdit}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitDescriptionEdit();
-                  }
                   if (event.key === "Escape") {
                     event.preventDefault();
                     setDescription(definition.description ?? "");

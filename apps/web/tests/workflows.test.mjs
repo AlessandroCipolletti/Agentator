@@ -247,6 +247,7 @@ test("insert before places a block at the chosen index", () => {
 test("workflow screens and composer expose authoring without simulated execution", async () => {
   const list = await readFile(resolve(root, "src/features/workflows/WorkflowsPage.tsx"), "utf8");
   const editor = await readFile(resolve(root, "src/features/workflows/WorkflowEditorPage.tsx"), "utf8");
+  const styles = await readFile(resolve(root, "src/app/styles.css"), "utf8");
   const preview = await readFile(resolve(root, "src/features/workflows/WorkflowPreviewPage.tsx"), "utf8");
   const history = await readFile(resolve(root, "src/features/workflows/WorkflowHistoryPage.tsx"), "utf8");
   const runDetails = await readFile(resolve(root, "src/features/workflows/WorkflowRunDetailsPage.tsx"), "utf8");
@@ -299,6 +300,10 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.match(editor, /Loader2/);
   assert.match(editor, /workflow-builder/);
   assert.match(editor, /workflow-inline-title/);
+  assert.match(editor, /workflow-inline-description-input/);
+  assert.match(editor, /<textarea[\s\S]*workflow-inline-description-input/);
+  assert.match(styles, /\.workflow-inline-description-input \{[\s\S]*height: 100px;/);
+  assert.match(styles, /\.workflow-inline-description-input \{[\s\S]*width: 100%;/);
   assert.match(editor, /Add input/);
   assert.match(editor, /workflow-editor-actions/);
   assert.match(editor, /Discard unsaved changes/);
