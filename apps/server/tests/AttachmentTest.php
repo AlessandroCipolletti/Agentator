@@ -57,7 +57,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'attachment tests use the attachments schema');
+expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'attachment tests use the attachments schema');
 
 $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 expect(in_array('attachments', $tables, true) && in_array('transcription_jobs', $tables, true), 'attachment and transcription tables exist');

@@ -22,7 +22,7 @@ import {
   patchWorkflow,
 } from "../../api/client";
 import { BlockEditor } from "./BlockEditor";
-import { asProgram, programWithMeta } from "./program";
+import { asProgram, parseWorkflowEditorJson, programWithMeta } from "./program";
 import { asBlocks, syncWorkflowBlockLabels } from "./tree";
 
 function cleanProgram(program: WorkflowProgram): WorkflowProgram {
@@ -56,9 +56,12 @@ export function WorkflowEditorPage() {
   const [serverErrors, setServerErrors] = useState<WorkflowIssue[]>([]);
   const dirtyRef = useRef(false);
   const jsonDirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const saveAgainRef = useRef(false);
   const cursorRef = useRef(0);
   const cursorReadyRef = useRef(false);
   const [dirty, setDirty] = useState(false);
+  const [jsonStatus, setJsonStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [focusIssuePath, setFocusIssuePath] = useState<string | null>(null);
   const [editingName, setEditingName] = useState(false);
@@ -97,12 +100,22 @@ export function WorkflowEditorPage() {
   const validation = useMemo(() => validateWorkflowProgram(draft, catalogueOptions), [draft, catalogueOptions]);
   const publishValidation = useMemo(() => validateWorkflowProgram(draft, { ...catalogueOptions, publish: true }), [draft, catalogueOptions]);
   const displayErrors = serverErrors.length > 0 ? serverErrors : validation.errors;
+  const draftRef = useRef(draft);
+  const definitionRef = useRef(definition);
+  const nameRef = useRef(name);
+  const descriptionRef = useRef(description);
+  const catalogueOptionsRef = useRef(catalogueOptions);
+  draftRef.current = draft;
+  definitionRef.current = definition;
+  nameRef.current = name;
+  descriptionRef.current = description;
+  catalogueOptionsRef.current = catalogueOptions;
   async function load(id: string) {
     const loaded = await fetchWorkflow(id);
     setDefinition(loaded);
     setName(loaded.name);
     setDescription(loaded.description ?? "");
-    const nextProgram = asProgram(loaded.program ?? loaded.draft, loaded.name);
+    const nextProgram = asProgram(loaded.program, loaded.name);
     setProgram(nextProgram);
     dirtyRef.current = false;
     jsonDirtyRef.current = false;
@@ -131,8 +144,7 @@ export function WorkflowEditorPage() {
           cursorRef.current = changes.nextCursor;
           const touched = changes.items.some((item) => item.entityType === "workflow" && item.entityId === workflowId);
           if (!touched && !changes.resyncRequired) return undefined;
-          if (dirtyRef.current) {
-            setError("This workflow changed on another client. Reload before saving.");
+          if (dirtyRef.current || savingRef.current || jsonDirtyRef.current) {
             return undefined;
           }
           return load(workflowId);
@@ -157,34 +169,112 @@ export function WorkflowEditorPage() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  async function persist() {
-    if (!definition || saving || !publishValidation.ok) return;
-    setSaving(true);
-    try {
-      const updated = await patchWorkflow(definition.id, {
-        expectedRevision: definition.revision,
-        name: name.trim(),
-        description: description.trim() === "" ? null : description.trim(),
-        program: cleanProgram(draft),
+  async function persist(programOverride?: WorkflowProgram) {
+    const current = definitionRef.current;
+    if (!current) {
+      console.info("[workflow-editor] save skipped", { reason: "missing-definition" });
+      return;
+    }
+    if (savingRef.current) {
+      saveAgainRef.current = true;
+      console.info("[workflow-editor] save deferred", { reason: "already-saving", workflowId: current.id });
+      return;
+    }
+    const programToSave = cleanProgram(programOverride ?? draftRef.current);
+    const savedFingerprint = JSON.stringify({
+      name: nameRef.current.trim(),
+      description: descriptionRef.current.trim(),
+      program: programToSave,
+    });
+    const saveValidation = validateWorkflowProgram(programToSave, { ...catalogueOptionsRef.current, publish: true });
+    if (!saveValidation.ok) {
+      console.info("[workflow-editor] save skipped", {
+        reason: "invalid",
+        workflowId: current.id,
+        errors: saveValidation.errors,
       });
+      setServerErrors(saveValidation.errors);
+      setError("Workflow was not saved because validation failed.");
+      setJsonStatus("Workflow was not saved because validation failed.");
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    console.info("[workflow-editor] save start", {
+      workflowId: current.id,
+      expectedRevision: current.revision,
+      blocks: programToSave.blocks.length,
+    });
+    try {
+      const updated = await patchWorkflow(current.id, {
+        expectedRevision: current.revision,
+        name: nameRef.current.trim(),
+        description: descriptionRef.current.trim() === "" ? null : descriptionRef.current.trim(),
+        program: programToSave,
+      });
+      definitionRef.current = updated;
       setDefinition(updated);
-      dirtyRef.current = false;
-      setDirty(false);
+      const latestFingerprint = JSON.stringify({
+        name: nameRef.current.trim(),
+        description: descriptionRef.current.trim(),
+        program: cleanProgram(draftRef.current),
+      });
+      const unchanged = latestFingerprint === savedFingerprint;
+      dirtyRef.current = !unchanged;
+      setDirty(!unchanged);
+      if (unchanged && updated.program) {
+        const savedProgram = asProgram(updated.program, updated.name);
+        setProgram(savedProgram);
+        if (!jsonDirtyRef.current) {
+          setJsonText(JSON.stringify(programWithMeta(savedProgram, updated.name, updated.description ?? ""), null, 2));
+        }
+      } else if (!unchanged) {
+        saveAgainRef.current = true;
+      }
       setNotice(null);
       setError(null);
       setServerErrors([]);
+      setJsonStatus(unchanged ? "Workflow saved." : "Workflow changed while saving. Saving again…");
+      console.info("[workflow-editor] save ok", {
+        workflowId: updated.id,
+        revision: updated.revision,
+        blocks: Array.isArray(updated.program?.blocks) ? updated.program.blocks.length : 0,
+        unchanged,
+      });
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
       const details = (caught as Error & { details?: { errors?: WorkflowIssue[] } }).details;
       if (Array.isArray(details?.errors)) setServerErrors(details.errors);
-      setError(status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Save failed.");
+      const message =
+        status === 409 ? "This workflow changed on another client. Reload before saving." : caught instanceof Error ? caught.message : "Save failed.";
+      setError(message);
+      setJsonStatus(message);
+      console.info("[workflow-editor] save failed", {
+        workflowId: current.id,
+        status: status ?? null,
+        message,
+        errors: details?.errors ?? null,
+      });
     } finally {
+      savingRef.current = false;
       setSaving(false);
+      if (saveAgainRef.current) {
+        saveAgainRef.current = false;
+        if (dirtyRef.current) void persist();
+      }
     }
   }
 
   useEffect(() => {
-    if (!definition || !dirty || !publishValidation.ok) {
+    if (!definition || !dirty) {
+      return;
+    }
+    if (!publishValidation.ok) {
+      console.info("[workflow-editor] autosave waiting", {
+        reason: "invalid",
+        workflowId: definition.id,
+        errors: publishValidation.errors,
+      });
       return;
     }
     const timer = window.setTimeout(() => {
@@ -555,31 +645,63 @@ export function WorkflowEditorPage() {
           spellCheck={false}
           onChange={(event) => {
             jsonDirtyRef.current = true;
-            dirtyRef.current = true;
-            setDirty(true);
             setJsonText(event.target.value);
+            setJsonStatus("JSON edited. Click Apply JSON to update the workflow.");
           }}
         />
         <div className="row">
           <button
             type="button"
             onClick={() => {
-              try {
-                const parsed: unknown = JSON.parse(jsonText);
-                const next = asProgram(parsed, name);
-                markDirty();
-                setProgram(next);
-                if (typeof next.name === "string") setName(next.name);
-                if (typeof next.description === "string") setDescription(next.description);
-                setError(null);
-              } catch {
-                setError("JSON could not be parsed.");
+              const parsed = parseWorkflowEditorJson(jsonText, name);
+              console.info("[workflow-editor] apply-json", {
+                ok: parsed.ok,
+                chars: jsonText.length,
+                error: parsed.ok ? null : parsed.error,
+                blocks: parsed.ok ? parsed.program.blocks.length : 0,
+              });
+              if (!parsed.ok) {
+                setError(parsed.error);
+                setJsonStatus(parsed.error);
+                return;
               }
+              const next = parsed.program;
+              const nextName = typeof next.name === "string" && next.name.trim() !== "" ? next.name : name;
+              const nextDescription = typeof next.description === "string" ? next.description : description;
+              const nextDraft = {
+                ...programWithMeta(next, nextName, nextDescription),
+                blocks: syncWorkflowBlockLabels(next.blocks),
+              };
+              const nextValidation = validateWorkflowProgram(nextDraft, { ...catalogueOptions, publish: true });
+              jsonDirtyRef.current = false;
+              draftRef.current = nextDraft;
+              nameRef.current = nextName;
+              descriptionRef.current = nextDescription;
+              markDirty();
+              setProgram(next);
+              setName(nextName);
+              setDescription(nextDescription);
+              setJsonText(JSON.stringify(nextDraft, null, 2));
+              setError(null);
+              if (!nextValidation.ok) {
+                setServerErrors(nextValidation.errors);
+                setJsonStatus("JSON applied in the editor, but it was not saved because validation failed.");
+                console.info("[workflow-editor] apply-json invalid", { errors: nextValidation.errors });
+                return;
+              }
+              setServerErrors([]);
+              setJsonStatus("JSON applied. Saving…");
+              void persist(nextDraft);
             }}
           >
             Apply JSON
           </button>
         </div>
+        {jsonStatus ? (
+          <p className="workflow-json-status" role="status">
+            {jsonStatus}
+          </p>
+        ) : null}
       </details>
 
       {inputModal ? (

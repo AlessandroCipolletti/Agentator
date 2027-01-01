@@ -45,15 +45,15 @@ final class WorkflowService
         try {
             $insert = $this->pdo->prepare(
                 'INSERT INTO workflow_definitions
-                 (id, name, description, enabled, archived_at, draft_json, revision, created_at, updated_at)
+                 (id, name, description, enabled, archived_at, program_json, revision, created_at, updated_at)
                  VALUES
-                 (:id, :name, :description, 1, NULL, :draft_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+                 (:id, :name, :description, 1, NULL, :program_json, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
             );
             $insert->execute([
                 'id' => $id,
                 'name' => $name,
                 'description' => $description,
-                'draft_json' => $encodedProgram,
+                'program_json' => $encodedProgram,
             ]);
             $this->changes->append('workflow', $id, 1, $encodedProgram !== null ? 'updated' : 'created');
             $this->pdo->commit();
@@ -92,7 +92,7 @@ final class WorkflowService
             }
         }
         if (isset($query['saved']) && ($query['saved'] === '1' || $query['saved'] === 'true' || $query['saved'] === true)) {
-            $sql .= ' AND draft_json IS NOT NULL';
+            $sql .= ' AND program_json IS NOT NULL';
         }
         if ($search !== '') {
             $sql .= ' AND name LIKE :search ESCAPE \'\\\\\'';
@@ -168,7 +168,7 @@ final class WorkflowService
             $update = $this->pdo->prepare(
                 'UPDATE workflow_definitions
                  SET name = :name, description = :description, enabled = :enabled,
-                     archived_at = :archived_at, draft_json = :draft_json, revision = :revision, updated_at = UTC_TIMESTAMP()
+                     archived_at = :archived_at, program_json = :program_json, revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND revision = :expected'
             );
             $update->execute([
@@ -176,7 +176,7 @@ final class WorkflowService
                 'description' => $description,
                 'enabled' => $enabled,
                 'archived_at' => $archivedAt,
-                'draft_json' => $encodedProgram,
+                'program_json' => $encodedProgram,
                 'revision' => $revision,
                 'id' => $id,
                 'expected' => (int) $row['revision'],
@@ -414,10 +414,10 @@ final class WorkflowService
     /** @param array<string, mixed> $row */
     private function storedProgram(array $row): ?array
     {
-        if (!isset($row['draft_json']) || $row['draft_json'] === null) {
+        if (!isset($row['program_json']) || $row['program_json'] === null) {
             return null;
         }
-        $raw = (string) $row['draft_json'];
+        $raw = (string) $row['program_json'];
         if ($raw === '') {
             return null;
         }
@@ -446,10 +446,6 @@ final class WorkflowService
             $program = $this->storedProgram($row);
             if ($program !== null) {
                 $payload['program'] = $program;
-            }
-            // Back-compat for clients still reading `draft` until they migrate.
-            if ($program !== null) {
-                $payload['draft'] = $program;
             }
         }
         return $payload;

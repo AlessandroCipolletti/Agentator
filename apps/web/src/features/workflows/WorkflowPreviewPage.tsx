@@ -48,7 +48,7 @@ export function WorkflowPreviewPage() {
   const program = useMemo(
     () =>
       definition
-        ? programWithMeta(asProgram(definition.program ?? definition.draft, definition.name), definition.name, definition.description ?? "")
+        ? programWithMeta(asProgram(definition.program, definition.name), definition.name, definition.description ?? "")
         : asProgram(null, "Untitled workflow"),
     [definition],
   );
@@ -59,7 +59,7 @@ export function WorkflowPreviewPage() {
     const loaded = await fetchWorkflow(id);
     if (gen !== loadGenRef.current) return;
     setDefinition(loaded);
-    const next = asProgram(loaded.program ?? loaded.draft, loaded.name);
+    const next = asProgram(loaded.program, loaded.name);
     if (resetSamples) {
       const defaults = defaultParamValues(publishedInputs(next));
       setParamValues(defaults);

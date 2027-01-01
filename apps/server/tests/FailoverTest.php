@@ -57,7 +57,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'failover tests use the attachments transcription schema');
+expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'failover tests use the attachments transcription schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Failover test worker', '0.0.0');

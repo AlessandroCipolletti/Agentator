@@ -90,7 +90,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'dispatch migration applied');
+expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'dispatch migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow dispatch test worker', '0.0.0');
@@ -448,7 +448,7 @@ $badModel = $publish('WFDISP model ' . $suffix, [
         ['id' => 'p1', 'type' => 'prompt', 'label' => 'First', 'template' => 'Hi {{userPrompt}}', 'nativeMode' => 'agent'],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program WHERE id = :id')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET program_json = :program WHERE id = :id')->execute([
     'program' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Bad model',
@@ -472,7 +472,7 @@ $unknownDef = $publish('WFDISP unknown ' . $suffix, [
         ['id' => 'p1', 'type' => 'prompt', 'label' => 'First', 'template' => 'Hi {{userPrompt}}', 'nativeMode' => 'agent'],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program WHERE id = :id')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET program_json = :program WHERE id = :id')->execute([
     'program' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Unknown path',

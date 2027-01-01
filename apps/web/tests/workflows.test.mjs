@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { decodeComposerSelection, encodeComposerSelection, previewWorkflowProgram, validateWorkflowProgram } from "../../../packages/contracts/dist/index.js";
 import { defaultParamValues, programHasDeferredBlocks, publishedInputs, validateWorkflowParams } from "../src/features/workflows/params.ts";
-import { asProgram } from "../src/features/workflows/program.ts";
+import { asProgram, parseWorkflowEditorJson } from "../src/features/workflows/program.ts";
 import { previewTableRows, previewTotalLabel, runProgressLabel } from "../src/features/workflows/previewRows.ts";
 import {
   allocateBlockId,
@@ -176,6 +176,28 @@ test("nested canvas paths resolve loop and condition children", () => {
   assert.equal(blockIdForIssuePath(nestedLoop, "blocks[0].blocks[0].then[0].template"), "p3");
 });
 
+test("apply json accepts fenced workflow programs and export wrappers", () => {
+  const program = {
+    schemaVersion: 1,
+    name: "Auto Plan",
+    inputs: [],
+    blocks: [{ id: "p1", type: "prompt", label: "Prompt", template: "{{userPrompt}}", nativeMode: "plan" }],
+  };
+  const direct = parseWorkflowEditorJson(JSON.stringify(program), "Untitled workflow");
+  assert.equal(direct.ok, true);
+  if (direct.ok) assert.equal(direct.program.blocks.length, 1);
+  const fenced = parseWorkflowEditorJson(`\`\`\`json\n${JSON.stringify(program, null, 2)}\n\`\`\``, "Untitled workflow");
+  assert.equal(fenced.ok, true);
+  if (fenced.ok) assert.equal(fenced.program.name, "Auto Plan");
+  const wrapped = parseWorkflowEditorJson(JSON.stringify({ schemaVersion: 1, definitionId: "wf", program }), "Untitled workflow");
+  assert.equal(wrapped.ok, true);
+  if (wrapped.ok) assert.equal(wrapped.program.blocks[0]?.id, "p1");
+  const invalid = parseWorkflowEditorJson("```json\n{not json\n```", "Untitled workflow");
+  assert.equal(invalid.ok, false);
+  const missingBlocks = parseWorkflowEditorJson(JSON.stringify({ schemaVersion: 1, name: "Nope" }), "Untitled workflow");
+  assert.equal(missingBlocks.ok, false);
+});
+
 test("preview totals stay unknown until loop lengths are known", () => {
   const program = asProgram(
     {
@@ -266,6 +288,14 @@ test("workflow screens and composer expose authoring without simulated execution
   assert.equal(list.includes("Quick review"), false);
   assert.equal(list.includes("Release checklist"), false);
   assert.match(editor, /workflow-save-indicator/);
+  assert.match(editor, /parseWorkflowEditorJson/);
+  assert.match(editor, /workflow-json-status/);
+  assert.match(editor, /\[workflow-editor\] apply-json/);
+  assert.match(editor, /\[workflow-editor\] save start/);
+  assert.match(editor, /Click Apply JSON to update the workflow/);
+  assert.match(editor, /void persist\(nextDraft\)/);
+  assert.equal(editor.includes("loaded.program ?? loaded.draft"), false);
+  assert.match(editor, /Workflow was not saved because validation failed/);
   assert.match(editor, /Loader2/);
   assert.match(editor, /workflow-builder/);
   assert.match(editor, /workflow-inline-title/);

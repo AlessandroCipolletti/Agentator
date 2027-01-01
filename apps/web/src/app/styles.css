@@ -1342,6 +1342,12 @@ textarea {
   overflow: auto;
 }
 
+.workflow-json-status {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .workflow-add-step {
   align-items: end;
   gap: 10px;

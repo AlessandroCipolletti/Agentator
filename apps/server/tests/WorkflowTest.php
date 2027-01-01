@@ -250,7 +250,9 @@ expect(($createdHttp->payload['data']['id'] ?? '') === ($replayHttp->payload['da
 $getHttp = $app->handle('GET', '/api/v1/workflows/' . (string) ($createdHttp->payload['data']['id'] ?? ''), [
     'Cookie' => Cookies::NAME . '=' . $browser['token'],
 ]);
-expect($getHttp->status === 200 && ($getHttp->payload['data']['id'] ?? '') === ($createdHttp->payload['data']['id'] ?? ''), 'HTTP GET workflow returns the draft');
+expect($getHttp->status === 200 && ($getHttp->payload['data']['id'] ?? '') === ($createdHttp->payload['data']['id'] ?? ''), 'HTTP GET workflow returns the saved program');
+expect(isset($getHttp->payload['data']['program']), 'HTTP GET workflow includes the single program JSON');
+expect(!array_key_exists('draft', $getHttp->payload['data'] ?? []), 'HTTP GET workflow no longer returns a draft alias');
 
 $httpId = (string) ($createdHttp->payload['data']['id'] ?? '');
 expect(($createdHttp->payload['data']['saved'] ?? false) === true, 'HTTP workflow create stores a runnable program');

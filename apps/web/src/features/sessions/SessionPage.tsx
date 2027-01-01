@@ -520,7 +520,7 @@ export function SessionPage() {
     try {
       const loaded = await fetchWorkflow(next.definitionId);
       if (seq !== chooseSeqRef.current) return;
-      const workflowProgram = loaded.program ?? loaded.draft;
+      const workflowProgram = loaded.program;
       if (!workflowProgram) throw new Error("missing");
       const inputs = publishedInputs(workflowProgram);
       setWorkflowInputs(inputs);

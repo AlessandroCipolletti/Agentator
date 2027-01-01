@@ -3183,7 +3183,7 @@ final class WorkflowRunService
      */
     private function definitionProgram(array $definition): array
     {
-        $json = $definition['draft_json'] ?? null;
+        $json = $definition['program_json'] ?? null;
         if (!is_string($json) || $json === '') {
             throw new \InvalidArgumentException('workflow_unavailable');
         }

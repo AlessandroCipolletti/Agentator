@@ -52,7 +52,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'acceptance suite uses the attachments transcription schema');
+expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'acceptance suite uses the attachments transcription schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Acceptance test worker', '0.0.0');
@@ -698,7 +698,7 @@ $missingDef = $publish('ACC26 missing ' . $suffix, [
         ],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program_json WHERE id = :id')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET program_json = :program_json WHERE id = :id')->execute([
     'program_json' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Missing items',

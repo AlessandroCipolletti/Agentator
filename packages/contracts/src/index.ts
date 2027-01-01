@@ -997,8 +997,6 @@ export type WorkflowDefinition = {
   createdAt: string;
   updatedAt: string;
   program?: WorkflowProgram;
-  /** @deprecated Read `program` instead. */
-  draft?: WorkflowProgram;
 };
 
 export type WorkflowExport = {

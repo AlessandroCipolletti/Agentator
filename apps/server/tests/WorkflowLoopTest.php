@@ -45,7 +45,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0025_workflow_single_program', 'loop tests use the current schema');
+expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'loop tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow loop test worker', '0.0.0');
@@ -392,7 +392,7 @@ $unknownDef = $publish('WFLOOP unknown ' . $suffix, [
         ['id' => 'setBad', 'type' => 'set_variable', 'name' => 'copy', 'value' => ['literal' => 'ok']],
     ],
 ]);
-$pdo->prepare('UPDATE workflow_definitions SET draft_json = :program_json WHERE id = :id')->execute([
+$pdo->prepare('UPDATE workflow_definitions SET program_json = :program_json WHERE id = :id')->execute([
     'program_json' => json_encode([
         'schemaVersion' => 1,
         'name' => 'Unknown var',
