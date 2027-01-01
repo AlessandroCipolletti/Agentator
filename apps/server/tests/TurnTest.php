@@ -437,7 +437,7 @@ $sessionF = $sessions->create($workspaceId, $workerId, []);
 expect(($sessionF['title'] ?? '') === 'Global session', 'untitled global sessions start with the default title');
 $send($sessionF, 'Auto title from the first prompt', 'client-f-' . $suffix);
 $sessionF = $sessions->get($sessionF['id']) ?? $sessionF;
-expect(($sessionF['title'] ?? '') === 'Auto title from the first prompt', 'first manual prompt auto-titles a default session');
+expect(($sessionF['title'] ?? '') === 'Auto title from the', 'first manual prompt auto-titles a default session');
 
 $sessionG = $sessions->create($workspaceId, $workerId, ['title' => 'Fail path ' . $suffix]);
 $failedSend = $send($sessionG, 'FIXTURE_FAIL', 'client-g-' . $suffix);

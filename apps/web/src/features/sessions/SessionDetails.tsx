@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Link } from "react-router-dom";
 import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import type {
@@ -62,6 +63,7 @@ export function SessionDetails({
   onInsertDraft,
   requestError,
   onClose,
+  anchorRef,
 }: {
   session: SessionRecord;
   project: ProjectRecord | null;
@@ -96,12 +98,13 @@ export function SessionDetails({
   onInsertDraft: (value: string) => void;
   requestError: (caught: unknown, fallback: string) => string;
   onClose: () => void;
+  anchorRef?: RefObject<HTMLElement | null>;
 }) {
   const snapshot = session.scopeSnapshot;
   const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
 
   return (
-    <SessionDetailsFrame subtitle={session.title} onClose={onClose}>
+    <SessionDetailsFrame subtitle={session.title} onClose={onClose} anchorRef={anchorRef}>
       <div className="lifecycle">
         <section className="session-details-section">
           <h3>Session</h3>

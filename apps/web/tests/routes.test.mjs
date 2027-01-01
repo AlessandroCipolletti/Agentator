@@ -144,9 +144,13 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /needs recovery/);
   assert.match(session, /Re-elicitation requires an explicit recovery action/);
   assert.match(session, /Worker status/);
-  assert.match(session, /session-details-backdrop/);
-  assert.match(session, /aria-modal="true"/);
+  assert.match(session, /session-details-menu/);
+  assert.match(session, /aria-modal="false"/);
+  assert.match(session, /aria-haspopup="dialog"/);
+  assert.equal(session.includes("session-details-backdrop"), false);
+  assert.equal(session.includes('aria-modal="true"'), false);
   assert.match(session, /event.key === "Escape"/);
+  assert.match(session, /pointerdown/);
   assert.match(session, /worker is offline/);
   assert.match(session, /paused by the owner/);
   assert.match(session, /severe error paused the remaining workflow/);
@@ -218,6 +222,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(sessionsPage, /archive=active/);
   assert.match(sessionsPage, /New response/);
   assert.match(sessionsPage, /SessionPage/);
+  assert.match(sessionsPage, /Rename/);
+  assert.match(sessionsPage, /onContextMenu/);
+  assert.match(sessionsPage, /LONG_PRESS_MS/);
+  assert.match(sessionsPage, /Archive/);
   assert.match(tree, /New session/);
   assert.match(settings, /pnpm worker:start/);
   assert.match(settings, /online|stale|offline|Reachability/);
@@ -385,6 +393,11 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(session, /Prompt queue/);
   assert.match(session, /Queue persists if you close this page/);
   assert.match(session, /Start a new conversation/);
+  assert.equal(session.includes("Create global session"), false);
+  assert.equal(session.includes("Create project session"), false);
+  assert.match(session, /titleFromPrompt/);
+  assert.match(session, /slice\(0, 4\)/);
+  assert.match(session, /Optional title/);
   assert.match(session, /Session could not be loaded/);
   assert.match(session, /Loading conversation/);
   assert.match(session, /Close details/);

@@ -148,8 +148,8 @@ expect($sessionB['nativeSessionRef'] === null && $sessionB['state'] === 'idle', 
 expect(($sessionB['scopeSnapshot']['schemaVersion'] ?? null) === 1 && is_array($sessionB['scopeSnapshot']['roots'] ?? null), 'session snapshots are schema-validated');
 expect(($sessionB['scopeSnapshot']['projectName'] ?? null) === $projectB['name'], 'project session snapshot stores the project name for plan folders');
 
-$autoTitle = $sessions->create($workspaceId, $workerId, ['firstPrompt' => str_repeat('prompt ', 20)]);
-expect(strlen((string) $autoTitle['title']) <= 80 && $autoTitle['title'] !== 'New session', 'auto-title truncates the first prompt without an LLM');
+$autoTitle = $sessions->create($workspaceId, $workerId, ['firstPrompt' => 'Name this session from the first prompt please']);
+expect($autoTitle['title'] === 'Name this session from', 'auto-title uses the first four words of the first prompt');
 $global = $sessions->create($workspaceId, $workerId, ['title' => 'Global ' . $suffix]);
 expect($global['projectId'] === null && $global['scopeSnapshot']['kind'] === 'global', 'global session exists');
 expect($global['scopeSnapshot']['primaryRootId'] === $workspaceId, 'global snapshot uses the workspace id');

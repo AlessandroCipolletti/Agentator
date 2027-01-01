@@ -10,6 +10,7 @@ use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\FailureClassifier;
 use Agentator\Server\Session\CapabilityCatalogue;
+use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
 use PDO;
 
@@ -286,7 +287,7 @@ final class WorkflowRunService
             }
             $nextTitle = (string) $locked['title'];
             if ($sequence === 1 && in_array($nextTitle, ['Global session', 'New session'], true)) {
-                $nextTitle = substr($text, 0, 80);
+                $nextTitle = ConversationService::titleFromPrompt($text, $nextTitle);
             }
             $updateSession = $this->pdo->prepare(
                 'UPDATE sessions

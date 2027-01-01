@@ -245,7 +245,7 @@ final class TurnService
             }
             $nextTitle = (string) $locked['title'];
             if ($sequence === 1 && in_array($nextTitle, ['Global session', 'New session'], true)) {
-                $nextTitle = substr($text, 0, 80);
+                $nextTitle = ConversationService::titleFromPrompt($text, $nextTitle);
             }
             $updateSession = $this->pdo->prepare(
                 'UPDATE sessions

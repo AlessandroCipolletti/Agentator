@@ -100,3 +100,16 @@ export function composerModeLabel(modeChoice: string, workflows: WorkflowDefinit
 export function isWorkspaceScope(kind: string | undefined, projectId: string | null | undefined): boolean {
   return kind === "global" || (!projectId && kind !== "project");
 }
+
+export function titleFromPrompt(prompt: string): string {
+  return prompt
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(" ");
+}
+
+export function isDefaultSessionTitle(title: string): boolean {
+  return title === "Global session" || title === "New session";
+}

@@ -44,7 +44,7 @@ final class ConversationService
         $title = isset($input['title']) && is_string($input['title']) && trim($input['title']) !== ''
             ? substr(trim($input['title']), 0, 191)
             : (isset($input['firstPrompt']) && is_string($input['firstPrompt']) && trim($input['firstPrompt']) !== ''
-                ? substr(trim($input['firstPrompt']), 0, 80)
+                ? self::titleFromPrompt($input['firstPrompt'], $kind === 'global' ? 'Global session' : 'New session')
                 : ($kind === 'global' ? 'Global session' : 'New session'));
         $id = Ids::uuid();
         $profileAlias = (new CredentialService($this->pdo, $this->changes))->resolveAlias($workerId, $input['profileAlias'] ?? null);
@@ -426,5 +426,12 @@ final class ConversationService
             'createdAt' => gmdate('c', strtotime((string) $row['created_at'] . ' UTC') ?: time()),
             'updatedAt' => gmdate('c', strtotime((string) $row['updated_at'] . ' UTC') ?: time()),
         ];
+    }
+
+    public static function titleFromPrompt(string $prompt, string $fallback): string
+    {
+        $words = preg_split('/\s+/', trim($prompt), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $title = implode(' ', array_slice($words, 0, 4));
+        return $title !== '' ? substr($title, 0, 191) : $fallback;
     }
 }

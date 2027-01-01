@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { Archive, MoreHorizontal, RotateCcw } from "lucide-react";
 import { sessionStatusLabel, statusClass } from "./conversationHelpers";
 import type { SessionRecord } from "@agentator/contracts";
@@ -10,6 +11,7 @@ export function ConversationHeader({
   scopeChips,
   workspaceScope,
   detailsOpen,
+  detailsButtonRef,
   statusLabel,
   onToggleDetails,
   onArchive,
@@ -22,6 +24,7 @@ export function ConversationHeader({
   scopeChips: string[];
   workspaceScope: boolean;
   detailsOpen: boolean;
+  detailsButtonRef?: Ref<HTMLButtonElement>;
   statusLabel?: string;
   onToggleDetails: () => void;
   onArchive: () => void;
@@ -56,9 +59,11 @@ export function ConversationHeader({
           )
         ) : null}
         <button
+          ref={detailsButtonRef}
           type="button"
           className="icon-button"
           aria-label="Conversation details"
+          aria-haspopup="dialog"
           aria-expanded={detailsOpen}
           onClick={onToggleDetails}
         >

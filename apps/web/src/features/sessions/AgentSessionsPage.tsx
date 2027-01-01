@@ -1,15 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import type { InboxItem, SessionRecord } from "@agentator/contracts";
-import { fetchInbox, fetchNotifications, fetchSessions, markNotificationRead } from "../../api/client";
+import { fetchConversation, fetchInbox, fetchNotifications, fetchSessions, markNotificationRead, patchSession } from "../../api/client";
 import { SessionPage } from "./SessionPage";
 
 const WIDTH_KEY = "agentator.sessions.railWidth";
 const DEFAULT_WIDTH = 200;
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 480;
+const LONG_PRESS_MS = 500;
 const ATTENTION_KINDS = new Set(["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"]);
+
+type SessionMenu = {
+  session: SessionRecord;
+  x: number;
+  y: number;
+};
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -43,13 +59,28 @@ function sessionHasNotice(sessionId: string, inbox: InboxItem[]): boolean {
   return inbox.some((item) => item.sessionId === sessionId && (item.unread || ATTENTION_KINDS.has(item.kind)));
 }
 
+function menuPosition(x: number, y: number): { x: number; y: number } {
+  const width = 180;
+  const height = 132;
+  return {
+    x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+  };
+}
+
 export function AgentSessionsPage() {
   const { sessionId } = useParams();
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [width, setWidth] = useState(readStoredWidth);
+  const [menu, setMenu] = useState<SessionMenu | null>(null);
+  const [renaming, setRenaming] = useState<SessionRecord | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const longPressRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
 
   const reload = useCallback(async () => {
     try {
@@ -94,6 +125,22 @@ export function AgentSessionsPage() {
     };
   }, [reload, sessionId]);
 
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
+
   const ordered = useMemo(
     () =>
       [...sessions].sort((left, right) => {
@@ -132,6 +179,77 @@ export function AgentSessionsPage() {
     }
   }
 
+  function openMenu(session: SessionRecord, x: number, y: number) {
+    const point = menuPosition(x, y);
+    setActionError(null);
+    setMenu({ session, x: point.x, y: point.y });
+  }
+
+  function clearLongPress() {
+    if (longPressRef.current != null) {
+      window.clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  }
+
+  function onSessionContextMenu(event: ReactMouseEvent<HTMLAnchorElement>, session: SessionRecord) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(session, event.clientX, event.clientY);
+  }
+
+  function onSessionPointerDown(event: ReactPointerEvent<HTMLAnchorElement>, session: SessionRecord) {
+    if (event.pointerType === "mouse") return;
+    clearLongPress();
+    const x = event.clientX;
+    const y = event.clientY;
+    longPressRef.current = window.setTimeout(() => {
+      suppressClickRef.current = true;
+      openMenu(session, x, y);
+    }, LONG_PRESS_MS);
+  }
+
+  async function renameSession(event: FormEvent) {
+    event.preventDefault();
+    if (!renaming) return;
+    const nextTitle = renameDraft.trim();
+    if (!nextTitle) {
+      setActionError("Enter a session name.");
+      return;
+    }
+    try {
+      const fresh = await fetchConversation(renaming.id);
+      await patchSession(fresh.id, { expectedRevision: fresh.revision, title: nextTitle });
+      setRenaming(null);
+      setActionError(null);
+      await reload();
+    } catch {
+      setActionError("The session could not be renamed.");
+    }
+  }
+
+  async function archiveSession(session: SessionRecord) {
+    const running = !["idle", "ready"].includes(session.state);
+    if (running && !window.confirm("Archive this running session?")) {
+      setMenu(null);
+      return;
+    }
+    try {
+      const fresh = await fetchConversation(session.id);
+      await patchSession(fresh.id, {
+        expectedRevision: fresh.revision,
+        archived: true,
+        confirmArchive: true,
+      });
+      setMenu(null);
+      setActionError(null);
+      if (sessionId === session.id) navigate("/sessions");
+      await reload();
+    } catch {
+      setActionError("The session could not be archived.");
+    }
+  }
+
   return (
     <section className="agent-sessions-page">
       <div className="agent-sessions-main">
@@ -154,6 +272,11 @@ export function AgentSessionsPage() {
             New
           </button>
         </div>
+        {actionError && !renaming ? (
+          <p className="muted-copy" role="alert">
+            {actionError}
+          </p>
+        ) : null}
         {ordered.length === 0 ? <p className="muted-copy">No agent sessions yet.</p> : null}
         <ul className="agent-sessions-list">
           {ordered.map((session) => {
@@ -163,6 +286,16 @@ export function AgentSessionsPage() {
                 <NavLink
                   to={`/sessions/${session.id}`}
                   className={sessionId === session.id ? "agent-sessions-item active" : "agent-sessions-item"}
+                  onContextMenu={(event) => onSessionContextMenu(event, session)}
+                  onPointerDown={(event) => onSessionPointerDown(event, session)}
+                  onPointerUp={clearLongPress}
+                  onPointerCancel={clearLongPress}
+                  onPointerLeave={clearLongPress}
+                  onClick={(event) => {
+                    if (!suppressClickRef.current) return;
+                    event.preventDefault();
+                    suppressClickRef.current = false;
+                  }}
                 >
                   <span className="agent-sessions-item-title">
                     {notice ? <span className="agent-sessions-notice" aria-label="New response" /> : null}
@@ -175,6 +308,69 @@ export function AgentSessionsPage() {
           })}
         </ul>
       </aside>
+      {menu ? (
+        <div
+          className="session-context-menu"
+          role="menu"
+          aria-label="Session actions"
+          style={{ left: menu.x, top: menu.y }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              navigate(`/sessions/${menu.session.id}`);
+              setMenu(null);
+            }}
+          >
+            Open session
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setRenaming(menu.session);
+              setRenameDraft(menu.session.title);
+              setMenu(null);
+            }}
+          >
+            Rename
+          </button>
+          <button type="button" role="menuitem" onClick={() => void archiveSession(menu.session)}>
+            Archive
+          </button>
+        </div>
+      ) : null}
+      {renaming ? (
+        <div className="modal-backdrop" role="presentation" onClick={() => setRenaming(null)}>
+          <form
+            className="modal session-rename-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rename-session-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => void renameSession(event)}
+          >
+            <h2 id="rename-session-title">Rename session</h2>
+            <label>
+              Session name
+              <input value={renameDraft} onChange={(event) => setRenameDraft(event.target.value)} autoFocus />
+            </label>
+            {actionError ? (
+              <p role="alert">{actionError}</p>
+            ) : null}
+            <div className="row">
+              <button type="button" onClick={() => setRenaming(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary">
+                Save name
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </section>
   );
 }

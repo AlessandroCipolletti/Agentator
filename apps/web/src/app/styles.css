@@ -2527,8 +2527,11 @@ a.btn-secondary svg,
   }
 
   .session-details {
-    width: 100%;
-    max-height: calc(100vh - 32px);
+    top: 64px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: min(70vh, calc(100vh - 96px));
   }
 
   .composer textarea {
@@ -2700,6 +2703,47 @@ a.btn-secondary svg,
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
+}
+
+.session-context-menu {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 16px 40px #00000080;
+}
+
+.session-context-menu button {
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.session-context-menu button:hover,
+.session-context-menu button:focus-visible {
+  background: var(--elevated);
+}
+
+.session-rename-modal {
+  width: min(420px, 100%);
+  display: grid;
+  gap: 12px;
+}
+
+.session-rename-modal h2 {
+  margin: 0;
+}
+
+.session-rename-modal label {
+  display: grid;
+  gap: 6px;
 }
 
 @media (max-width: 799px) {
@@ -3152,12 +3196,6 @@ a.btn-secondary svg,
   background: var(--accent);
 }
 
-.session-details-backdrop {
-  align-items: center;
-  justify-items: center;
-  padding: 24px;
-}
-
 .session-details-head {
   display: flex;
   align-items: flex-start;
@@ -3168,7 +3206,7 @@ a.btn-secondary svg,
 
 .session-details-head h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 15px;
 }
 
 .session-details-head .muted-copy {
@@ -3285,16 +3323,18 @@ a.btn-secondary svg,
 }
 
 .session-details {
-  position: relative;
-  z-index: 1;
-  width: min(640px, 100%);
-  max-height: min(88vh, 920px);
+  position: absolute;
+  top: 68px;
+  right: 16px;
+  z-index: 24;
+  width: min(420px, calc(100% - 32px));
+  max-height: min(72vh, 680px);
   overflow: auto;
-  padding: 20px 22px 22px;
+  padding: 16px 16px 18px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 24px 64px #00000080;
+  box-shadow: 0 16px 40px #00000080;
 }
 
 .session-details label {

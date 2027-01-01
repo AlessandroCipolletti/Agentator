@@ -47,9 +47,11 @@ import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import {
   draftKey,
   folderName,
+  isDefaultSessionTitle,
   isWorkspaceScope,
   newDraftKey,
   readStoredDraft,
+  titleFromPrompt,
 } from "./conversationHelpers";
 
 function readDraft(sessionId: string): string {
@@ -68,12 +70,14 @@ export function SessionPage() {
   const [queue, setQueue] = useState<SessionQueue | null>(null);
   const [runDetail, setRunDetail] = useState<WorkflowRunRecord | null>(null);
   const [title, setTitle] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
   const [draft, setDraft] = useState("");
   const [draftRevision, setDraftRevision] = useState(0);
   const [attachmentId, setAttachmentId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const detailsButtonRef = useRef<HTMLButtonElement | null>(null);
   const [modelId, setModelId] = useState("grok-4.7");
   const [mode, setMode] = useState("agent");
   const [modeChoice, setModeChoice] = useState("native:agent");
@@ -363,6 +367,7 @@ export function SessionPage() {
     setInteractions([]);
     setRunDetail(null);
     setTitle("");
+    setTitleTouched(false);
     setMode("agent");
     setModeChoice("native:agent");
     setModelId("grok-4.7");
@@ -434,12 +439,15 @@ export function SessionPage() {
     }
   }
 
-  async function create(): Promise<SessionRecord | null> {
+  async function create(prompt?: string): Promise<SessionRecord | null> {
+    const explicitTitle = titleTouched ? title.trim() : "";
+    const autoTitle = prompt ? titleFromPrompt(prompt) : "";
+    const resolvedTitle = explicitTitle || autoTitle;
     try {
       const created = await createSession(
         createProjectId
-          ? { projectId: createProjectId, title: title || undefined, profileAlias }
-          : { title: title || "Global session", profileAlias },
+          ? { projectId: createProjectId, title: resolvedTitle || undefined, firstPrompt: prompt || undefined, profileAlias }
+          : { title: resolvedTitle || "Global session", firstPrompt: prompt || undefined, profileAlias },
       );
       if (draft) localStorage.setItem(draftKey(created.id), draft);
       localStorage.removeItem(newDraftKey(createProjectId));
@@ -452,15 +460,31 @@ export function SessionPage() {
     }
   }
 
-  async function ensureSession(): Promise<SessionRecord | null> {
-    if (session) return session;
+  async function ensureSession(prompt?: string): Promise<SessionRecord | null> {
+    if (session) {
+      if (prompt && !titleTouched && isDefaultSessionTitle(session.title) && messages.length === 0) {
+        const nextTitle = titleFromPrompt(prompt);
+        if (nextTitle) {
+          try {
+            const updated = await patchSession(session.id, { expectedRevision: session.revision, title: nextTitle });
+            setSession(updated);
+            setTitle(updated.title);
+            return updated;
+          } catch {
+            return session;
+          }
+        }
+      }
+      return session;
+    }
     if (!canCreate) {
       setError("This conversation cannot be created until the project roots are available.");
       return null;
     }
-    const created = await create();
+    const created = await create(prompt);
     if (!created) return null;
     setSession(created);
+    setTitle(created.title);
     return created;
   }
 
@@ -543,7 +567,7 @@ export function SessionPage() {
       await startWorkflow();
       return;
     }
-    const current = await ensureSession();
+    const current = await ensureSession(draft);
     if (!current) return;
     if (current.state === "awaiting_plan_review" && nextMode === "agent") {
       setError("Plan Mode stays until the native plan review is answered (plan_review_pending).");
@@ -616,7 +640,7 @@ export function SessionPage() {
 
   async function startWorkflow() {
     if (sending || draft.trim() === "" || selected?.kind !== "workflow") return;
-    const current = await ensureSession();
+    const current = await ensureSession(draft);
     if (!current) return;
     if (workflowDeferred) {
       setError("This workflow contains blocks whose runtime is not available yet.");
@@ -763,6 +787,7 @@ export function SessionPage() {
         scopeChips={scopeChips}
         workspaceScope={workspaceScope}
         detailsOpen={detailsOpen}
+        detailsButtonRef={detailsButtonRef}
         statusLabel={
           session
             ? undefined
@@ -942,7 +967,14 @@ export function SessionPage() {
             <div className="conversation-create-bar">
               <label>
                 Title
-                <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" />
+                <input
+                  value={title}
+                  onChange={(event) => {
+                    setTitleTouched(true);
+                    setTitle(event.target.value);
+                  }}
+                  placeholder="Optional title"
+                />
               </label>
               <label>
                 Credential profile
@@ -954,17 +986,6 @@ export function SessionPage() {
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
-                disabled={!canCreate}
-                onClick={() => {
-                  void create().then((created) => {
-                    if (created) navigate(`/sessions/${created.id}`);
-                  });
-                }}
-              >
-                {createProjectId ? "Create project session" : "Create global session"}
-              </button>
             </div>
           ) : null}
           <ConversationComposer
@@ -1045,7 +1066,10 @@ export function SessionPage() {
           sequencePageSize={sequencePageSize}
           planPreview={planPreview}
           insertDraft={insertDraft}
-          onTitle={setTitle}
+          onTitle={(value) => {
+            setTitleTouched(true);
+            setTitle(value);
+          }}
           onConfirmArchive={setConfirmArchive}
           onSave={(extra) => void save(extra)}
           onRecover={(action) => void recover(action)}
@@ -1060,10 +1084,11 @@ export function SessionPage() {
           onInsertDraft={setInsertDraft}
           requestError={requestError}
           onClose={() => setDetailsOpen(false)}
+          anchorRef={detailsButtonRef}
         />
       ) : null}
       {detailsOpen && !session ? (
-        <SessionDetailsFrame subtitle="New session" onClose={() => setDetailsOpen(false)}>
+        <SessionDetailsFrame subtitle="New session" onClose={() => setDetailsOpen(false)} anchorRef={detailsButtonRef}>
           <section className="session-details-section">
             <h3>Session</h3>
             <dl className="session-details-grid">
@@ -1080,7 +1105,14 @@ export function SessionPage() {
             </dl>
             <label>
               Title
-              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" />
+              <input
+                value={title}
+                onChange={(event) => {
+                  setTitleTouched(true);
+                  setTitle(event.target.value);
+                }}
+                placeholder="Optional title"
+              />
             </label>
             <label>
               Credential profile
