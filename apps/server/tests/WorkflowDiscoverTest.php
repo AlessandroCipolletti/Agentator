@@ -45,7 +45,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'discover tests use the current schema');
+expect($migrator->currentVersion() === '20270101_0027_draft_attachments', 'discover tests use the current schema');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Workflow discover test worker', '0.0.0');

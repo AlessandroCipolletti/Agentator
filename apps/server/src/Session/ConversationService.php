@@ -107,6 +107,9 @@ final class ConversationService
         } elseif ($archive !== 'all') {
             $sql .= ' AND archived_at IS NULL';
         }
+        if (($query['started'] ?? null) === '1' || ($query['started'] ?? null) === 'true' || ($query['started'] ?? null) === true) {
+            $sql .= ' AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)';
+        }
         if (isset($query['after']) && is_string($query['after']) && $query['after'] !== '') {
             $cursor = $this->find($query['after']);
             if ($cursor !== null) {

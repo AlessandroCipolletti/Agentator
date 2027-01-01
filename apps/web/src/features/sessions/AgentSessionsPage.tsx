@@ -70,7 +70,7 @@ export function AgentSessionsPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [nextSessions, nextInbox] = await Promise.all([fetchSessions("archive=active"), fetchInbox()]);
+      const [nextSessions, nextInbox] = await Promise.all([fetchSessions("archive=active&started=1"), fetchInbox()]);
       setSessions(nextSessions);
       setInbox(nextInbox);
     } catch {

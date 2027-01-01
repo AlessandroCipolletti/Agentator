@@ -57,7 +57,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Agentator\Server\Persistence\Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'credential tests use the attachments transcription schema');
+expect($migrator->currentVersion() === '20270101_0027_draft_attachments', 'credential tests use the attachments transcription schema');
 
 $columns = $pdo->query('SHOW COLUMNS FROM credentials_metadata')->fetchAll(PDO::FETCH_COLUMN);
 $secretColumns = array_values(array_filter($columns, static fn ($name) => preg_match('/secret|token|password|api_key|raw_key/', (string) $name) === 1));

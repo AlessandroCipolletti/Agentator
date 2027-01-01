@@ -1069,7 +1069,7 @@ export type AttachmentRecord = {
   byteSize: number;
   contentHash: string;
   mimeType: string;
-  sessionId: string;
+  sessionId: string | null;
   rootId: string | null;
   relativePath: string | null;
   retentionStatus: string;
@@ -1094,7 +1094,7 @@ export type AttachmentListing = {
 
 export type TranscriptionJob = {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   audioAttachmentId: string;
   draftRevision: number;
   cursorStart: number;

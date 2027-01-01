@@ -81,7 +81,7 @@ export function SidebarTree() {
     let cancelled = false;
     void Promise.all(
       openIds.map(async (projectId) => {
-        const sessions = await fetchSessions(`projectId=${encodeURIComponent(projectId)}&archive=active`);
+        const sessions = await fetchSessions(`projectId=${encodeURIComponent(projectId)}&archive=active&started=1`);
         return [projectId, sessions] as const;
       }),
     )
@@ -100,7 +100,7 @@ export function SidebarTree() {
       if (document.hidden || openIds.length === 0) return;
       void Promise.all(
         openIds.map(async (projectId) => {
-          const sessions = await fetchSessions(`projectId=${encodeURIComponent(projectId)}&archive=active`);
+          const sessions = await fetchSessions(`projectId=${encodeURIComponent(projectId)}&archive=active&started=1`);
           return [projectId, sessions] as const;
         }),
       )

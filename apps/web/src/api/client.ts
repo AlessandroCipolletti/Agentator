@@ -562,12 +562,12 @@ export async function insertPausedWorkflowRun(
 }
 
 export async function uploadAttachment(
-  sessionId: string,
+  sessionId: string | null,
   file: File,
   onProgress?: (ratio: number) => void,
 ): Promise<AttachmentRecord> {
   const body = new FormData();
-  body.set("sessionId", sessionId);
+  if (sessionId) body.set("sessionId", sessionId);
   body.set("file", file);
   const headers: Record<string, string> = {
     [IDEMPOTENCY_HEADER]: crypto.randomUUID(),
@@ -624,6 +624,10 @@ export async function fetchLocalFileList(sessionId: string): Promise<AttachmentL
 
 export async function requestAttachmentPreview(id: string): Promise<Record<string, unknown>> {
   return mutateJson(`/api/v1/attachments/${id}/preview`, {}, (value): value is Record<string, unknown> => !!value && typeof value === "object");
+}
+
+export async function bindAttachment(id: string, sessionId: string): Promise<AttachmentRecord> {
+  return mutateJson(`/api/v1/attachments/${id}/bind`, { sessionId }, isAttachmentRecord);
 }
 
 export async function createTranscription(body: Record<string, unknown>): Promise<TranscriptionJob> {

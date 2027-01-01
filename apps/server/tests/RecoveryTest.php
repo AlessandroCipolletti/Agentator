@@ -48,7 +48,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'dispatch recovery migration applied');
+expect($migrator->currentVersion() === '20270101_0027_draft_attachments', 'dispatch recovery migration applied');
 
 $workers = new WorkerAuth($pdo);
 $enrolled = $workers->enroll('Recovery test worker', '0.0.0');

@@ -203,6 +203,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.equal(session.includes("toolLog"), false);
   assert.match(project, /disabled=\{folder.id === primaryId\}/);
   assert.match(project, /Load more sessions/);
+  assert.match(project, /started=1/);
   const shell = await readFile(resolve(root, "src/app/Shell.tsx"), "utf8");
   const tree = await readFile(resolve(root, "src/app/SidebarTree.tsx"), "utf8");
   assert.match(shell, /Menu/);
@@ -218,7 +219,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(sessionsPage, /agent-sessions-rail/);
   assert.match(sessionsPage, /Resize session list/);
   assert.match(sessionsPage, /DEFAULT_WIDTH = 200/);
-  assert.match(sessionsPage, /archive=active/);
+  assert.match(sessionsPage, /archive=active&started=1/);
+  assert.match(tree, /archive=active&started=1/);
+  assert.equal(session.includes("onNeedSession"), false);
+  assert.match(session, /bindAttachment/);
   assert.match(sessionsPage, /New response/);
   assert.match(sessionsPage, /SessionPage/);
   assert.match(sessionsPage, /Rename/);

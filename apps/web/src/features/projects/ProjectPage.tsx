@@ -160,7 +160,7 @@ export function ProjectPage() {
   useEffect(() => {
     if (!projectId) return;
     loadedMoreRef.current = false;
-    void fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&limit=20`)
+    void fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&started=1&limit=20`)
       .then((listed) => {
         setSessions(listed.items);
         setSessionCursor(listed.nextCursor);
@@ -208,7 +208,7 @@ export function ProjectPage() {
           });
         })
         .catch(() => undefined);
-      void fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&limit=20`)
+      void fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&started=1&limit=20`)
         .then((listed) => {
           setSessions((current) => {
             if (!loadedMoreRef.current || current.length <= listed.items.length) return listed.items;
@@ -319,7 +319,7 @@ export function ProjectPage() {
 
   async function loadMoreSessions() {
     if (!projectId || !sessionCursor) return;
-    const listed = await fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&limit=20&after=${encodeURIComponent(sessionCursor)}`);
+    const listed = await fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&started=1&limit=20&after=${encodeURIComponent(sessionCursor)}`);
     loadedMoreRef.current = true;
     setSessions((current) => [...current, ...listed.items]);
     setSessionCursor(listed.nextCursor);
@@ -334,7 +334,7 @@ export function ProjectPage() {
       });
       if (!projectId) return;
       loadedMoreRef.current = false;
-      const listed = await fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&limit=20`);
+      const listed = await fetchSessionPage(`projectId=${projectId}&archive=${archiveFilter}&started=1&limit=20`);
       setSessions(listed.items);
       setSessionCursor(listed.nextCursor);
       setError(null);

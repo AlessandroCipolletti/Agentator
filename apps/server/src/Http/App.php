@@ -1104,9 +1104,11 @@ final class App
                 if ($upload === null) {
                     return Envelope::failure('invalid', 'Multipart upload is required', false, $requestId);
                 }
-                $owned = $this->ownedSession($conversations, $upload['sessionId'], (string) $workspace['workspaceId']);
-                if ($owned === null) {
-                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                if ($upload['sessionId'] !== '') {
+                    $owned = $this->ownedSession($conversations, $upload['sessionId'], (string) $workspace['workspaceId']);
+                    if ($owned === null) {
+                        return Envelope::failure('missing', 'Session not found', false, $requestId);
+                    }
                 }
                 $stored = $attachments->storeUpload((string) $session['id'], $upload['sessionId'], $upload['bytes'], $upload['name'], $upload['type']);
                 return new ApiResult(Envelope::success($stored, $requestId), 200, $requestId);
@@ -1146,7 +1148,7 @@ final class App
             }
             if ($method === 'GET' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
                 $meta = $attachments->metadata($matches[1]);
-                if ($this->ownedSession($conversations, (string) ($meta['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                if (!$this->ownedAttachment($conversations, $attachments, $meta, (string) $session['id'], (string) $workspace['workspaceId'])) {
                     return Envelope::failure('missing', 'Attachment not found', false, $requestId);
                 }
                 if (($query['download'] ?? '') === '1') {
@@ -1164,6 +1166,17 @@ final class App
                     );
                 }
                 return new ApiResult(Envelope::success($meta, $requestId), 200, $requestId);
+            }
+            if ($method === 'POST' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})/bind$#', $path, $matches) === 1) {
+                $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
+                if ($this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']) === null) {
+                    return Envelope::failure('missing', 'Session not found', false, $requestId);
+                }
+                $bound = $attachments->bindToSession($matches[1], $sessionId, (string) $session['id']);
+                if ($bound === null) {
+                    return Envelope::failure('missing', 'Attachment not found', false, $requestId);
+                }
+                return new ApiResult(Envelope::success($bound, $requestId), 200, $requestId);
             }
             if ($method === 'POST' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})/preview$#', $path, $matches) === 1) {
                 $meta = $attachments->metadata($matches[1]);
@@ -1185,35 +1198,40 @@ final class App
             }
             if ($method === 'DELETE' && preg_match('#^/api/v1/attachments/([0-9a-f-]{36})$#', $path, $matches) === 1) {
                 $meta = $attachments->metadata($matches[1]);
-                if ($this->ownedSession($conversations, (string) ($meta['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                if (!$this->ownedAttachment($conversations, $attachments, $meta, (string) $session['id'], (string) $workspace['workspaceId'])) {
                     return Envelope::failure('missing', 'Attachment not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($attachments->deleteUnused($matches[1]), $requestId), 200, $requestId);
             }
             if ($method === 'POST' && $path === '/api/v1/transcriptions') {
                 $sessionId = isset($parsed['sessionId']) && is_string($parsed['sessionId']) ? $parsed['sessionId'] : '';
-                if ($this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']) === null) {
+                $audioId = isset($parsed['audioAttachmentId']) && is_string($parsed['audioAttachmentId']) ? $parsed['audioAttachmentId'] : '';
+                if ($sessionId !== '') {
+                    if ($this->ownedSession($conversations, $sessionId, (string) $workspace['workspaceId']) === null) {
+                        return Envelope::failure('missing', 'Session not found', false, $requestId);
+                    }
+                } elseif (!$attachments->ownedByAuth($audioId, (string) $session['id'])) {
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($transcriptions->create($parsed), $requestId), 200, $requestId);
             }
             if ($method === 'GET' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})$#', $path, $matches) === 1) {
                 $job = $transcriptions->get($matches[1]);
-                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                if (!$this->ownedTranscription($conversations, $attachments, $job, (string) $session['id'], (string) $workspace['workspaceId'])) {
                     return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($job, $requestId), 200, $requestId);
             }
             if ($method === 'POST' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})/cancel$#', $path, $matches) === 1) {
                 $job = $transcriptions->get($matches[1]);
-                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                if (!$this->ownedTranscription($conversations, $attachments, $job, (string) $session['id'], (string) $workspace['workspaceId'])) {
                     return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($transcriptions->cancel($matches[1]), $requestId), 200, $requestId);
             }
             if ($method === 'POST' && preg_match('#^/api/v1/transcriptions/([0-9a-f-]{36})/retry$#', $path, $matches) === 1) {
                 $job = $transcriptions->get($matches[1]);
-                if ($this->ownedSession($conversations, (string) ($job['sessionId'] ?? ''), (string) $workspace['workspaceId']) === null) {
+                if (!$this->ownedTranscription($conversations, $attachments, $job, (string) $session['id'], (string) $workspace['workspaceId'])) {
                     return Envelope::failure('missing', 'Transcription job not found', false, $requestId);
                 }
                 return new ApiResult(Envelope::success($transcriptions->retry($matches[1]), $requestId), 200, $requestId);
@@ -1279,6 +1297,36 @@ final class App
         return $session;
     }
 
+    /** @param array<string, mixed> $meta */
+    private function ownedAttachment(
+        ConversationService $conversations,
+        AttachmentService $attachments,
+        array $meta,
+        string $authSessionId,
+        string $workspaceId,
+    ): bool {
+        $sessionId = (string) ($meta['sessionId'] ?? '');
+        if ($sessionId !== '') {
+            return $this->ownedSession($conversations, $sessionId, $workspaceId) !== null;
+        }
+        return $attachments->ownedByAuth((string) ($meta['id'] ?? ''), $authSessionId);
+    }
+
+    /** @param array<string, mixed> $job */
+    private function ownedTranscription(
+        ConversationService $conversations,
+        AttachmentService $attachments,
+        array $job,
+        string $authSessionId,
+        string $workspaceId,
+    ): bool {
+        $sessionId = (string) ($job['sessionId'] ?? '');
+        if ($sessionId !== '') {
+            return $this->ownedSession($conversations, $sessionId, $workspaceId) !== null;
+        }
+        return $attachments->ownedByAuth((string) ($job['audioAttachmentId'] ?? ''), $authSessionId);
+    }
+
     /**
      * @param array<string, mixed> $server
      * @return array{sessionId: string, name: string, type: string, bytes: string}|null
@@ -1291,7 +1339,7 @@ final class App
             $name = isset($upload['name']) && is_string($upload['name']) ? $upload['name'] : '';
             $type = isset($upload['type']) && is_string($upload['type']) ? $upload['type'] : 'application/octet-stream';
             $bytes = isset($upload['bytes']) && is_string($upload['bytes']) ? $upload['bytes'] : '';
-            if ($sessionId === '' || $name === '') {
+            if ($name === '') {
                 return null;
             }
             return ['sessionId' => $sessionId, 'name' => $name, 'type' => $type, 'bytes' => $bytes];
@@ -1314,7 +1362,7 @@ final class App
         $sessionId = isset($post['sessionId']) && is_string($post['sessionId']) ? $post['sessionId'] : '';
         $name = isset($file['name']) && is_string($file['name']) ? $file['name'] : '';
         $type = isset($file['type']) && is_string($file['type']) ? $file['type'] : 'application/octet-stream';
-        if ($sessionId === '' || $name === '') {
+        if ($name === '') {
             return null;
         }
         return ['sessionId' => $sessionId, 'name' => $name, 'type' => $type, 'bytes' => $bytes];

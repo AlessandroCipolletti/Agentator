@@ -112,7 +112,7 @@ export type ComposerAttachHandle = {
 export const ComposerAttach = forwardRef<
   ComposerAttachHandle,
   {
-    session: SessionRecord;
+    session: SessionRecord | null;
     draft: string;
     setDraft: (value: string) => void;
     draftRevision: number;
@@ -176,7 +176,7 @@ export const ComposerAttach = forwardRef<
     setError(null);
     setPendingJob(null);
     onAttachmentChangeRef.current(null);
-  }, [session.id]);
+  }, [session?.id]);
 
   useEffect(() => {
     if (attachmentId === null) setAttachment(null);
@@ -195,7 +195,7 @@ export const ComposerAttach = forwardRef<
     const timer = window.setInterval(() => {
       void fetchTranscription(pendingJob)
         .then((job) => {
-          if (job.sessionId !== session.id) return;
+          if ((job.sessionId ?? null) !== (session?.id ?? null)) return;
           if (job.status === "queued" || job.status === "running") return;
           if (job.status === "cancelled") {
             setPendingJob(null);
@@ -227,7 +227,7 @@ export const ComposerAttach = forwardRef<
         .catch(() => undefined);
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [pendingJob, session.id, draft, draftRevision, setDraft, bumpDraftRevision, textareaRef]);
+  }, [pendingJob, session?.id, draft, draftRevision, setDraft, bumpDraftRevision, textareaRef]);
 
   function refuseSecondFile(): boolean {
     if (!attachment) return false;
@@ -239,7 +239,7 @@ export const ComposerAttach = forwardRef<
     if (refuseSecondFile()) return;
     setError(null);
     try {
-      const stored = await uploadAttachment(session.id, file);
+      const stored = await uploadAttachment(session?.id ?? null, file);
       setAttachment(stored);
       onAttachmentChange(stored.id);
     } catch (caught) {
@@ -324,11 +324,11 @@ export const ComposerAttach = forwardRef<
     try {
       await fetchWorkspace().catch(() => null);
       const file = new File([blob], `dictation.${extensionFor(mime)}`, { type: mime });
-      const stored = await uploadAttachment(session.id, file);
+      const stored = await uploadAttachment(session?.id ?? null, file);
       const area = textareaRef.current;
       const focused = area !== null && document.activeElement === area;
       const job = await createTranscription({
-        sessionId: session.id,
+        sessionId: session?.id ?? "",
         audioAttachmentId: stored.id,
         draftRevision,
         cursorStart: focused && area ? area.selectionStart : draft.length,

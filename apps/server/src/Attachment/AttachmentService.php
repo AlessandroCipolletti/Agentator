@@ -22,7 +22,9 @@ final class AttachmentService
      */
     public function storeUpload(string $authSessionId, string $sessionId, string $bytes, string $originalName, string $mime): array
     {
-        $this->assertSession($sessionId);
+        if ($sessionId !== '') {
+            $this->assertSession($sessionId);
+        }
         if ($bytes === '' || AttachmentPolicy::looksLikeHtml($bytes) || AttachmentPolicy::looksLikeExecutable($bytes)) {
             throw new \InvalidArgumentException('invalid_upload');
         }
@@ -42,7 +44,11 @@ final class AttachmentService
         if (strlen($bytes) > $cap) {
             throw new \InvalidArgumentException('oversize');
         }
-        $this->assertCount($sessionId, (int) $limits['maxAttachmentsPerSession']);
+        if ($sessionId !== '') {
+            $this->assertCount($sessionId, (int) $limits['maxAttachmentsPerSession']);
+        } else {
+            $this->assertDraftCount($authSessionId, (int) $limits['maxAttachmentsPerSession']);
+        }
         $display = AttachmentPolicy::sanitizeDisplayName($originalName);
         $id = Ids::uuid();
         $key = str_replace('-', '', $id);
@@ -66,7 +72,7 @@ final class AttachmentService
             'mime_type' => substr($mime !== '' ? $mime : 'application/octet-stream', 0, 127),
             'byte_size' => strlen($bytes),
             'content_hash' => $hash,
-            'session_id' => $sessionId,
+            'session_id' => $sessionId !== '' ? $sessionId : null,
             'auth_session_id' => $authSessionId,
             'retention_status' => $audio ? 'staging' : 'active',
         ]);
@@ -177,13 +183,12 @@ final class AttachmentService
             return false;
         }
         $sessionId = (string) ($row['session_id'] ?? '');
-        if ($sessionId === '') {
-            return false;
-        }
-        $session = $this->pdo->prepare('SELECT worker_id FROM sessions WHERE id = :id');
-        $session->execute(['id' => $sessionId]);
-        if ((string) $session->fetchColumn() !== $workerId) {
-            return false;
+        if ($sessionId !== '') {
+            $session = $this->pdo->prepare('SELECT worker_id FROM sessions WHERE id = :id');
+            $session->execute(['id' => $sessionId]);
+            if ((string) $session->fetchColumn() !== $workerId) {
+                return false;
+            }
         }
         $job = $this->pdo->prepare(
             "SELECT id FROM transcription_jobs
@@ -477,6 +482,37 @@ final class AttachmentService
     }
 
     /** @return array<string, mixed>|null */
+    public function bindToSession(string $attachmentId, string $sessionId, string $authSessionId): ?array
+    {
+        $this->assertSession($sessionId);
+        $row = $this->row($attachmentId);
+        if ($row === null || (string) $row['retention_status'] === 'deleted') {
+            return null;
+        }
+        $currentSession = (string) ($row['session_id'] ?? '');
+        if ($currentSession === $sessionId) {
+            return $this->publicRow($row);
+        }
+        if ($currentSession !== '' || (string) ($row['auth_session_id'] ?? '') !== $authSessionId) {
+            return null;
+        }
+        $update = $this->pdo->prepare(
+            'UPDATE attachments SET session_id = :session_id, revision = revision + 1, updated_at = UTC_TIMESTAMP() WHERE id = :id AND session_id IS NULL'
+        );
+        $update->execute(['session_id' => $sessionId, 'id' => $attachmentId]);
+        $fresh = $this->row($attachmentId);
+        return $fresh === null ? null : $this->publicRow($fresh);
+    }
+
+    public function ownedByAuth(string $attachmentId, string $authSessionId): bool
+    {
+        $row = $this->row($attachmentId);
+        return $row !== null
+            && (string) ($row['auth_session_id'] ?? '') === $authSessionId
+            && (string) $row['retention_status'] !== 'deleted';
+    }
+
+    /** @return array<string, mixed>|null */
     public function ownedForSend(string $sessionId, string $attachmentId): ?array
     {
         $row = $this->row($attachmentId);
@@ -546,6 +582,17 @@ final class AttachmentService
             "SELECT COUNT(*) FROM attachments WHERE session_id = :session_id AND retention_status <> 'deleted'"
         );
         $statement->execute(['session_id' => $sessionId]);
+        if ((int) $statement->fetchColumn() >= $max) {
+            throw new \InvalidArgumentException('count_overflow');
+        }
+    }
+
+    private function assertDraftCount(string $authSessionId, int $max): void
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM attachments WHERE session_id IS NULL AND auth_session_id = :auth_session_id AND retention_status <> 'deleted'"
+        );
+        $statement->execute(['auth_session_id' => $authSessionId]);
         if ((int) $statement->fetchColumn() >= $max) {
             throw new \InvalidArgumentException('count_overflow');
         }

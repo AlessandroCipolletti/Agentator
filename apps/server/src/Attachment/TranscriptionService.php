@@ -26,7 +26,7 @@ final class TranscriptionService
         $draftRevision = isset($input['draftRevision']) ? (int) $input['draftRevision'] : -1;
         $cursorStart = isset($input['cursorStart']) ? (int) $input['cursorStart'] : -1;
         $cursorEnd = isset($input['cursorEnd']) ? (int) $input['cursorEnd'] : -1;
-        if ($sessionId === '' || $audioId === '' || $draftRevision < 0 || $cursorStart < 0 || $cursorEnd < $cursorStart) {
+        if ($audioId === '' || $draftRevision < 0 || $cursorStart < 0 || $cursorEnd < $cursorStart) {
             throw new \InvalidArgumentException('invalid_transcription');
         }
         if (!in_array($language, AttachmentPolicy::LANGUAGES, true)) {
@@ -35,7 +35,8 @@ final class TranscriptionService
         $audio = $this->pdo->prepare('SELECT * FROM attachments WHERE id = :id');
         $audio->execute(['id' => $audioId]);
         $row = $audio->fetch();
-        if (!is_array($row) || (string) $row['session_id'] !== $sessionId || (string) $row['kind'] !== 'audio' || (string) $row['retention_status'] === 'deleted') {
+        $audioSession = is_array($row) ? (string) ($row['session_id'] ?? '') : '';
+        if (!is_array($row) || $audioSession !== $sessionId || (string) $row['kind'] !== 'audio' || (string) $row['retention_status'] === 'deleted') {
             throw new \InvalidArgumentException('invalid_audio');
         }
         $id = Ids::uuid();
@@ -52,7 +53,7 @@ final class TranscriptionService
             );
             $insert->execute([
                 'id' => $id,
-                'session_id' => $sessionId,
+                'session_id' => $sessionId !== '' ? $sessionId : null,
                 'audio_attachment_id' => $audioId,
                 'draft_revision' => $draftRevision,
                 'cursor_start' => $cursorStart,
@@ -123,8 +124,8 @@ final class TranscriptionService
     {
         $statement = $this->pdo->prepare(
             "SELECT j.id FROM transcription_jobs j
-             INNER JOIN sessions s ON s.id = j.session_id
-             WHERE j.status = 'queued' AND s.worker_id = :worker_id
+             LEFT JOIN sessions s ON s.id = j.session_id
+             WHERE j.status = 'queued' AND (j.session_id IS NULL OR s.worker_id = :worker_id)
              ORDER BY j.created_at ASC, j.id ASC LIMIT 1"
         );
         $statement->execute(['worker_id' => $workerId]);

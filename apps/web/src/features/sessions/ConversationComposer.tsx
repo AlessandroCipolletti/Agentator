@@ -41,7 +41,6 @@ export function ConversationComposer({
   onStartWorkflow,
   onAttachmentChange,
   attachmentId,
-  onNeedSession,
   onRecordingChange,
 }: {
   session: SessionRecord | null;
@@ -73,7 +72,6 @@ export function ConversationComposer({
   onStartWorkflow: () => void;
   onAttachmentChange: (id: string | null) => void;
   attachmentId: string | null;
-  onNeedSession: () => void;
   onRecordingChange?: (recording: boolean) => void;
 }) {
   const [modeOpen, setModeOpen] = useState(false);
@@ -135,14 +133,14 @@ export function ConversationComposer({
 
   return (
     <form className="composer conversation-composer" onSubmit={submit}>
-      {session ? (
+      {!archived ? (
         <ComposerAttach
           ref={attachRef}
           session={session}
           draft={draft}
           setDraft={(value) => {
             onDraftChange(value);
-            localStorage.setItem(draftKey(session.id), value);
+            if (session) localStorage.setItem(draftKey(session.id), value);
           }}
           draftRevision={draftRevision}
           bumpDraftRevision={onBumpDraft}
@@ -179,8 +177,7 @@ export function ConversationComposer({
             aria-label="Attach"
             disabled={archived || createBlocked}
             onClick={() => {
-              if (!session) onNeedSession();
-              else attachRef.current?.attach();
+              attachRef.current?.attach();
             }}
           >
             <Paperclip aria-hidden="true" />
@@ -191,8 +188,7 @@ export function ConversationComposer({
             aria-label={transcribing ? "Transcribing" : recording ? "Stop recording" : "Dictate"}
             disabled={archived || createBlocked || transcribing}
             onClick={() => {
-              if (!session) onNeedSession();
-              else if (recording) attachRef.current?.stop();
+              if (recording) attachRef.current?.stop();
               else attachRef.current?.dictate();
             }}
           >

@@ -57,7 +57,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'attachment tests use the attachments schema');
+expect($migrator->currentVersion() === '20270101_0027_draft_attachments', 'attachment tests use the attachments schema');
 
 $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 expect(in_array('attachments', $tables, true) && in_array('transcription_jobs', $tables, true), 'attachment and transcription tables exist');
@@ -504,6 +504,47 @@ $patched = $app->handle('PATCH', '/api/v1/storage-limits', $cookie + [
     'retainAudio' => false,
 ]));
 expect($patched->status === 200 && ($patched->payload['data']['maxAudioSeconds'] ?? 0) === 600, 'storage limits can be patched with expectedRevision');
+
+$draft = $app->handle('POST', '/api/v1/attachments', $cookie + [
+    'Content-Type' => 'multipart/form-data; boundary=test',
+    'Idempotency-Key' => 'att-draft',
+], null, $uploadServer('', 'draft-notes.md', "# Draft notes\n"));
+expect($draft->status === 200 && array_key_exists('sessionId', $draft->payload['data'] ?? []) && $draft->payload['data']['sessionId'] === null, 'draft upload does not create a conversation session');
+$draftId = (string) ($draft->payload['data']['id'] ?? '');
+$beforeBind = (int) $pdo->query('SELECT COUNT(*) FROM sessions')->fetchColumn();
+$bound = $app->handle('POST', '/api/v1/attachments/' . $draftId . '/bind', $cookie + [
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'att-bind',
+], json_encode(['sessionId' => $session['id']]));
+expect($bound->status === 200 && ($bound->payload['data']['sessionId'] ?? null) === $session['id'], 'draft attachment binds to a session on first send');
+expect((int) $pdo->query('SELECT COUNT(*) FROM sessions')->fetchColumn() === $beforeBind, 'binding a draft attachment does not create another session');
+
+$unstarted = $sessions->create($workspaceId, $workerId, ['title' => 'Unstarted draft']);
+$startedList = $app->handle('GET', '/api/v1/sessions', ['Cookie' => Cookies::NAME . '=' . $login['token']], null, [
+    'REQUEST_URI' => '/api/v1/sessions?archive=active&started=1&limit=100',
+]);
+$startedIds = array_map(static fn ($row) => is_array($row) ? (string) ($row['id'] ?? '') : '', $startedList->payload['data']['items'] ?? []);
+expect($startedList->status === 200 && !in_array((string) $unstarted['id'], $startedIds, true), 'sessions without a first message stay out of the started list');
+
+$draftAudio = $app->handle('POST', '/api/v1/attachments', $cookie + [
+    'Content-Type' => 'multipart/form-data; boundary=test',
+    'Idempotency-Key' => 'att-draft-audio',
+], null, $uploadServer('', 'draft-dictation.wav', str_repeat('RIFF', 16), 'audio/wav'));
+$draftJob = $app->handle('POST', '/api/v1/transcriptions', $cookie + [
+    'Content-Type' => 'application/json',
+    'Idempotency-Key' => 'att-draft-job',
+], json_encode([
+    'sessionId' => '',
+    'audioAttachmentId' => $draftAudio->payload['data']['id'] ?? '',
+    'draftRevision' => 1,
+    'cursorStart' => 0,
+    'cursorEnd' => 0,
+    'language' => 'auto',
+]));
+expect($draftAudio->status === 200 && $draftJob->status === 200 && array_key_exists('sessionId', $draftJob->payload['data'] ?? []) && $draftJob->payload['data']['sessionId'] === null, 'draft transcription does not create a conversation session');
+$draftJobGet = $app->handle('GET', '/api/v1/transcriptions/' . ($draftJob->payload['data']['id'] ?? ''), ['Cookie' => Cookies::NAME . '=' . $login['token']]);
+expect($draftJobGet->status === 200, 'draft transcription remains readable before the first message');
+expect((int) $pdo->query('SELECT COUNT(*) FROM sessions')->fetchColumn() === $beforeBind + 1, 'draft transcription leaves the conversation session count unchanged');
 
 $cursor = $pdo->query("SELECT COUNT(*) FROM changes WHERE entity_type IN ('attachment', 'transcription', 'storage_limits')")->fetchColumn();
 expect((int) $cursor > 0, 'attachment mutations write change-cursor rows');

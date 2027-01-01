@@ -27,6 +27,7 @@ import {
   fetchWorkflows,
   fetchWorkspace,
   approveDirtyBaseline,
+  bindAttachment,
   patchSession,
   recoverSession,
   resumeSession,
@@ -567,6 +568,14 @@ export function SessionPage() {
     }
     const current = await ensureSession(draft);
     if (!current) return;
+    if (attachmentId) {
+      try {
+        await bindAttachment(attachmentId, current.id);
+      } catch (caught) {
+        setError(requestError(caught, "The attachment could not be bound to this session."));
+        return;
+      }
+    }
     if (current.state === "awaiting_plan_review" && nextMode === "agent") {
       setError("Plan Mode stays until the native plan review is answered (plan_review_pending).");
       return;
@@ -640,6 +649,14 @@ export function SessionPage() {
     if (sending || draft.trim() === "" || selected?.kind !== "workflow") return;
     const current = await ensureSession(draft);
     if (!current) return;
+    if (attachmentId) {
+      try {
+        await bindAttachment(attachmentId, current.id);
+      } catch (caught) {
+        setError(requestError(caught, "The attachment could not be bound to this session."));
+        return;
+      }
+    }
     if (workflowDeferred) {
       setError("This workflow contains blocks whose runtime is not available yet.");
       return;
@@ -1000,11 +1017,6 @@ export function SessionPage() {
             onAttachmentChange={setAttachmentId}
             attachmentId={attachmentId}
             onRecordingChange={setRecording}
-            onNeedSession={() => {
-              void ensureSession().then((created) => {
-                if (created && !sessionId) navigate(`/sessions/${created.id}`);
-              });
-            }}
           />
         </div>
       </div>

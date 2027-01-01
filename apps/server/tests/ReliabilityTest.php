@@ -50,7 +50,7 @@ if (!$config->isValid()) {
 $pdo = Database::connect($config);
 $migrator = new Migrator($pdo, $root . '/migrations');
 $migrator->migrate();
-expect($migrator->currentVersion() === '20261231_0026_workflow_program_json', 'reliability tests use the current schema');
+expect($migrator->currentVersion() === '20270101_0027_draft_attachments', 'reliability tests use the current schema');
 
 $app = new App($config, $root . '/migrations');
 $origin = (string) ($config->get('APP_URL') ?: 'http://127.0.0.1:8200');
