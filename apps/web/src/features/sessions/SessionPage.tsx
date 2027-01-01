@@ -743,6 +743,7 @@ export function SessionPage() {
       : `This agent has a fresh context and access to the repositories in ${project?.name ?? "this project"}.`;
   const offline = reachability !== "online";
   const showNewConversation = !sessionId && !session;
+  const canArchive = Boolean(session && !session.archivedAt && (messages.length > 0 || (session.promptCount ?? 0) > 0));
 
   return (
     <section className="conversation-shell">
@@ -755,6 +756,7 @@ export function SessionPage() {
         workspaceScope={workspaceScope}
         detailsOpen={detailsOpen}
         detailsButtonRef={detailsButtonRef}
+        canArchive={canArchive}
         statusLabel={
           session
             ? undefined
@@ -766,6 +768,7 @@ export function SessionPage() {
         }
         onToggleDetails={() => setDetailsOpen((open) => !open)}
         onArchive={() => {
+          if (!canArchive) return;
           if (running && !confirmArchive) {
             setDetailsOpen(true);
             setError("Confirm archive of a running session in conversation details.");
@@ -1002,6 +1005,7 @@ export function SessionPage() {
           profiles={profiles}
           canChangeProfile={canChangeProfile}
           canRebind={canRebind}
+          canArchive={canArchive}
           running={running}
           confirmArchive={confirmArchive}
           lifecycle={lifecycle}

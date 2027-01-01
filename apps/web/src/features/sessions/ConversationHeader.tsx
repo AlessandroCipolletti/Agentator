@@ -12,6 +12,7 @@ export function ConversationHeader({
   workspaceScope,
   detailsOpen,
   detailsButtonRef,
+  canArchive,
   statusLabel,
   onToggleDetails,
   onArchive,
@@ -25,6 +26,7 @@ export function ConversationHeader({
   workspaceScope: boolean;
   detailsOpen: boolean;
   detailsButtonRef?: Ref<HTMLButtonElement>;
+  canArchive: boolean;
   statusLabel?: string;
   onToggleDetails: () => void;
   onArchive: () => void;
@@ -47,16 +49,14 @@ export function ConversationHeader({
         </p>
       </div>
       <div className="conversation-header-actions">
-        {session ? (
-          session.archivedAt ? (
-            <button type="button" className="icon-button" aria-label="Restore session" onClick={onRestore}>
-              <RotateCcw aria-hidden="true" />
-            </button>
-          ) : (
-            <button type="button" className="icon-button" aria-label="Archive session" onClick={onArchive}>
-              <Archive aria-hidden="true" />
-            </button>
-          )
+        {session?.archivedAt ? (
+          <button type="button" className="icon-button" aria-label="Restore session" onClick={onRestore}>
+            <RotateCcw aria-hidden="true" />
+          </button>
+        ) : canArchive ? (
+          <button type="button" className="icon-button" aria-label="Archive session" onClick={onArchive}>
+            <Archive aria-hidden="true" />
+          </button>
         ) : null}
         <button
           ref={detailsButtonRef}

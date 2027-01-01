@@ -38,6 +38,7 @@ export function SessionDetails({
   profiles,
   canChangeProfile,
   canRebind,
+  canArchive,
   running,
   confirmArchive,
   lifecycle,
@@ -73,6 +74,7 @@ export function SessionDetails({
   profiles: CredentialProfile[];
   canChangeProfile: boolean;
   canRebind: boolean;
+  canArchive: boolean;
   running: boolean;
   confirmArchive: boolean;
   lifecycle: { completed: number; queued: number; promptCount: string } | null;
@@ -393,18 +395,20 @@ export function SessionDetails({
           <button type="button" onClick={() => onSave()}>
             Rename
           </button>
-          <button
-            type="button"
-            onClick={() => onSave({ archived: session.archivedAt === null, confirmArchive: running ? confirmArchive : true })}
-          >
-            {session.archivedAt ? "Restore session" : "Archive session"}
-          </button>
+          {session.archivedAt || canArchive ? (
+            <button
+              type="button"
+              onClick={() => onSave({ archived: session.archivedAt === null, confirmArchive: running ? confirmArchive : true })}
+            >
+              {session.archivedAt ? "Restore session" : "Archive session"}
+            </button>
+          ) : null}
           <button type="button" disabled={!canRebind} onClick={() => onSave({ rebind: true })}>
             Rebind idle scope
           </button>
         </div>
         <p className="muted-copy">Rebind requires an idle session and an online worker. A fresh session is the alternative.</p>
-      {running ? (
+      {running && canArchive ? (
         <label>
           <input type="checkbox" checked={confirmArchive} onChange={(event) => onConfirmArchive(event.target.checked)} /> Confirm
           archive of a running session

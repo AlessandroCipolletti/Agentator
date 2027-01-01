@@ -400,6 +400,7 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(session, /Session could not be loaded/);
   assert.match(session, /Loading conversation/);
   assert.match(session, /Close details/);
+  assert.match(session, /canArchive/);
   assert.match(session, /Workspace scope/);
   assert.match(session, /Your prompt is saved and will be dispatched when the Mac reconnects/);
   assert.match(session, /grok-4.6/);
