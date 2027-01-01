@@ -65,6 +65,30 @@ test("sample results can supply a loop length for preview", async () => {
   assert.equal(preview.promptCount, 3);
 });
 
+test("run-scoped path templates are accepted", () => {
+  const result = validateWorkflowProgram({
+    schemaVersion: 1,
+    name: "Run scoped plans",
+    inputs: [],
+    blocks: [
+      { id: "p1", type: "prompt", label: "Plan", template: "Plan {{userPrompt}}", nativeMode: "plan", planDirectory: "plans/{{runId}}" },
+      { id: "d1", type: "discover_files", root: "primary", glob: "plans/{{runId}}/*.plan.md", saveAs: "plans", runDirectory: "plans/{{runId}}" },
+    ],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+});
+
+test("unknown path template variables are rejected", () => {
+  const result = validateWorkflowProgram({
+    schemaVersion: 1,
+    name: "Bad path template",
+    inputs: [],
+    blocks: [{ id: "d1", type: "discover_files", root: "primary", glob: "plans/{{missingRun}}/*.plan.md", saveAs: "plans" }],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.some((error) => error.path === "blocks[0].glob"), true);
+});
+
 test("unbounded discovery globs are rejected", () => {
   const result = validateWorkflowProgram({
     schemaVersion: 1,

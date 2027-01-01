@@ -274,6 +274,11 @@ function checkTemplate(template: unknown, scope: Scope, at: string, errors: Work
   }
 }
 
+function checkOptionalPathTemplate(value: string, scope: Scope, at: string, errors: WorkflowIssue[]): void {
+  if (!value.includes("{{")) return;
+  checkTemplate(value, scope, at, errors);
+}
+
 function checkLiteral(value: unknown, at: string, errors: WorkflowIssue[], depth: number): void {
   if (depth > 4) {
     errors.push(issue(at, "oversize", "Literal nesting exceeds the cap"));
@@ -557,6 +562,8 @@ function walkBlocks(
       }
       if (block.planDirectory !== undefined && (typeof block.planDirectory !== "string" || block.planDirectory === "" || block.planDirectory.length > 191 || block.planDirectory.includes("..") || block.planDirectory.startsWith("/") || block.planDirectory.includes("\\"))) {
         errors.push(issue(`${path}.planDirectory`, "invalid", "Plan directory is invalid"));
+      } else if (typeof block.planDirectory === "string") {
+        checkOptionalPathTemplate(block.planDirectory, scope, `${path}.planDirectory`, errors);
       }
       if (block.attachmentChangePolicy !== undefined && block.attachmentChangePolicy !== "fail" && block.attachmentChangePolicy !== "ask" && block.attachmentChangePolicy !== "reread") {
         errors.push(issue(`${path}.attachmentChangePolicy`, "invalid", "Attachment change policy must be fail, ask, or reread"));
@@ -605,6 +612,8 @@ function walkBlocks(
       }
       if (typeof block.glob !== "string" || block.glob === "" || block.glob.length > 256 || block.glob.includes("..") || block.glob.startsWith("/")) {
         errors.push(issue(`${path}.glob`, "invalid", "Discovery glob is invalid"));
+      } else {
+        checkOptionalPathTemplate(block.glob, scope, `${path}.glob`, errors);
       }
       if (block.sort !== undefined && block.sort !== "natural" && block.sort !== "name" && block.sort !== "numeric") {
         errors.push(issue(`${path}.sort`, "invalid", "Discovery sort is invalid"));
@@ -625,9 +634,13 @@ function walkBlocks(
       }
       if (block.runDirectory !== undefined && (typeof block.runDirectory !== "string" || block.runDirectory === "" || block.runDirectory.length > 191 || block.runDirectory.includes("..") || block.runDirectory.startsWith("/") || block.runDirectory.includes("\\"))) {
         errors.push(issue(`${path}.runDirectory`, "invalid", "Run directory is invalid"));
+      } else if (typeof block.runDirectory === "string") {
+        checkOptionalPathTemplate(block.runDirectory, scope, `${path}.runDirectory`, errors);
       }
       if (block.masterBasename !== undefined && (typeof block.masterBasename !== "string" || block.masterBasename === "" || block.masterBasename.length > 191 || block.masterBasename.includes("/") || block.masterBasename.includes(".."))) {
         errors.push(issue(`${path}.masterBasename`, "invalid", "Master plan basename is invalid"));
+      } else if (typeof block.masterBasename === "string") {
+        checkOptionalPathTemplate(block.masterBasename, scope, `${path}.masterBasename`, errors);
       }
       assignName(requireIdent(block.saveAs, `${path}.saveAs`, errors, "Discovery variable"), scope, `${path}.saveAs`, errors, "refArray");
       for (const key of ["minItems", "maxItems"] as const) {

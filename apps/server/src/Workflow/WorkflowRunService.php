@@ -1214,7 +1214,7 @@ final class WorkflowRunService
 
             if ($type === 'discover_files') {
                 try {
-                    $job = $this->materializeDiscover($run, $block, $executionKey);
+                    $job = $this->materializeDiscover($run, $block, $executionKey, $cursor);
                 } catch (\InvalidArgumentException $error) {
                     $this->pauseVisible($run, $cursor, $counts, $error->getMessage());
                     return;
@@ -1437,7 +1437,7 @@ final class WorkflowRunService
                     'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                     'projectName' => $this->projectNameForSessionRow($sessionRow),
                     'expectedArtifacts' => $block['expectedArtifacts'] ?? [],
-                    'planDirectory' => isset($block['planDirectory']) && is_string($block['planDirectory']) ? $block['planDirectory'] : null,
+                    'planDirectory' => $this->resolveOptionalPath($block['planDirectory'] ?? null, $scopeVars, 191),
                     'attachmentChangePolicy' => $this->attachmentChangePolicy($block),
                     'acceptanceRequired' => ($block['acceptanceRequired'] ?? false) === true,
                     'resultType' => $block['resultType'] ?? 'text',
@@ -1533,7 +1533,7 @@ final class WorkflowRunService
      * @param array<string, mixed> $block
      * @return array{commandId: string}
      */
-    private function materializeDiscover(array $run, array $block, string $executionKey): array
+    private function materializeDiscover(array $run, array $block, string $executionKey, array $cursor = []): array
     {
         $existingCommand = $this->discoverCommandId($executionKey);
         if ($existingCommand !== '') {
@@ -1548,7 +1548,11 @@ final class WorkflowRunService
             throw new \RuntimeException('missing');
         }
         $scope = $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}'));
+        $scopeVars = $this->variableScope((string) $run['id'], $cursor);
         $resolved = $this->resolveDiscoverRoot($block, $scope);
+        $glob = $this->resolveOptionalPath($block['glob'] ?? '', $scopeVars, 256) ?? '';
+        $runDirectory = $this->resolveOptionalPath($block['runDirectory'] ?? null, $scopeVars, 191);
+        $masterBasename = $this->resolveOptionalPath($block['masterBasename'] ?? null, $scopeVars, 191);
         $commandId = Ids::uuid();
         $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
         try {
@@ -1574,14 +1578,14 @@ final class WorkflowRunService
                     'root' => $block['root'] ?? 'primary',
                     'rootId' => $resolved['rootId'],
                     'rootRelative' => $resolved['rootRelative'],
-                    'glob' => $block['glob'] ?? '',
+                    'glob' => $glob,
                     'sort' => $block['sort'] ?? 'natural',
                     'minItems' => isset($block['minItems']) && is_int($block['minItems']) ? $block['minItems'] : 0,
                     'maxItems' => isset($block['maxItems']) && is_int($block['maxItems']) ? $block['maxItems'] : null,
                     'requireContiguousIndex' => ($block['requireContiguousIndex'] ?? false) === true,
                     'exclude' => isset($block['exclude']) && is_array($block['exclude']) ? $block['exclude'] : [],
-                    'runDirectory' => isset($block['runDirectory']) && is_string($block['runDirectory']) ? $block['runDirectory'] : null,
-                    'masterBasename' => isset($block['masterBasename']) && is_string($block['masterBasename']) ? $block['masterBasename'] : null,
+                    'runDirectory' => $runDirectory,
+                    'masterBasename' => $masterBasename,
                     'scope' => $scope,
                 ]),
                 'sequence' => $commandSequence,
@@ -1593,7 +1597,7 @@ final class WorkflowRunService
         }
         $this->insertBlockRun((string) $run['id'], $executionKey, (string) $block['id'], 'waiting', [
             'rootId' => $resolved['rootId'],
-            'glob' => $block['glob'] ?? '',
+            'glob' => $glob,
             'resolved' => false,
         ], null);
         $this->changes->append('command', $commandId, 1, 'queued');
@@ -1628,6 +1632,20 @@ final class WorkflowRunService
             }
         }
         throw new \InvalidArgumentException('unknown_root');
+    }
+
+    /**
+     * @param array<string, mixed> $scope
+     */
+    private function resolveOptionalPath(mixed $value, array $scope, int $maxLength): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (!is_string($value) || $value === '') {
+            throw new \InvalidArgumentException('invalid_path');
+        }
+        return WorkflowTemplate::resolvePath($value, $scope, $maxLength);
     }
 
     private function discoverCommandId(string $executionKey): string

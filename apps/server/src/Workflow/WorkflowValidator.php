@@ -493,6 +493,15 @@ final class WorkflowValidator
         }
     }
 
+    /** @param array<string, string> $scope @param list<array{path: string, code: string, message: string}> $errors */
+    private static function checkOptionalPathTemplate(mixed $value, array $scope, string $at, array &$errors): void
+    {
+        if (!is_string($value) || !str_contains($value, '{{')) {
+            return;
+        }
+        self::checkTemplate($value, $scope, $at, $errors);
+    }
+
     /** @param list<array{path: string, code: string, message: string}> $errors */
     private static function checkLiteral(mixed $value, string $at, array &$errors, int $depth): void
     {
@@ -858,6 +867,8 @@ final class WorkflowValidator
                 }
                 if (array_key_exists('planDirectory', $block) && (!is_string($block['planDirectory']) || $block['planDirectory'] === '' || strlen($block['planDirectory']) > 191 || str_contains($block['planDirectory'], '..') || str_starts_with($block['planDirectory'], '/') || str_contains($block['planDirectory'], '\\'))) {
                     $errors[] = self::issue($path . '.planDirectory', 'invalid', 'Plan directory is invalid');
+                } elseif (array_key_exists('planDirectory', $block)) {
+                    self::checkOptionalPathTemplate($block['planDirectory'], $scope, $path . '.planDirectory', $errors);
                 }
                 if (array_key_exists('attachmentChangePolicy', $block) && !in_array($block['attachmentChangePolicy'], ['fail', 'ask', 'reread'], true)) {
                     $errors[] = self::issue($path . '.attachmentChangePolicy', 'invalid', 'Attachment change policy must be fail, ask, or reread');
@@ -920,6 +931,8 @@ final class WorkflowValidator
                 $glob = $block['glob'] ?? null;
                 if (!is_string($glob) || $glob === '' || strlen($glob) > 256 || str_contains($glob, '..') || str_starts_with($glob, '/')) {
                     $errors[] = self::issue($path . '.glob', 'invalid', 'Discovery glob is invalid');
+                } else {
+                    self::checkOptionalPathTemplate($glob, $scope, $path . '.glob', $errors);
                 }
                 if (isset($block['sort']) && !in_array($block['sort'], ['natural', 'name', 'numeric'], true)) {
                     $errors[] = self::issue($path . '.sort', 'invalid', 'Discovery sort is invalid');
@@ -940,9 +953,13 @@ final class WorkflowValidator
                 }
                 if (array_key_exists('runDirectory', $block) && (!is_string($block['runDirectory']) || $block['runDirectory'] === '' || strlen($block['runDirectory']) > 191 || str_contains($block['runDirectory'], '..') || str_starts_with($block['runDirectory'], '/') || str_contains($block['runDirectory'], '\\'))) {
                     $errors[] = self::issue($path . '.runDirectory', 'invalid', 'Run directory is invalid');
+                } elseif (array_key_exists('runDirectory', $block)) {
+                    self::checkOptionalPathTemplate($block['runDirectory'], $scope, $path . '.runDirectory', $errors);
                 }
                 if (array_key_exists('masterBasename', $block) && (!is_string($block['masterBasename']) || $block['masterBasename'] === '' || strlen($block['masterBasename']) > 191 || str_contains($block['masterBasename'], '/') || str_contains($block['masterBasename'], '..'))) {
                     $errors[] = self::issue($path . '.masterBasename', 'invalid', 'Master plan basename is invalid');
+                } elseif (array_key_exists('masterBasename', $block)) {
+                    self::checkOptionalPathTemplate($block['masterBasename'], $scope, $path . '.masterBasename', $errors);
                 }
                 self::assignName(self::requireIdent($block['saveAs'] ?? null, $path . '.saveAs', $errors, 'Discovery variable'), $scope, $path . '.saveAs', $errors, 'refArray');
                 foreach (['minItems', 'maxItems'] as $bound) {

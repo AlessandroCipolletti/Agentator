@@ -41,6 +41,40 @@ final class WorkflowTemplate
     /**
      * @param array<string, mixed> $scope
      */
+    public static function resolvePath(string $template, array $scope, int $maxLength = 256): string
+    {
+        if ($template === '' || strlen($template) > $maxLength) {
+            throw new \InvalidArgumentException('invalid_path');
+        }
+        $opens = preg_match_all('/\{\{/', $template);
+        $closed = preg_match_all(self::PLACEHOLDER, $template);
+        if ($opens !== $closed) {
+            throw new \InvalidArgumentException('unresolved_template');
+        }
+        $resolved = preg_replace_callback(
+            self::PLACEHOLDER,
+            static function (array $match) use ($scope): string {
+                return self::stringify(self::lookup($match[1], $scope));
+            },
+            $template
+        );
+        if (!is_string($resolved) || $resolved === '' || strlen($resolved) > $maxLength) {
+            throw new \InvalidArgumentException('invalid_path');
+        }
+        if (
+            str_contains($resolved, '..')
+            || str_starts_with($resolved, '/')
+            || str_contains($resolved, '\\')
+            || str_contains($resolved, "\0")
+        ) {
+            throw new \InvalidArgumentException('invalid_path');
+        }
+        return $resolved;
+    }
+
+    /**
+     * @param array<string, mixed> $scope
+     */
     public static function lookup(string $path, array $scope): mixed
     {
         $parts = explode('.', $path);

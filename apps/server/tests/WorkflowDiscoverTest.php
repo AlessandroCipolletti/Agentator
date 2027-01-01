@@ -374,6 +374,58 @@ $runs->answer($askRunId, ['decision' => 'fail', 'expectedRevision' => (int) ($as
 $askedFailed = $runs->get($askRunId) ?? [];
 expect(($askedFailed['status'] ?? '') === 'failed', 'owner fail decision ends the asked run without substitution');
 
+$interpDef = $publish('WFDISC interp ' . $suffix, [
+    'schemaVersion' => 1,
+    'name' => 'Discover interpolated run path',
+    'inputs' => [],
+    'blocks' => [
+        [
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Write unique plan',
+            'template' => 'Write a unique plan for {{userPrompt}}',
+            'nativeMode' => 'plan',
+            'planDirectory' => 'DiscoverRepo/plans/{{runId}}',
+        ],
+        [
+            'id' => 'd1',
+            'type' => 'discover_files',
+            'root' => 'primary',
+            'glob' => 'DiscoverRepo/plans/{{runId}}/*.plan.md',
+            'sort' => 'name',
+            'saveAs' => 'interpPlans',
+            'minItems' => 1,
+            'maxItems' => 1,
+            'runDirectory' => 'DiscoverRepo/plans/{{runId}}',
+        ],
+    ],
+]);
+$interpSession = $sessions->create($workspaceId, $workerId, ['title' => 'Discover interp ' . $suffix]);
+$interpStart = $runs->start($interpSession, $startInput($interpSession, $interpDef, 'interp', 'disc-interp-' . $suffix));
+$interpRunId = (string) ($interpStart['run']['id'] ?? '');
+$interpPrompt = $claimFor($interpSession['id']);
+expect(is_array($interpPrompt) && ($interpPrompt['type'] ?? '') === 'workflow.prompt', 'interpolated plan prompt is materialized');
+expect(($interpPrompt['payload']['planDirectory'] ?? '') === 'DiscoverRepo/plans/' . $interpRunId, 'prompt planDirectory interpolates the current run id');
+$interpEvent = [
+    'eventId' => 'disc-interp-prompt-' . $suffix,
+    'commandId' => $interpPrompt['id'],
+    'fencingGeneration' => $interpPrompt['fencingGeneration'],
+    'attempt' => $interpPrompt['attempt'],
+    'status' => 'succeeded',
+    'result' => ['text' => 'wrote unique plan', 'terminal' => 'succeeded'],
+    'receipt' => ['executed' => true],
+];
+$interpAccepted = $queue->acceptEvent($workerId, (int) $worker['epoch'], $interpEvent);
+if (($interpAccepted['accepted'] ?? false) === true && ($interpAccepted['duplicate'] ?? false) === false) {
+    $turns->applyAcceptedEvent((string) $interpPrompt['id'], $interpEvent);
+    $runs->applyTurnResult((string) $interpPrompt['id']);
+}
+$interpDiscover = $claimFor($interpSession['id']);
+expect(is_array($interpDiscover) && ($interpDiscover['type'] ?? '') === 'workflow.discover', 'interpolated discovery is materialized after the prompt');
+expect(($interpDiscover['payload']['glob'] ?? '') === 'DiscoverRepo/plans/' . $interpRunId . '/*.plan.md', 'discovery glob interpolates the current run id');
+expect(($interpDiscover['payload']['runDirectory'] ?? '') === 'DiscoverRepo/plans/' . $interpRunId, 'discovery runDirectory interpolates the current run id');
+$runs->cancel($interpRunId, ['expectedRevision' => (int) (($runs->get($interpRunId)['revision'] ?? 0))]);
+
 $ids = $pdo->query("SELECT id FROM workflow_definitions WHERE name LIKE 'WFDISC %'")->fetchAll();
 foreach ($ids as $row) {
     if (!is_array($row)) {
