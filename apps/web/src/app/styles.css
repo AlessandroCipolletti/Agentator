@@ -552,6 +552,11 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
 .btn-primary,
 .login-card button[type="submit"] {
   display: inline-flex;

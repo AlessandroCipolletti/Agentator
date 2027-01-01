@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import type { CredentialsData, DiagnosticsData, WorkspaceData } from "@agentator/contracts";
 import { fetchCredentials, fetchDiagnostics, fetchWorkspace } from "../../api/client";
 
@@ -20,8 +21,10 @@ export function WorkerStatusPanel() {
   const [credentials, setCredentials] = useState<CredentialsData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [checkStatus, setCheckStatus] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<WorkspaceData | null> => {
     try {
       const [nextWorkspace, nextDiagnostics, nextCredentials] = await Promise.all([
         fetchWorkspace(),
@@ -32,12 +35,33 @@ export function WorkerStatusPanel() {
       setDiagnostics(nextDiagnostics);
       setCredentials(nextCredentials);
       setError(null);
+      return nextWorkspace;
     } catch {
       setError("Worker status is unavailable.");
+      return null;
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const onCheckConnection = useCallback(async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckStatus("Checking connection…");
+    try {
+      const nextWorkspace = await reload();
+      if (!nextWorkspace) {
+        setCheckStatus("Connection check failed. Worker status is unavailable.");
+        return;
+      }
+      const nextReachability = nextWorkspace.worker?.reachability ?? "offline";
+      setCheckStatus(
+        `Connection checked. Worker is ${nextReachability}. Last heartbeat ${formatWhen(nextWorkspace.worker?.lastHeartbeatAt)}.`,
+      );
+    } finally {
+      setChecking(false);
+    }
+  }, [checking, reload]);
 
   useEffect(() => {
     void reload();
@@ -99,17 +123,29 @@ export function WorkerStatusPanel() {
             </div>
             <p className="muted-copy">The workspace root is configured on the Mac. This page does not change it.</p>
           </div>
-          <div className="settings-card">
+          <div className="settings-card" aria-busy={checking}>
             <h3>Worker version</h3>
             <div className="settings-row">
               <div>
                 <strong>{workerVersion ?? "missing"}</strong>
                 <p className="muted-copy">Provider version: {diagnostics?.providerVersion ?? "missing"}</p>
               </div>
-              <button type="button" onClick={() => void reload()}>
-                Check connection
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void onCheckConnection()}
+                disabled={checking}
+                aria-busy={checking}
+              >
+                {checking ? <Loader2 className="spinner" aria-hidden="true" /> : null}
+                {checking ? "Checking…" : "Check connection"}
               </button>
             </div>
+            {checkStatus ? (
+              <p className="muted-copy" role="status" aria-live="polite">
+                {checkStatus}
+              </p>
+            ) : null}
           </div>
           <div className="settings-card">
             <h3>Execution</h3>

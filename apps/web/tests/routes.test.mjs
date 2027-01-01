@@ -154,7 +154,8 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /InteractionCards/);
   assert.match(session, /search.get\("block"\)/);
   assert.match(session, /focusBlockId/);
-  assert.match(session, /Composer text is a follow-up/);
+  assert.equal(session.includes("Composer text is a follow-up"), false);
+  assert.equal(session.includes("Capability limits:"), false);
   assert.match(session, /Manage credentials/);
   assert.match(session, /session.rehydrationRequired \?/);
   assert.match(session, /Rehydrate explicitly/);
@@ -445,6 +446,11 @@ test("settings subpages keep current extras and omit mockup-only controls", asyn
   assert.match(worker, /pnpm worker:start/);
   assert.match(worker, /connects outbound/);
   assert.match(worker, /Check connection/);
+  assert.match(worker, /Checking connection/);
+  assert.match(worker, /Checking…/);
+  assert.match(worker, /Connection checked/);
+  assert.match(worker, /aria-live="polite"/);
+  assert.match(worker, /disabled=\{checking\}/);
   assert.equal(worker.includes("Pair worker"), false);
   assert.equal(worker.includes("Change workspace"), false);
   assert.equal(worker.includes("Reconnect automatically"), false);

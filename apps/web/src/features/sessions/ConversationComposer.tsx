@@ -388,8 +388,6 @@ export function ConversationComposer({
       {catalogue && (!catalogue.models.some((item) => item.id === modelId) || (!workflowSelected && !catalogue.modes.some((item) => item.id === mode))) ? (
         <p role="alert">The selected model or mode is not available (unsupported_capability).</p>
       ) : null}
-      {catalogue?.limitations?.length ? <p>Capability limits: {catalogue.limitations.join("; ")}</p> : null}
-      <p>Composer text is a follow-up. It is never treated as an answer to a native request.</p>
     </form>
   );
 }
