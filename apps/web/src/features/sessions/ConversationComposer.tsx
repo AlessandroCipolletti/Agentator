@@ -9,7 +9,7 @@ import {
   type WorkflowInput,
 } from "@agentator/contracts";
 import { ComposerAttach, type ComposerAttachHandle } from "./ComposerAttach";
-import { catalogueModels, catalogueModes, composerModeLabel, draftKey, nativeModeLabel } from "./conversationHelpers";
+import { catalogueModels, catalogueModes, composerModeLabel, draftKey, modelSupportsFast, nativeModeLabel } from "./conversationHelpers";
 
 export function ConversationComposer({
   session,
@@ -17,6 +17,7 @@ export function ConversationComposer({
   draftRevision,
   textareaRef,
   modelId,
+  fast,
   mode,
   modeChoice,
   workflows,
@@ -33,6 +34,7 @@ export function ConversationComposer({
   onDraftChange,
   onBumpDraft,
   onModelChange,
+  onFastChange,
   onModeChange,
   onWorkflowParam,
   onSend,
@@ -47,6 +49,7 @@ export function ConversationComposer({
   draftRevision: number;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   modelId: string;
+  fast: boolean;
   mode: string;
   modeChoice: string;
   workflows: WorkflowDefinition[];
@@ -63,6 +66,7 @@ export function ConversationComposer({
   onDraftChange: (value: string) => void;
   onBumpDraft: () => void;
   onModelChange: (value: string) => void;
+  onFastChange: (value: boolean) => void;
   onModeChange: (value: string) => void;
   onWorkflowParam: (name: string, value: string) => void;
   onSend: (modelId: string, mode: string) => void;
@@ -80,6 +84,8 @@ export function ConversationComposer({
   const attachRef = useRef<ComposerAttachHandle | null>(null);
   const models = catalogueModels(catalogue);
   const modes = catalogueModes(catalogue);
+  const speedExposed = catalogue?.speedExposed !== false;
+  const fastAvailable = speedExposed && modelSupportsFast(catalogue, modelId);
   const selected = decodeComposerSelection(modeChoice);
   const sendDisabled =
     sending ||
@@ -287,29 +293,38 @@ export function ConversationComposer({
                     className={modelId === item.id ? "picker-option selected" : "picker-option"}
                     onClick={() => {
                       onModelChange(item.id);
+                      if (!modelSupportsFast(catalogue, item.id)) onFastChange(false);
                       setModelOpen(false);
                     }}
                   >
                     <strong>{item.id}</strong>
-                    <span>Standard</span>
                     {modelId === item.id ? <Check aria-hidden="true" /> : null}
                   </button>
                 ))}
                 {catalogue && !catalogue.models.some((item) => item.id === modelId) ? (
                   <button type="button" role="option" className="picker-option selected" onClick={() => setModelOpen(false)}>
                     <strong>{modelId}</strong>
-                    <span>Standard</span>
                   </button>
                 ) : null}
               </div>
             ) : null}
           </div>
-          <label className="speed-lock">
-            Speed
-            <select value="standard" disabled>
-              <option value="standard">standard</option>
-            </select>
-          </label>
+          {speedExposed ? (
+            <label className="speed-toggle">
+              Fast
+              <button
+                type="button"
+                role="switch"
+                aria-checked={fast && fastAvailable}
+                aria-label="Fast"
+                disabled={archived || createBlocked || !fastAvailable}
+                className={fast && fastAvailable ? "speed-switch on" : "speed-switch"}
+                onClick={() => onFastChange(!(fast && fastAvailable))}
+              >
+                <span aria-hidden="true" />
+              </button>
+            </label>
+          ) : null}
           <select className="sr-only" name="model" value={modelId} onChange={(event) => onModelChange(event.target.value)} aria-hidden="true" tabIndex={-1}>
             {models.map((item) => (
               <option key={item.id} value={item.id}>

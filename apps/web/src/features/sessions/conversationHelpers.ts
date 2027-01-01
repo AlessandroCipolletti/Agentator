@@ -77,6 +77,16 @@ export function catalogueModels(catalogue: CapabilityCatalogue | null): Array<{ 
   return PINNED_MODELS.map((id) => ({ id }));
 }
 
+export function modelSupportsFast(catalogue: CapabilityCatalogue | null, modelId: string): boolean {
+  const model = catalogue?.models.find((item) => item.id === modelId);
+  if (!model) return true;
+  return (model.speeds ?? []).includes("fast");
+}
+
+export function composerSpeed(fast: boolean): "standard" | "fast" {
+  return fast ? "fast" : "standard";
+}
+
 export function catalogueModes(catalogue: CapabilityCatalogue | null): Array<{ id: string }> {
   const fromCatalogue = (catalogue?.modes ?? []).map((item) => ({ id: item.id }));
   if (fromCatalogue.length > 0) return fromCatalogue;

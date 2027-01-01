@@ -410,6 +410,11 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(session, /native:\$\{item\.id\}/);
   assert.equal(session.includes("Composer 2.5"), false);
   assert.equal(session.includes("Fast mode"), false);
+  assert.match(session, /role="switch"/);
+  assert.match(session, /aria-label="Fast"/);
+  assert.match(session, /composerSpeed/);
+  assert.equal(session.includes("speed-lock"), false);
+  assert.equal(session.includes('speed: "standard"'), false);
   assert.equal(session.includes("18 tests passed"), false);
   assert.equal(session.includes("files changed"), false);
   assert.equal(session.includes("JSON.stringify(message.usage)"), false);

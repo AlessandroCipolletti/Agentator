@@ -41,10 +41,12 @@ import { ConversationTranscript } from "./ConversationTranscript";
 import { SessionDetails } from "./SessionDetails";
 import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import {
+  composerSpeed,
   draftKey,
   folderName,
   isDefaultSessionTitle,
   isWorkspaceScope,
+  modelSupportsFast,
   newDraftKey,
   readStoredDraft,
   titleFromPrompt,
@@ -74,6 +76,7 @@ export function SessionPage() {
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const detailsButtonRef = useRef<HTMLButtonElement | null>(null);
   const [modelId, setModelId] = useState("grok-4.7");
+  const [fast, setFast] = useState(false);
   const [mode, setMode] = useState("agent");
   const [modeChoice, setModeChoice] = useState("native:agent");
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
@@ -120,7 +123,8 @@ export function SessionPage() {
     setSession(loaded);
     setTitle((current) => (current === "" || current === loadedTitleRef.current ? loaded.title : current));
     loadedTitleRef.current = loaded.title;
-    if (composerSessionRef.current !== loaded.id) {
+    const firstComposerLoad = composerSessionRef.current !== loaded.id;
+    if (firstComposerLoad) {
       composerSessionRef.current = loaded.id;
       const nextMode = loaded.mode === "plan" ? "plan" : "agent";
       setMode(nextMode);
@@ -134,7 +138,12 @@ export function SessionPage() {
     } else {
       setProject(null);
     }
-    setMessages(await fetchAllMessages(id));
+    const loadedMessages = await fetchAllMessages(id);
+    setMessages(loadedMessages);
+    if (firstComposerLoad) {
+      const lastSpeed = [...loadedMessages].reverse().find((item) => item.modelSpeed === "fast" || item.modelSpeed === "standard")?.modelSpeed;
+      setFast(lastSpeed === "fast");
+    }
     setInteractions(await fetchAllInteractions(id));
     if (loaded.workflowRun?.id) {
       setRunDetail(await fetchWorkflowRun(loaded.workflowRun.id));
@@ -359,6 +368,7 @@ export function SessionPage() {
     setMode("agent");
     setModeChoice("native:agent");
     setModelId("grok-4.7");
+    setFast(false);
     setWorkflowInputs([]);
     setWorkflowParams({});
     setAttachmentId(null);
@@ -573,7 +583,7 @@ export function SessionPage() {
     const payload = {
       text: draft,
       selection: { kind: "native", mode: nextMode },
-      model: { id: nextModel, speed: "standard" },
+      model: { id: nextModel, speed: composerSpeed(fast && modelSupportsFast(catalogue, nextModel)) },
       catalogueRevision: catalogue?.revision,
       attachmentIds: attachmentId ? [attachmentId] : [],
       clientMessageId,
@@ -650,7 +660,7 @@ export function SessionPage() {
         definitionId: selected.definitionId,
         inputs: encodeWorkflowInputs(workflowInputs, workflowParams),
       },
-      model: { id: modelId, speed: "standard" },
+      model: { id: modelId, speed: composerSpeed(fast && modelSupportsFast(catalogue, modelId)) },
       catalogueRevision: catalogue?.revision,
       attachmentIds: attachmentId ? [attachmentId] : [],
       clientMessageId,
@@ -965,6 +975,7 @@ export function SessionPage() {
             draftRevision={draftRevision}
             textareaRef={textareaRef}
             modelId={modelId}
+            fast={fast}
             mode={mode}
             modeChoice={modeChoice}
             workflows={workflows}
@@ -981,6 +992,7 @@ export function SessionPage() {
             onDraftChange={persistDraft}
             onBumpDraft={() => setDraftRevision((current) => current + 1)}
             onModelChange={setModelId}
+            onFastChange={setFast}
             onModeChange={(value) => void chooseMode(value)}
             onWorkflowParam={(name, value) => setWorkflowParams((current) => ({ ...current, [name]: value }))}
             onSend={(nextModel, nextMode) => void send(nextModel, nextMode)}

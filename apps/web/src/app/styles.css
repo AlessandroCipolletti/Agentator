@@ -3122,7 +3122,7 @@ a.btn-secondary svg,
   background: #1d2b27;
 }
 
-.speed-lock {
+.speed-toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3130,8 +3130,43 @@ a.btn-secondary svg,
   font-size: 12px;
 }
 
-.speed-lock select {
-  width: auto;
+.speed-switch {
+  position: relative;
+  width: 40px;
+  min-width: 40px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--elevated);
+}
+
+.speed-switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.speed-switch.on {
+  background: #1d2b27;
+  border-color: var(--accent, #7dcea0);
+}
+
+.speed-switch.on span {
+  transform: translateX(18px);
+  background: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speed-switch span {
+    transition: none;
+  }
 }
 
 .workflow-composer-inputs {
