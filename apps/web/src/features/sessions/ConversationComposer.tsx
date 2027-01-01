@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, Mic, Paperclip, Sparkles } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Loader2, Mic, Paperclip, Sparkles, Square } from "lucide-react";
 import {
   decodeComposerSelection,
   encodeComposerSelection,
@@ -79,6 +79,7 @@ export function ConversationComposer({
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const modeRef = useRef<HTMLDivElement | null>(null);
   const modelRef = useRef<HTMLDivElement | null>(null);
   const attachRef = useRef<ComposerAttachHandle | null>(null);
@@ -153,6 +154,7 @@ export function ConversationComposer({
             setRecording(next);
             onRecordingChange?.(next);
           }}
+          onTranscribingChange={setTranscribing}
         />
       ) : null}
       <label className="sr-only" htmlFor="conversation-prompt">
@@ -186,14 +188,15 @@ export function ConversationComposer({
           <button
             type="button"
             className="icon-button"
-            aria-label="Dictate"
-            disabled={archived || createBlocked || recording}
+            aria-label={transcribing ? "Transcribing" : recording ? "Stop recording" : "Dictate"}
+            disabled={archived || createBlocked || transcribing}
             onClick={() => {
               if (!session) onNeedSession();
+              else if (recording) attachRef.current?.stop();
               else attachRef.current?.dictate();
             }}
           >
-            <Mic aria-hidden="true" />
+            {transcribing ? <Loader2 className="spinner" aria-hidden="true" /> : recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
           </button>
           <div className="picker" ref={modeRef}>
             <button

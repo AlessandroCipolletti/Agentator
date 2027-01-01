@@ -2957,7 +2957,7 @@ a.btn-secondary svg,
 }
 
 .attachment-chip-row,
-.dictation-bar {
+.dictation-wave {
   order: 1;
 }
 
@@ -2970,11 +2970,8 @@ a.btn-secondary svg,
   order: 3;
 }
 
-.composer-extra-actions,
 .composer-extras p,
-.composer-extras ul,
 .composer-extras pre,
-.composer-extras [role="alertdialog"],
 .workflow-composer-inputs,
 .conversation-composer > p {
   order: 4;
@@ -2999,31 +2996,15 @@ a.btn-secondary svg,
   font-size: 12px;
 }
 
-.dictation-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.dictation-wave {
+  width: 100%;
   min-height: 72px;
 }
 
-.dictation-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--danger);
-  font-weight: 700;
-}
-
-.dictation-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-
-.composer-extra-actions {
-  margin-top: 8px;
+.dictation-wave canvas {
+  display: block;
+  width: 100%;
+  height: 72px;
 }
 
 .conversation-composer textarea {
