@@ -634,7 +634,7 @@ export function ProjectPage() {
             Edit scope
           </Link>
           {canStartSession ? (
-            <Link to={`/conversation?projectId=${project.id}`} className="btn-primary">
+            <Link to={`/sessions?projectId=${project.id}`} className="btn-primary">
               <Plus aria-hidden="true" />
               New session
             </Link>
@@ -705,7 +705,7 @@ export function ProjectPage() {
               return (
                 <tr key={session.id}>
                   <td>
-                    <Link to={`/conversation/${session.id}`}>{session.title}</Link>
+                    <Link to={`/sessions/${session.id}`}>{session.title}</Link>
                   </td>
                   <td>{session.currentModel ?? session.model ?? "—"}</td>
                   <td>
@@ -721,7 +721,7 @@ export function ProjectPage() {
                       <details className="row-menu">
                         <summary>Session actions</summary>
                         <div className="stack">
-                          <Link to={`/conversation/${session.id}`}>Open session</Link>
+                          <Link to={`/sessions/${session.id}`}>Open session</Link>
                           <button type="button" onClick={() => void setSessionArchived(session, true)}>
                             Archive session
                           </button>

@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import type {
   CredentialProfile,
   ProjectRecord,
@@ -100,56 +101,101 @@ export function SessionDetails({
   const primaryRoot = snapshot?.roots.find((root) => root.folderId === snapshot.primaryRootId);
 
   return (
-    <aside className="session-details" aria-label="Conversation details">
-      <div className="session-details-head">
-        <h2>Conversation details</h2>
-        <button type="button" onClick={onClose}>
-          Close details
-        </button>
-      </div>
+    <SessionDetailsFrame subtitle={session.title} onClose={onClose}>
       <div className="lifecycle">
-        <label>
-          Title
-          <input value={title} onChange={(event) => onTitle(event.target.value)} />
-        </label>
-        <p>State: {session.state}</p>
-        <p>
-          Worker status: <strong>{reachability}</strong>
-        </p>
-        <p>Worker: {reachability}</p>
-        {workspace?.worker?.lastHeartbeatAt ? <p>Last heartbeat: {workspace.worker.lastHeartbeatAt}</p> : <p>Last heartbeat: never</p>}
-        <p>
-          Project: {session.projectId ? <Link to={`/project/${session.projectId}`}>{project?.name ?? session.projectId}</Link> : "global"}
-        </p>
-        <p>Created: {session.createdAt}</p>
-        <p>Last activity: {session.lastActivityAt}</p>
-        <p>Active model: {session.currentModel ?? session.model ?? "grok-4.7"}</p>
-        <p>Current mode: {session.mode === "plan" ? "plan" : "agent"}</p>
-        <p>Credential profile: {session.profileAlias ?? "cached-login"}</p>
-        {canChangeProfile ? (
+        <section className="session-details-section">
+          <h3>Session</h3>
           <label>
-            Change profile at this safe boundary
-            <select
-              value={session.profileAlias ?? "cached-login"}
-              onChange={(event) => onSave({ profileAlias: event.target.value })}
-            >
-              {(profiles.length > 0 ? profiles : [{ alias: session.profileAlias ?? "cached-login", maskedIdentifier: "registered" }]).map((profile) => (
-                <option key={profile.alias} value={profile.alias}>
-                  {profile.alias}
-                </option>
-              ))}
-            </select>
+            Title
+            <input value={title} onChange={(event) => onTitle(event.target.value)} />
           </label>
-        ) : null}
-        <p>
-          Completed / queued: {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
-        </p>
-        <p>Prompt count: {session.promptCountKnown === false ? "unknown" : (lifecycle?.promptCount ?? "unknown")}</p>
-        {session.workflowCompleted ? <p>Completed workflow</p> : null}
-        <p>Current prompt: {session.currentPromptTitle ?? "none"}</p>
-        <p>Current phase: {session.currentPhase ?? session.state}</p>
-        <p>Elapsed: {session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</p>
-        <p>Blocked reason: {session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</p>
+          <dl className="session-details-grid">
+            <div>
+              <dt>State</dt>
+              <dd>{session.state}</dd>
+            </div>
+            <div>
+              <dt>Worker status</dt>
+              <dd>
+                <strong>{reachability}</strong>
+              </dd>
+            </div>
+            <div>
+              <dt>Last heartbeat</dt>
+              <dd>{workspace?.worker?.lastHeartbeatAt ?? "never"}</dd>
+            </div>
+            <div>
+              <dt>Project</dt>
+              <dd>
+                {session.projectId ? <Link to={`/project/${session.projectId}`}>{project?.name ?? session.projectId}</Link> : "global"}
+              </dd>
+            </div>
+            <div>
+              <dt>Created</dt>
+              <dd>{session.createdAt}</dd>
+            </div>
+            <div>
+              <dt>Last activity</dt>
+              <dd>{session.lastActivityAt}</dd>
+            </div>
+            <div>
+              <dt>Active model</dt>
+              <dd>{session.currentModel ?? session.model ?? "grok-4.7"}</dd>
+            </div>
+            <div>
+              <dt>Current mode</dt>
+              <dd>{session.mode === "plan" ? "plan" : "agent"}</dd>
+            </div>
+            <div>
+              <dt>Credential profile</dt>
+              <dd>{session.profileAlias ?? "cached-login"}</dd>
+            </div>
+            <div>
+              <dt>Completed / queued</dt>
+              <dd>
+                {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
+              </dd>
+            </div>
+            <div>
+              <dt>Prompt count</dt>
+              <dd>{session.promptCountKnown === false ? "unknown" : (lifecycle?.promptCount ?? "unknown")}</dd>
+            </div>
+            <div>
+              <dt>Current prompt</dt>
+              <dd>{session.currentPromptTitle ?? "none"}</dd>
+            </div>
+            <div>
+              <dt>Current phase</dt>
+              <dd>{session.currentPhase ?? session.state}</dd>
+            </div>
+            <div>
+              <dt>Elapsed</dt>
+              <dd>{session.elapsedMs == null ? "n/a" : `${session.elapsedMs} ms`}</dd>
+            </div>
+            <div>
+              <dt>Blocked reason</dt>
+              <dd>{session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</dd>
+            </div>
+          </dl>
+          {canChangeProfile ? (
+            <label>
+              Change profile at this safe boundary
+              <select
+                value={session.profileAlias ?? "cached-login"}
+                onChange={(event) => onSave({ profileAlias: event.target.value })}
+              >
+                {(profiles.length > 0 ? profiles : [{ alias: session.profileAlias ?? "cached-login", maskedIdentifier: "registered" }]).map((profile) => (
+                  <option key={profile.alias} value={profile.alias}>
+                    {profile.alias}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {session.workflowCompleted ? <p>Completed workflow</p> : null}
+        </section>
+        <section className="session-details-section">
+          <h3>Status</h3>
         {session.gitSummary?.repos?.length ? (
           <div className="git-summary">
             <p>Git receipts</p>
@@ -308,36 +354,53 @@ export function SessionDetails({
         {session.nativeSessionRef ? <p>Native session: {session.nativeSessionRef}</p> : null}
         {showQueued ? <p>Work is queued. It has not started.</p> : null}
         {session.archivedAt ? <p>Archived: {session.archivedAt}</p> : null}
+        </section>
       </div>
-      <p>Scope kind: {snapshot?.kind}</p>
-      <p>Primary root: {primaryRoot ? `${primaryRoot.relativePath} (${snapshot?.primaryRootId})` : snapshot?.primaryRootId}</p>
-      <p>Scope revision: {session.scopeRevision}</p>
-      {snapshot?.instruction ? <p>Instruction: {snapshot.instruction}</p> : null}
-      <ul className="device-list">
-        {snapshot?.roots.map((root) => (
-          <li key={`${root.folderId}:${root.relativePath}`}>
-            <p>
-              {root.relativePath}: {root.access}
-            </p>
-            <p>Location: {root.folderId}:{root.relativePath}</p>
-          </li>
-        ))}
-      </ul>
-      <div className="row">
-        <button type="button" onClick={() => onSave()}>
-          Rename
-        </button>
-        <button
-          type="button"
-          onClick={() => onSave({ archived: session.archivedAt === null, confirmArchive: running ? confirmArchive : true })}
-        >
-          {session.archivedAt ? "Restore session" : "Archive session"}
-        </button>
-        <button type="button" disabled={!canRebind} onClick={() => onSave({ rebind: true })}>
-          Rebind idle scope
-        </button>
-      </div>
-      <p>Rebind requires an idle session and an online worker. A fresh session is the alternative.</p>
+      <section className="session-details-section">
+        <h3>Scope</h3>
+        <dl className="session-details-grid">
+          <div>
+            <dt>Scope kind</dt>
+            <dd>{snapshot?.kind}</dd>
+          </div>
+          <div>
+            <dt>Primary root</dt>
+            <dd>{primaryRoot ? `${primaryRoot.relativePath} (${snapshot?.primaryRootId})` : snapshot?.primaryRootId}</dd>
+          </div>
+          <div>
+            <dt>Scope revision</dt>
+            <dd>{session.scopeRevision}</dd>
+          </div>
+        </dl>
+        {snapshot?.instruction ? <p>Instruction: {snapshot.instruction}</p> : null}
+        <ul className="device-list session-details-roots">
+          {snapshot?.roots.map((root) => (
+            <li key={`${root.folderId}:${root.relativePath}`}>
+              <p>
+                {root.relativePath}: {root.access}
+              </p>
+              <p>Location: {root.folderId}:{root.relativePath}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="session-details-section">
+        <h3>Actions</h3>
+        <div className="row">
+          <button type="button" onClick={() => onSave()}>
+            Rename
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave({ archived: session.archivedAt === null, confirmArchive: running ? confirmArchive : true })}
+          >
+            {session.archivedAt ? "Restore session" : "Archive session"}
+          </button>
+          <button type="button" disabled={!canRebind} onClick={() => onSave({ rebind: true })}>
+            Rebind idle scope
+          </button>
+        </div>
+        <p className="muted-copy">Rebind requires an idle session and an online worker. A fresh session is the alternative.</p>
       {running ? (
         <label>
           <input type="checkbox" checked={confirmArchive} onChange={(event) => onConfirmArchive(event.target.checked)} /> Confirm
@@ -359,9 +422,10 @@ export function SessionDetails({
           Approve dirty baseline
         </button>
       ) : null}
+      </section>
 
       {session.workflowRun ? (
-        <section className="stack" id="workflow-run">
+        <section className="stack session-details-section" id="workflow-run">
           <h2>Workflow run</h2>
           <p>
             <Link to={`/workflows/${session.workflowRun.definitionId}`}>Open workflow definition</Link>
@@ -691,7 +755,7 @@ export function SessionDetails({
           </button>
         </section>
       ) : null}
-      <p>Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
-    </aside>
+      <p className="muted-copy">Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
+    </SessionDetailsFrame>
   );
 }

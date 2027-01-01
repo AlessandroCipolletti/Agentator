@@ -1,6 +1,6 @@
 /** Open conversation with a loaded session (infinite history scrolls inside the transcript pane). */
 export function isLoadedAgentSessionPath(pathname: string): boolean {
-  return /^\/conversation\/[^/]+/.test(pathname);
+  return /^\/(conversation|sessions)\/[^/]+/.test(pathname);
 }
 
 /** Reset document/main scroll after route changes (normal pages scroll here; session transcript scrolls separately). */

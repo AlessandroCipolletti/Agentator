@@ -145,7 +145,7 @@ export function WorkflowHistoryPage() {
                         <Link to={`/workflows/${definition.id}/runs/${item.id}`} className="btn-secondary">
                           Open
                         </Link>
-                        <Link to={`/conversation/${item.sessionId}`}>Open conversation</Link>
+                        <Link to={`/sessions/${item.sessionId}`}>Open conversation</Link>
                       </div>
                     </td>
                   </tr>

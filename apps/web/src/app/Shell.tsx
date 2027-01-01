@@ -1,6 +1,6 @@
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, Plus, Settings, Workflow } from "lucide-react";
+import { Bell, FolderKanban, Inbox, Laptop, LayoutGrid, MessageSquare, Plus, Settings, Workflow } from "lucide-react";
 import { PLACEHOLDER_ROUTES } from "./routes";
 import { useAuth } from "../features/auth";
 import { fetchConversation, fetchInbox, fetchProject, fetchWorkflow, fetchWorkspace } from "../api/client";
@@ -9,6 +9,7 @@ import { scrollAppPageToTop } from "./navigationScroll";
 
 const PRIMARY_NAV = [
   { path: "/workspace", label: "Workspace", icon: LayoutGrid },
+  { path: "/sessions", label: "Agent Sessions", icon: MessageSquare },
   { path: "/inbox", label: "Inbox", icon: Inbox },
   { path: "/workflows", label: "Workflows", icon: Workflow },
   { path: "/settings", label: "Settings", icon: Settings },
@@ -18,8 +19,10 @@ function breadcrumbFor(pathname: string, search: string): string {
   if (pathname === "/project") return "Workspace / New project";
   if (pathname.startsWith("/project") && search.includes("view=scope")) return "Projects / Edit scope";
   if (pathname.startsWith("/project")) return "Projects / Project";
-  if (pathname === "/conversation") return search.includes("projectId=") ? "Projects / New conversation" : "Workspace / New conversation";
-  if (pathname.startsWith("/conversation")) return "Conversation";
+  if (pathname === "/sessions" || pathname === "/conversation") {
+    return search.includes("projectId=") ? "Agent Sessions / New project session" : "Agent Sessions / New session";
+  }
+  if (pathname.startsWith("/sessions") || pathname.startsWith("/conversation")) return "Agent Sessions";
   if (/^\/workflows\/[^/]+\/preview$/.test(pathname)) return "Workflows / Preview";
   if (/^\/workflows\/[^/]+\/history(\/|$)/.test(pathname)) return "Workflows / History";
   if (/^\/workflows\/[^/]+\/runs\//.test(pathname)) return "Workflows / Run details";
@@ -53,6 +56,9 @@ function inboxBadgeCount(items: { unread: boolean; kind: string }[]): number {
 function isPrimaryRouteActive(pathname: string, routePath: string): boolean {
   if (routePath === "/settings") {
     return pathname === "/settings" || pathname.startsWith("/settings/");
+  }
+  if (routePath === "/sessions") {
+    return pathname === "/sessions" || pathname.startsWith("/sessions/") || pathname === "/conversation" || pathname.startsWith("/conversation/");
   }
   return pathname === routePath;
 }
@@ -135,11 +141,11 @@ export function Shell({ children }: { children: ReactNode }) {
           document.title = `${project.name} · Agentator`;
           return;
         }
-        if (location.pathname === "/conversation") {
+        if (location.pathname === "/sessions" || location.pathname === "/conversation") {
           const projectId = new URLSearchParams(location.search).get("projectId");
           if (projectId) {
             const project = await fetchProject(projectId);
-            if (!cancelled) setCrumb(`${project.name} / New conversation`);
+            if (!cancelled) setCrumb(`Agent Sessions / ${project.name} / New session`);
           }
           return;
         }
@@ -153,19 +159,19 @@ export function Shell({ children }: { children: ReactNode }) {
           document.title = `${workflow.name} · ${suffix} · Agentator`;
           return;
         }
-        const sessionMatch = location.pathname.match(/^\/conversation\/([^/]+)/);
+        const sessionMatch = location.pathname.match(/^\/(?:sessions|conversation)\/([^/]+)/);
         if (sessionMatch?.[1]) {
           const session = await fetchConversation(sessionMatch[1]);
           if (cancelled) return;
           if (session.projectId) {
             const project = await fetchProject(session.projectId);
             if (!cancelled) {
-              setCrumb(`${project.name} / ${session.title}`);
+              setCrumb(`Agent Sessions / ${project.name} / ${session.title}`);
               document.title = `${session.title} · Agentator`;
             }
             return;
           }
-          setCrumb(`Workspace / ${session.title}`);
+          setCrumb(`Agent Sessions / ${session.title}`);
           document.title = `${session.title} · Agentator`;
         }
       } catch {
@@ -213,7 +219,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <NavLink
                 key={route.path}
                 to={route.path}
-                className="nav-link"
+                className={() => (isPrimaryRouteActive(location.pathname, route.path) ? "nav-link active" : "nav-link")}
                 onClick={() => {
                   if (isPrimaryRouteActive(location.pathname, route.path)) {
                     scrollAppPageToTop();

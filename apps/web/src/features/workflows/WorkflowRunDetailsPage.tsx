@@ -155,7 +155,7 @@ export function WorkflowRunDetailsPage() {
             {workflowName} · {sessionTitle}
           </p>
         </div>
-        <Link to={`/conversation/${run.sessionId}`} className="btn-primary">
+        <Link to={`/sessions/${run.sessionId}`} className="btn-primary">
           Open conversation
         </Link>
       </header>
@@ -227,8 +227,8 @@ export function WorkflowRunDetailsPage() {
                         <Link
                           to={
                             typeof item.blockId === "string" && item.blockId !== ""
-                              ? `/conversation/${run.sessionId}?block=${encodeURIComponent(item.blockId)}`
-                              : `/conversation/${run.sessionId}`
+                              ? `/sessions/${run.sessionId}?block=${encodeURIComponent(item.blockId)}`
+                              : `/sessions/${run.sessionId}`
                           }
                           className="btn-secondary"
                         >

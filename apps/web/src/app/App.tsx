@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { Shell } from "./Shell";
 import { ErrorPage } from "./ErrorPage";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -6,11 +6,18 @@ import { HealthProvider } from "./HealthStatus";
 import { AuthProvider, LoginPage, useAuth } from "../features/auth";
 import { WorkspacePage } from "../features/workspace";
 import { ProjectPage } from "../features/projects";
-import { SessionPage } from "../features/sessions";
+import { AgentSessionsPage } from "../features/sessions";
 import { InboxPage } from "../features/inbox";
 import { WorkflowEditorPage, WorkflowHistoryPage, WorkflowPreviewPage, WorkflowRunDetailsPage, WorkflowsPage } from "../features/workflows";
 import { SettingsPage } from "../features/settings";
 import type { ReactNode } from "react";
+
+function ConversationRedirect() {
+  const { sessionId } = useParams();
+  const location = useLocation();
+  const target = sessionId ? `/sessions/${sessionId}${location.search}` : `/sessions${location.search}`;
+  return <Navigate to={target} replace />;
+}
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { loading, authenticated } = useAuth();
@@ -66,10 +73,26 @@ export function App() {
                 }
               />
               <Route
+                path="/sessions"
+                element={
+                  <RequireAuth>
+                    <AgentSessionsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/sessions/:sessionId"
+                element={
+                  <RequireAuth>
+                    <AgentSessionsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
                 path="/conversation"
                 element={
                   <RequireAuth>
-                    <SessionPage />
+                    <ConversationRedirect />
                   </RequireAuth>
                 }
               />
@@ -77,7 +100,7 @@ export function App() {
                 path="/conversation/:sessionId"
                 element={
                   <RequireAuth>
-                    <SessionPage />
+                    <ConversationRedirect />
                   </RequireAuth>
                 }
               />

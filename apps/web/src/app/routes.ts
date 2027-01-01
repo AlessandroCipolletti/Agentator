@@ -7,7 +7,12 @@ export const PLACEHOLDER_ROUTES = [
   {
     path: "/workspace",
     label: "Workspace",
-    summary: "Folder inventory, worker status, projects, and global sessions.",
+    summary: "Workspace definition and the folders it contains.",
+  },
+  {
+    path: "/sessions",
+    label: "Agent Sessions",
+    summary: "Create and open agent sessions, with a chronological session list.",
   },
   {
     path: "/project",

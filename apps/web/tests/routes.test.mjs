@@ -15,6 +15,7 @@ async function readSessionSources() {
     "src/features/sessions/ConversationComposer.tsx",
     "src/features/sessions/PromptQueue.tsx",
     "src/features/sessions/SessionDetails.tsx",
+    "src/features/sessions/SessionDetailsFrame.tsx",
     "src/features/sessions/conversationHelpers.ts",
     "src/features/sessions/ComposerAttach.tsx",
   ];
@@ -24,7 +25,7 @@ async function readSessionSources() {
 
 test("placeholder routes are declared", async () => {
   const source = await readFile(resolve(root, "src/app/routes.ts"), "utf8");
-  for (const label of ["Login", "Workspace", "Project", "Conversation", "Inbox", "Workflows", "Settings"]) {
+  for (const label of ["Login", "Workspace", "Agent Sessions", "Project", "Conversation", "Inbox", "Workflows", "Settings"]) {
     assert.match(source, new RegExp(label));
   }
 });
@@ -77,15 +78,16 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(workspace, /broken scope/);
   assert.match(workspace, /visibilitychange/);
   assert.match(settings, /visibilitychange/);
-  assert.match(workspace, /New conversation/);
+  assert.equal(workspace.includes("New conversation"), false);
   assert.equal(workspace.includes("Local folders"), false);
   assert.equal(workspace.includes("More workspace actions"), false);
   assert.match(workspace, /repositoryQuery/);
   assert.match(workspace, /folderMatchesRepositoryQuery/);
   assert.match(workspace, /placeholder="Search repositories"/);
   assert.match(workspace, /aria-label="Search repositories"/);
-  assert.match(workspace, /Workspace conversations/);
-  assert.match(workspace, /sessionStatusLabel/);
+  assert.equal(workspace.includes("Workspace conversations"), false);
+  assert.match(workspace, /Approved workspace/);
+  assert.match(workspace, /Root reference is published by the Mac worker/);
   const project = await readFile(resolve(root, "src/features/projects/ProjectPage.tsx"), "utf8");
   const session = await readSessionSources();
   assert.match(project, /Archive filter/);
@@ -141,7 +143,10 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /Workflow is paused for quota/);
   assert.match(session, /needs recovery/);
   assert.match(session, /Re-elicitation requires an explicit recovery action/);
-  assert.match(session, /Worker: \{reachability\}/);
+  assert.match(session, /Worker status/);
+  assert.match(session, /session-details-backdrop/);
+  assert.match(session, /aria-modal="true"/);
+  assert.match(session, /event.key === "Escape"/);
   assert.match(session, /worker is offline/);
   assert.match(session, /paused by the owner/);
   assert.match(session, /severe error paused the remaining workflow/);
@@ -167,6 +172,8 @@ test("workspace and settings expose worker inventory status", async () => {
   const cards = await readFile(resolve(root, "src/features/interactions/InteractionCards.tsx"), "utf8");
   const inbox = await readFile(resolve(root, "src/features/inbox/InboxPage.tsx"), "utf8");
   const app = await readFile(resolve(root, "src/app/App.tsx"), "utf8");
+  assert.match(app, /\/sessions\/:sessionId/);
+  assert.match(app, /AgentSessionsPage/);
   assert.match(cards, /Submit answer/);
   assert.match(cards, /Awaiting you/);
   assert.match(cards, /Confirm decision/);
@@ -198,11 +205,19 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(shell, /Menu/);
   assert.match(shell, /SidebarTree/);
   assert.match(tree, /Projects/);
-  assert.match(tree, /Workspace sessions/);
+  assert.equal(tree.includes("Workspace sessions"), false);
   assert.match(tree, /fetchProjects/);
   assert.match(tree, /fetchSessions/);
-  assert.match(workspace, /archive=active/);
+  assert.equal(workspace.includes("archive=active"), false);
   assert.match(workspace, /Inventory time/);
+  const sessionsPage = await readFile(resolve(root, "src/features/sessions/AgentSessionsPage.tsx"), "utf8");
+  assert.match(shell, /Agent Sessions/);
+  assert.match(sessionsPage, /agent-sessions-rail/);
+  assert.match(sessionsPage, /Resize session list/);
+  assert.match(sessionsPage, /DEFAULT_WIDTH = 200/);
+  assert.match(sessionsPage, /archive=active/);
+  assert.match(sessionsPage, /New response/);
+  assert.match(sessionsPage, /SessionPage/);
   assert.match(tree, /New session/);
   assert.match(settings, /pnpm worker:start/);
   assert.match(settings, /online|stale|offline|Reachability/);
@@ -335,6 +350,7 @@ test("PWA shell, deep-link restore, and push settings exist without caching API 
   assert.match(app, /\/settings\/\*/);
   assert.match(app, /Navigate to="\/settings\/worker"/);
   assert.equal(safeReturnPath("/conversation/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1"), "/conversation/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1");
+  assert.equal(safeReturnPath("/sessions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1"), "/sessions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?block=p1");
   assert.equal(safeReturnPath("/settings/credentials"), "/settings/credentials");
   assert.equal(safeReturnPath("/settings/security"), "/settings/security");
   assert.equal(safeReturnPath("/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview"), "/workflows/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/preview");

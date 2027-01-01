@@ -2,7 +2,7 @@ export function safeReturnPath(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("://")) {
     return "/workspace";
   }
-  if (!/^\/(workspace|project|conversation|inbox|workflows|settings)(\/|\?|$)/.test(value) && value !== "/") {
+  if (!/^\/(workspace|sessions|project|conversation|inbox|workflows|settings)(\/|\?|$)/.test(value) && value !== "/") {
     return "/workspace";
   }
   return value;

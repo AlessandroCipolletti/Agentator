@@ -1,6 +1,6 @@
 import { NavLink, useLocation, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FolderKanban, MessageSquare, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderKanban, Plus } from "lucide-react";
 import type { ProjectRecord, SessionRecord } from "@agentator/contracts";
 import { fetchConversation, fetchProjects, fetchSessions } from "../api/client";
 
@@ -10,7 +10,6 @@ export function SidebarTree() {
   const location = useLocation();
   const [search] = useSearchParams();
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [workspaceSessions, setWorkspaceSessions] = useState<SessionRecord[]>([]);
   const [projectSessions, setProjectSessions] = useState<ProjectSessions>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -21,7 +20,7 @@ export function SidebarTree() {
   }, [activeProjectId, location.pathname, search]);
 
   const currentSessionId = useMemo(() => {
-    const match = location.pathname.match(/^\/conversation\/([^/]+)/);
+    const match = location.pathname.match(/^\/(?:sessions|conversation)\/([^/]+)/);
     return match?.[1] ?? null;
   }, [location.pathname]);
 
@@ -29,13 +28,9 @@ export function SidebarTree() {
     let cancelled = false;
     async function loadTree() {
       try {
-        const [nextProjects, nextSessions] = await Promise.all([
-          fetchProjects("active"),
-          fetchSessions("global=true&archive=active"),
-        ]);
+        const nextProjects = await fetchProjects("active");
         if (cancelled) return;
         setProjects(nextProjects);
-        setWorkspaceSessions(nextSessions);
       } catch {
         // Keep the last successful sidebar tree if a refresh fails.
       }
@@ -169,7 +164,7 @@ export function SidebarTree() {
                     {sessions.map((session) => (
                       <li key={session.id}>
                         <NavLink
-                          to={`/conversation/${session.id}`}
+                          to={`/sessions/${session.id}`}
                           className={currentSessionId === session.id ? "sidebar-nested-link active" : "sidebar-nested-link"}
                         >
                           <span className={`status-dot ${session.state === "running" ? "online" : ""}`} aria-hidden="true" />
@@ -178,7 +173,7 @@ export function SidebarTree() {
                       </li>
                     ))}
                     <li>
-                      <NavLink to={`/conversation?projectId=${project.id}`} className="sidebar-nested-link">
+                      <NavLink to={`/sessions?projectId=${project.id}`} className="sidebar-nested-link">
                         <Plus aria-hidden="true" />
                         New session
                       </NavLink>
@@ -188,28 +183,6 @@ export function SidebarTree() {
               </li>
             );
           })}
-        </ul>
-      </div>
-      <div className="sidebar-section">
-        <div className="sidebar-section-head">
-          <p className="sidebar-label">Workspace sessions</p>
-          <NavLink to="/conversation" className="sidebar-plus" aria-label="New conversation">
-            <Plus aria-hidden="true" />
-          </NavLink>
-        </div>
-        {workspaceSessions.length === 0 ? <p className="sidebar-placeholder">No workspace sessions yet.</p> : null}
-        <ul className="sidebar-tree">
-          {workspaceSessions.map((session) => (
-            <li key={session.id}>
-              <NavLink
-                to={`/conversation/${session.id}`}
-                className={currentSessionId === session.id ? "sidebar-tree-link active" : "sidebar-tree-link"}
-              >
-                <MessageSquare aria-hidden="true" />
-                <span>{session.title}</span>
-              </NavLink>
-            </li>
-          ))}
         </ul>
       </div>
     </>

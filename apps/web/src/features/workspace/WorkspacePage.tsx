@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { scrollAppPageToTop } from "../../app/navigationScroll";
-import { FolderGit2, Loader2, MessageSquare, Plus, RefreshCw } from "lucide-react";
-import type { FolderInventoryItem, QueueCommand, SessionRecord, WorkspaceData } from "@agentator/contracts";
-import {
-  fetchChanges,
-  fetchFolders,
-  fetchInbox,
-  fetchSessions,
-  fetchWorkspace,
-  refreshWorkspace,
-} from "../../api/client";
+import { FolderGit2, Loader2, RefreshCw } from "lucide-react";
+import type { FolderInventoryItem, QueueCommand, WorkspaceData } from "@agentator/contracts";
+import { fetchChanges, fetchFolders, fetchWorkspace, refreshWorkspace } from "../../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { sessionStatusLabel } from "../sessions/conversationHelpers";
 
 const CACHE_KEY = "agentator.workspace.cache";
 
@@ -70,10 +62,6 @@ function folderMatchesRepositoryQuery(folder: FolderInventoryItem, query: string
   return name.includes(needle) || path.includes(needle);
 }
 
-function inboxAttentionCount(items: { unread: boolean; kind: string }[]): number {
-  return items.filter((item) => item.unread || ["question", "permission", "plan_review", "workflow_approval", "blocked", "failed"].includes(item.kind)).length;
-}
-
 function latestInventoryRefreshCommand(commands: QueueCommand[]): QueueCommand | null {
   let latest: QueueCommand | null = null;
   for (const command of commands) {
@@ -99,8 +87,6 @@ export function WorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!cached);
   const [cursor, setCursor] = useState(0);
-  const [activeSessions, setActiveSessions] = useState<SessionRecord[]>([]);
-  const [attentionCount, setAttentionCount] = useState(0);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const [repositoryQuery, setRepositoryQuery] = useState("");
 
@@ -116,16 +102,6 @@ export function WorkspacePage() {
       setFolders(nextFolders);
       writeCache(nextWorkspace, nextFolders);
       setCachedAt(new Date().toISOString());
-      try {
-        setActiveSessions(await fetchSessions("archive=active"));
-      } catch {
-        // Keep the last successful active-session count if this refresh fails.
-      }
-      try {
-        setAttentionCount(inboxAttentionCount(await fetchInbox()));
-      } catch {
-        // Keep the last successful attention count if inbox cannot be loaded.
-      }
       setError(null);
     } catch (caught) {
       const status = (caught as Error & { status?: number }).status;
@@ -225,8 +201,6 @@ export function WorkspacePage() {
 
   const reachability = workspace?.worker?.reachability ?? "offline";
   const inventoryAt = workspace?.workspace?.lastInventoryAt ?? cachedAt;
-  const overviewSessions = activeSessions.filter((session) => !session.projectId);
-  const projectCount = new Set(activeSessions.map((session) => session.projectId).filter((id): id is string => !!id)).size;
   const scanLabel =
     reachability === "online"
       ? `Last scanned ${formatRelative(inventoryAt)}`
@@ -260,24 +234,22 @@ export function WorkspacePage() {
           </p>
         </div>
       ) : null}
+      <div className="settings-card">
+        <h2>Workspace</h2>
+        <div className="settings-row">
+          <div>
+            <strong>{workspace?.workspace?.displayLabel || "Approved workspace"}</strong>
+            <p className="muted-copy">{workspace?.workspace?.rootRef || "Root reference is published by the Mac worker."}</p>
+          </div>
+        </div>
+        <p className="muted-copy">The workspace root is configured on the Mac. This page does not change it.</p>
+      </div>
       <div className="summary-grid">
         <article className="card summary-card">
           <p className="summary-label">Local repositories</p>
           <p className="summary-value">{folders.length}</p>
           <p className="summary-meta">{scanLabel}</p>
         </article>
-        <article className="card summary-card">
-          <p className="summary-label">Active sessions</p>
-          <p className="summary-value">{activeSessions.length}</p>
-          <p className="summary-meta">
-            {projectCount === 0 ? "Workspace conversations only" : projectCount === 1 ? "Across 1 project" : `Across ${projectCount} projects`}
-          </p>
-        </article>
-        <Link to="/inbox" className="card summary-card summary-link">
-          <p className="summary-label">Needs attention</p>
-          <p className="summary-value">{attentionCount}</p>
-          <p className="summary-meta">Awaiting your response</p>
-        </Link>
       </div>
       <section className="workspace-section" aria-busy={inventoryRefreshing} aria-label="Repositories">
         <div className="section-head workspace-folders-head">
@@ -344,32 +316,6 @@ export function WorkspacePage() {
             </table>
           </div>
         ) : null}
-      </section>
-      <section className="workspace-section">
-        <div className="section-head">
-          <h2>Workspace conversations</h2>
-          <Link to="/conversation" className="btn-secondary">
-            <Plus aria-hidden="true" />
-            New conversation
-          </Link>
-        </div>
-        {overviewSessions.length === 0 ? <p>No workspace conversations yet.</p> : null}
-        <ul className="conversation-list">
-          {overviewSessions.map((session) => (
-            <li key={session.id}>
-              <Link to={`/conversation/${session.id}`} className="conversation-row">
-                <span className="conversation-icon" aria-hidden="true">
-                  <MessageSquare />
-                </span>
-                <span>
-                  <strong>{session.title}</strong>
-                  <span>{sessionStatusLabel(session, reachability, false)}</span>
-                </span>
-                <span className="conversation-when">{formatRelative(session.lastActivityAt)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
       </section>
     </section>
   );

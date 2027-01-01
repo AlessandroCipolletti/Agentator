@@ -43,6 +43,7 @@ import { ConversationHeader } from "./ConversationHeader";
 import { ConversationTranscript } from "./ConversationTranscript";
 import { PromptQueue } from "./PromptQueue";
 import { SessionDetails } from "./SessionDetails";
+import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import {
   draftKey,
   folderName,
@@ -574,7 +575,7 @@ export function SessionPage() {
       setPendingKey(null);
       setPendingClientId(null);
       if (!sessionId) {
-        navigate(`/conversation/${current.id}`);
+        navigate(`/sessions/${current.id}`);
       } else {
         await loadSession(current.id);
       }
@@ -591,7 +592,7 @@ export function SessionPage() {
           localStorage.removeItem(draftKey(current.id));
           setPendingKey(null);
           setPendingClientId(null);
-          if (!sessionId) navigate(`/conversation/${current.id}`);
+          if (!sessionId) navigate(`/sessions/${current.id}`);
           else await loadSession(current.id);
           setError(null);
           return;
@@ -607,7 +608,7 @@ export function SessionPage() {
             ? "Native transport attaches one file. Extra required attachments cannot be sent (attachment_unsupported)."
             : requestError(caught, "Send failed. Retry uses the same idempotency key"),
       );
-      if (!sessionId) navigate(`/conversation/${current.id}`);
+      if (!sessionId) navigate(`/sessions/${current.id}`);
     } finally {
       setSending(false);
     }
@@ -650,13 +651,13 @@ export function SessionPage() {
       localStorage.removeItem(draftKey(current.id));
       setPendingKey(null);
       setPendingClientId(null);
-      if (!sessionId) navigate(`/conversation/${current.id}`);
+      if (!sessionId) navigate(`/sessions/${current.id}`);
       else await loadSession(current.id);
       setError(null);
     } catch (caught) {
       const reason = (caught as Error & { reason?: string }).reason;
       setError(reason ? `Workflow start was rejected (${reason}).` : requestError(caught, "Workflow start failed. Retry uses the same idempotency key"));
-      if (!sessionId) navigate(`/conversation/${current.id}`);
+      if (!sessionId) navigate(`/sessions/${current.id}`);
     } finally {
       setSending(false);
     }
@@ -958,7 +959,7 @@ export function SessionPage() {
                 disabled={!canCreate}
                 onClick={() => {
                   void create().then((created) => {
-                    if (created) navigate(`/conversation/${created.id}`);
+                    if (created) navigate(`/sessions/${created.id}`);
                   });
                 }}
               >
@@ -997,7 +998,7 @@ export function SessionPage() {
             onRecordingChange={setRecording}
             onNeedSession={() => {
               void ensureSession().then((created) => {
-                if (created && !sessionId) navigate(`/conversation/${created.id}`);
+                if (created && !sessionId) navigate(`/sessions/${created.id}`);
               });
             }}
           />
@@ -1062,34 +1063,38 @@ export function SessionPage() {
         />
       ) : null}
       {detailsOpen && !session ? (
-        <aside className="session-details" aria-label="Conversation details">
-          <div className="session-details-head">
-            <h2>Conversation details</h2>
-            <button type="button" onClick={() => setDetailsOpen(false)}>
-              Close details
-            </button>
-          </div>
-          <p>
-            Worker status: <strong>{reachability}</strong>
-          </p>
-          <p>Worker: {reachability}</p>
-          {workspace?.worker?.lastHeartbeatAt ? <p>Last heartbeat: {workspace.worker.lastHeartbeatAt}</p> : <p>Last heartbeat: never</p>}
-          <label>
-            Title
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" />
-          </label>
-          <label>
-            Credential profile
-            <select value={profileAlias} onChange={(event) => setProfileAlias(event.target.value)}>
-              {(profiles.length > 0 ? profiles : [{ alias: "cached-login", maskedIdentifier: "cached Grok login" }]).map((profile) => (
-                <option key={profile.alias} value={profile.alias}>
-                  {profile.alias} · {profile.maskedIdentifier}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p>Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
-        </aside>
+        <SessionDetailsFrame subtitle="New session" onClose={() => setDetailsOpen(false)}>
+          <section className="session-details-section">
+            <h3>Session</h3>
+            <dl className="session-details-grid">
+              <div>
+                <dt>Worker status</dt>
+                <dd>
+                  <strong>{reachability}</strong>
+                </dd>
+              </div>
+              <div>
+                <dt>Last heartbeat</dt>
+                <dd>{workspace?.worker?.lastHeartbeatAt ?? "never"}</dd>
+              </div>
+            </dl>
+            <label>
+              Title
+              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" />
+            </label>
+            <label>
+              Credential profile
+              <select value={profileAlias} onChange={(event) => setProfileAlias(event.target.value)}>
+                {(profiles.length > 0 ? profiles : [{ alias: "cached-login", maskedIdentifier: "cached Grok login" }]).map((profile) => (
+                  <option key={profile.alias} value={profile.alias}>
+                    {profile.alias} · {profile.maskedIdentifier}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+          <p className="muted-copy">Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>
+        </SessionDetailsFrame>
       ) : null}
     </section>
   );
