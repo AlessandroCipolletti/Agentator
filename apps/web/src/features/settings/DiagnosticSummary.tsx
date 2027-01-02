@@ -98,7 +98,7 @@ export function DiagnosticSummary() {
         <p>Inventory revision: {typeof diagnostics.inventory?.revision === "number" ? diagnostics.inventory.revision : "missing"}</p>
         <p>Scope root: {typeof diagnostics.inventory?.rootRef === "string" ? diagnostics.inventory.rootRef : "missing"}</p>
         <p>Models: {diagnostics.models.length > 0 ? diagnostics.models.join(", ") : "none"}</p>
-        <p>Billing profiles: {diagnostics.billing.length}</p>
+        <p>API keys: {diagnostics.billing.length}</p>
         <p>Push configured: {diagnostics.push.vapidConfigured ? "yes" : "no"}. Phone delivery is not claimed.</p>
       </div>
     </section>

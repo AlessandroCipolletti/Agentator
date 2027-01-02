@@ -28,7 +28,7 @@ function breadcrumbFor(pathname: string, search: string): string {
   if (/^\/workflows\/[^/]+\/runs\//.test(pathname)) return "Workflows / Run details";
   if (/^\/workflows\/[^/]+$/.test(pathname)) return "Workflows / Editor";
   if (pathname === "/settings" || pathname === "/settings/worker") return "Settings / Local worker";
-  if (pathname === "/settings/credentials") return "Settings / Credentials & budgets";
+  if (pathname === "/settings/credentials") return "Settings / API keys";
   if (pathname === "/settings/notifications") return "Settings / Notifications";
   if (pathname === "/settings/security") return "Settings / Security";
   if (pathname === "/settings/storage") return "Settings / Storage & diagnostics";

@@ -43,8 +43,8 @@ function rowTitle(item: InboxItem): string {
   if (item.kind === "permission") return "Command approval";
   if (item.kind === "plan_review") return "Plan review";
   if (item.kind === "workflow_approval") return "Application approval";
-  if (item.kind === "blocked" && item.blockedReason === "quota_blocked") return "Credential quota reached";
-  if (item.kind === "blocked" && item.blockedReason === "rehydration_required") return "Rehydration required";
+  if (item.kind === "blocked" && item.blockedReason === "quota_blocked") return "All available keys are exhausted";
+  if (item.kind === "blocked" && item.blockedReason === "rehydration_required") return "All available keys are exhausted";
   if (item.kind === "blocked" && item.blockedReason === "worker offline") return "Worker offline";
   if (item.kind === "blocked" && item.blockedReason === "dirty_baseline") return "Dirty baseline";
   if (item.kind === "blocked" && item.blockedReason === "needs_recovery") return "Recovery needed";

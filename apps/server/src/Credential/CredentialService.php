@@ -153,6 +153,8 @@ final class CredentialService
      */
     public function publicList(?string $workerId, array $query): array
     {
+        $this->releaseExpiredThrottles($workerId);
+        $this->restoreDueAllowances($workerId);
         $limit = max(1, min(100, isset($query['limit']) ? (int) $query['limit'] : 50));
         $sql = 'SELECT * FROM credentials_metadata';
         $params = [];
@@ -226,9 +228,11 @@ final class CredentialService
             }
             $models = json_encode(array_values(array_unique($clean)), JSON_UNESCAPED_SLASHES);
         }
-        $allowFast = array_key_exists('allowFast', $input) ? (($input['allowFast'] ?? false) === true) : ((int) $row['allow_fast'] === 1);
-        $allowPaid = array_key_exists('allowPaidThirdParty', $input) ? (($input['allowPaidThirdParty'] ?? false) === true) : ((int) $row['allow_paid_third_party'] === 1);
-        if ($allowFast || $allowPaid) {
+        $wasFast = (int) $row['allow_fast'] === 1;
+        $wasPaid = (int) $row['allow_paid_third_party'] === 1;
+        $allowFast = array_key_exists('allowFast', $input) ? (($input['allowFast'] ?? false) === true) : $wasFast;
+        $allowPaid = array_key_exists('allowPaidThirdParty', $input) ? (($input['allowPaidThirdParty'] ?? false) === true) : $wasPaid;
+        if (($allowFast && !$wasFast) || ($allowPaid && !$wasPaid)) {
             if (($input['costWarningAccepted'] ?? false) !== true) {
                 throw new \InvalidArgumentException('cost_warning_required');
             }

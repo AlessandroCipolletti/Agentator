@@ -245,6 +245,23 @@ expect(($list->payload['data']['usage']['remainingQuotaStatus'] ?? '') === 'unkn
 expect(($list->payload['data']['setupMode'] ?? '') === 'cli', 'remote setup stays CLI-only');
 expect(is_array($list->payload['data']['allowances'] ?? null), 'GET /credentials returns allowance summary');
 expect(array_key_exists('unknownIdentityIsNotAFreshPool', $list->payload['data']['allowances'] ?? []), 'unknown identity is not invented as a fresh pool');
+$listedBuild = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($listedBuild), 'listed API key exists before restore-on-read');
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', blocked_reason = 'quota_exhausted', reset_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) WHERE id = :id")
+    ->execute(['id' => $listedBuild['id']]);
+$restoredList = $app->handle('GET', '/api/v1/credentials', [
+    'Cookie' => Cookies::NAME . '=' . $login['token'],
+    'Origin' => $origin,
+]);
+$restoredItems = is_array($restoredList->payload['data']['items'] ?? null) ? $restoredList->payload['data']['items'] : [];
+$restoredBuild = null;
+foreach ($restoredItems as $item) {
+    if (is_array($item) && ($item['alias'] ?? '') === 'build-user') {
+        $restoredBuild = $item;
+        break;
+    }
+}
+expect(is_array($restoredBuild) && ($restoredBuild['health'] ?? '') === 'ready', 'GET /credentials restores a key whose confirmed reset is due');
 
 $workerBrowser = $app->handle('GET', '/api/v1/credentials', [
     'X-Worker-Id' => $enrolled['installationId'],
@@ -291,6 +308,17 @@ $secretPatch = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '
     'apiKey' => 'should-not-be-accepted',
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($secretPatch->status === 400 && ($secretPatch->payload['error']['details']['reason'] ?? '') === 'secret_field', 'policy PATCH with a secret field is rejected');
+$priorityRow = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($priorityRow), 'API key exists before a Settings priority edit');
+$pdo->prepare('UPDATE credentials_metadata SET allow_fast = 1 WHERE id = :id')->execute(['id' => $priorityRow['id']]);
+$priorityOnlyHeaders = $policyHeaders;
+$priorityOnlyHeaders['Idempotency-Key'] = 'cred-policy-priority-' . substr($enrolled['id'], 0, 8);
+$priorityOnly = $app->handle('PATCH', '/api/v1/credentials/' . $priorityRow['id'] . '/policy', $priorityOnlyHeaders, json_encode([
+    'expectedRevision' => (int) $priorityRow['revision'],
+    'priority' => 15,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($priorityOnly->status === 200 && ($priorityOnly->payload['data']['priority'] ?? 0) === 15, 'Settings priority PATCH succeeds without resending Fast or paid flags');
+$pdo->prepare('UPDATE credentials_metadata SET allow_fast = 0 WHERE id = :id')->execute(['id' => $priorityRow['id']]);
 
 $projects = new ProjectService($pdo, $changes, $inventory);
 $sessions = new ConversationService($pdo, $changes, $projects, $inventory, $workers);

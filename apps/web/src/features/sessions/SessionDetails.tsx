@@ -2,7 +2,6 @@ import type { RefObject } from "react";
 import { Link } from "react-router-dom";
 import { SessionDetailsFrame } from "./SessionDetailsFrame";
 import type {
-  CredentialProfile,
   ProjectRecord,
   SessionRecord,
   WorkflowRunRecord,
@@ -14,7 +13,6 @@ import {
   cancelWorkflowRun,
   insertPausedWorkflowRun,
   pauseWorkflowRun,
-  rehydrateSession,
   resumeWorkflowRun,
 } from "../../api/client";
 import { formatDateTime } from "../../formatDate";
@@ -36,8 +34,6 @@ export function SessionDetails({
   workspace,
   reachability,
   title,
-  profiles,
-  canChangeProfile,
   canRebind,
   canArchive,
   running,
@@ -72,8 +68,6 @@ export function SessionDetails({
   workspace: WorkspaceData | null;
   reachability: string;
   title: string;
-  profiles: CredentialProfile[];
-  canChangeProfile: boolean;
   canRebind: boolean;
   canArchive: boolean;
   running: boolean;
@@ -153,10 +147,6 @@ export function SessionDetails({
               <dd>{session.mode === "plan" ? "plan" : "agent"}</dd>
             </div>
             <div>
-              <dt>Credential profile</dt>
-              <dd>{session.profileAlias ?? "cached-login"}</dd>
-            </div>
-            <div>
               <dt>Completed / queued</dt>
               <dd>
                 {lifecycle?.completed ?? 0} / {lifecycle?.queued ?? 0}
@@ -183,21 +173,6 @@ export function SessionDetails({
               <dd>{session.blockedReason ?? (reachability !== "online" ? "worker offline" : "none")}</dd>
             </div>
           </dl>
-          {canChangeProfile ? (
-            <label>
-              Change profile at this safe boundary
-              <select
-                value={session.profileAlias ?? "cached-login"}
-                onChange={(event) => onSave({ profileAlias: event.target.value })}
-              >
-                {(profiles.length > 0 ? profiles : [{ alias: session.profileAlias ?? "cached-login", maskedIdentifier: "registered" }]).map((profile) => (
-                  <option key={profile.alias} value={profile.alias}>
-                    {profile.alias}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
           {session.workflowCompleted ? <p>Completed workflow</p> : null}
         </section>
         <section className="session-details-section">
@@ -321,26 +296,8 @@ export function SessionDetails({
             {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
           </p>
         ) : null}
-        {session.rehydrationRequired ? (
-          <div>
-            <p>
-              Failover requires explicit rehydration onto {session.failoverAlias ?? "another authorized profile"}.
-              The previous native session is not assumed to be accessible. Context and cache are lost.
-              Queued jobs and the visible transcript are retained. Stale approvals are not replayed.
-              The replacement is reseeded with a bounded summary, plan refs, last completed turn, and the current queue.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                if (!session.failoverAlias) return;
-                void rehydrateSession(session.id, session.revision, session.failoverAlias)
-                  .then((updated) => onSession(updated))
-                  .catch(() => onError("Rehydration was rejected."));
-              }}
-            >
-              Rehydrate explicitly
-            </button>
-          </div>
+        {session.contextLoss ? (
+          <p>The native session was replaced after a key change. Hidden context and cached tokens from the previous key are not available. The visible transcript is retained.</p>
         ) : null}
         {session.state === "offline" || session.blockedReason === "worker_offline" ? (
           <p>The worker is offline. Queued jobs are retained. This is not a user pause or a quota pause.</p>
@@ -439,9 +396,7 @@ export function SessionDetails({
           {session.workflowRun.status === "paused_quota" ? (
             <p>
               Workflow is paused for quota. Queued jobs are retained.
-              {session.rehydrationRequired
-                ? " Explicit rehydration is required before this run can continue on another authorized profile."
-                : " Resume continues automatically when any key becomes available."}
+              Resume continues automatically when any key becomes available.
             </p>
           ) : null}
           {runDetail?.progress ? (

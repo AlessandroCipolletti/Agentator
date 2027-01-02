@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   decodeComposerSelection,
   type CapabilityCatalogue,
-  type CredentialProfile,
   type InteractionRecord,
   type ProjectRecord,
   type SessionRecord,
@@ -18,7 +17,6 @@ import {
   fetchAllInteractions,
   fetchAllMessages,
   fetchCapabilities,
-  fetchCredentials,
   fetchChanges,
   fetchConversation,
   fetchProject,
@@ -86,8 +84,6 @@ export function SessionPage() {
   const [workflowParams, setWorkflowParams] = useState<Record<string, string>>({});
   const [workflowDeferred, setWorkflowDeferred] = useState(false);
   const [catalogue, setCatalogue] = useState<CapabilityCatalogue | null>(null);
-  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
-  const [profileAlias, setProfileAlias] = useState("cached-login");
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -210,14 +206,6 @@ export function SessionPage() {
       void fetchCapabilities()
         .then((next) => {
           setCatalogue(next);
-        })
-        .catch(() => undefined);
-      void fetchCredentials()
-        .then((next) => {
-          setProfiles(next.items.filter((item) => item.enabled));
-          if (next.items.some((item) => item.alias === "cached-login" && item.enabled)) {
-            setProfileAlias((current) => current || "cached-login");
-          }
         })
         .catch(() => undefined);
       void fetchWorkflows("archive=active&saved=1")
@@ -393,7 +381,6 @@ export function SessionPage() {
 
   const snapshot = session?.scopeSnapshot;
   const running = session ? !["idle", "ready"].includes(session.state) : false;
-  const canChangeProfile = !!session && (["idle", "ready"].includes(session.state) || (session.state === "quota_blocked" && !session.rehydrationRequired));
   const reachability = workspace?.worker?.reachability ?? "offline";
   const canRebind = !!session && !running && session.archivedAt === null && reachability === "online";
   const canCreate =
@@ -445,8 +432,8 @@ export function SessionPage() {
     try {
       const created = await createSession(
         createProjectId
-          ? { projectId: createProjectId, title: resolvedTitle || undefined, firstPrompt: prompt || undefined, profileAlias }
-          : { title: resolvedTitle || "Global session", firstPrompt: prompt || undefined, profileAlias },
+          ? { projectId: createProjectId, title: resolvedTitle || undefined, firstPrompt: prompt || undefined }
+          : { title: resolvedTitle || "Global session", firstPrompt: prompt || undefined },
       );
       if (draft) localStorage.setItem(draftKey(created.id), draft);
       localStorage.removeItem(newDraftKey(createProjectId));
@@ -869,43 +856,33 @@ export function SessionPage() {
                 </div>
               </div>
             ) : null}
+            {session?.contextLoss ? (
+              <div className="notice" role="status">
+                <p>The native session was replaced after a key change. Hidden context and cached tokens from the previous key are not available. The visible transcript is retained.</p>
+              </div>
+            ) : null}
             {session?.state === "quota_blocked" ? (
               <div className="recovery-banner" role="status">
                 <p>
-                  All available API keys are exhausted.
-                  {session.rehydrationRequired
-                    ? " Explicit rehydration is required before another authorized profile can continue."
-                    : " The next prompt stays saved until a key becomes available."}
+                  All available API keys are exhausted. The next prompt stays saved until a key becomes available.
                   {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
                 </p>
                 <div className="row">
                   <Link to="/settings/credentials" className="btn-secondary">
-                    Manage credentials
+                    View API keys
                   </Link>
-                  {session.rehydrationRequired ? (
-                    <button type="button" onClick={() => setDetailsOpen(true)}>
-                      Rehydrate explicitly
-                    </button>
-                  ) : (
-                    <button type="button" onClick={() => void resumeCurrentSession()}>
-                      Retry
-                    </button>
-                  )}
+                  <button type="button" onClick={() => void resumeCurrentSession()}>
+                    Retry
+                  </button>
                 </div>
               </div>
             ) : null}
             {session?.state === "paused" ? (
               <div className="notice warn" role="status">
                 <p>The session is paused by the owner. Resume continues the retained queue.</p>
-                {session.rehydrationRequired ? (
-                  <button type="button" onClick={() => setDetailsOpen(true)}>
-                    Rehydrate explicitly
-                  </button>
-                ) : (
-                  <button type="button" onClick={() => void resumeCurrentSession()}>
-                    Resume
-                  </button>
-                )}
+                <button type="button" onClick={() => void resumeCurrentSession()}>
+                  Resume
+                </button>
               </div>
             ) : null}
             {session?.blockedReason === "dirty_baseline" ? (
@@ -974,16 +951,6 @@ export function SessionPage() {
                   placeholder="Optional title"
                 />
               </label>
-              <label>
-                Credential profile
-                <select value={profileAlias} onChange={(event) => setProfileAlias(event.target.value)}>
-                  {(profiles.length > 0 ? profiles : [{ alias: "cached-login", maskedIdentifier: "cached Grok login" }]).map((profile) => (
-                    <option key={profile.alias} value={profile.alias}>
-                      {profile.alias} · {profile.maskedIdentifier}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
           ) : null}
           <ConversationComposer
@@ -1027,8 +994,6 @@ export function SessionPage() {
           workspace={workspace}
           reachability={reachability}
           title={title}
-          profiles={profiles}
-          canChangeProfile={canChangeProfile}
           canRebind={canRebind}
           canArchive={canArchive}
           running={running}
@@ -1090,16 +1055,6 @@ export function SessionPage() {
                 }}
                 placeholder="Optional title"
               />
-            </label>
-            <label>
-              Credential profile
-              <select value={profileAlias} onChange={(event) => setProfileAlias(event.target.value)}>
-                {(profiles.length > 0 ? profiles : [{ alias: "cached-login", maskedIdentifier: "cached Grok login" }]).map((profile) => (
-                  <option key={profile.alias} value={profile.alias}>
-                    {profile.alias} · {profile.maskedIdentifier}
-                  </option>
-                ))}
-              </select>
             </label>
           </section>
           <p className="muted-copy">Native Grok turns use the local ACP adapter. Fixture runtime is test-only and is not production Grok proof.</p>

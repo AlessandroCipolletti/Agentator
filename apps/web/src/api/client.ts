@@ -286,7 +286,11 @@ export async function fetchConversation(id: string): Promise<SessionRecord> {
   return parseEnvelope(response, isSessionRecord);
 }
 
-export async function createSession(body: Record<string, unknown>): Promise<SessionRecord> {
+export async function createSession(body: {
+  projectId?: string;
+  title?: string;
+  firstPrompt?: string;
+}): Promise<SessionRecord> {
   return mutateJson("/api/v1/sessions", body, isSessionRecord);
 }
 
