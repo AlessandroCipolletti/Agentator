@@ -103,6 +103,33 @@ test("credentials add accepts a priority and list prints it without the secret",
     });
     assert.equal(extra.status, 1);
     assert.match(extra.stderr, /unexpected_argument/);
+    const dashed = spawnSync("node", ["dist/cli.js", "credentials-add", "--", "dash-key", "1"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${secret}\n`,
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(dashed.status, 0);
+    assert.match(dashed.stdout, /added alias dash-key/);
+    assert.match(dashed.stdout, /priority 1/);
+    const inference = spawnSync("node", ["dist/cli.js", "credentials-add", "--", "inference-key", "1"], {
+      cwd: root,
+      encoding: "utf8",
+      input: "xai-inference-key\n",
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(inference.status, 0);
+    assert.match(inference.stdout, /added alias inference-key/);
+    assert.equal(inference.stdout.includes("xai-inference-key"), false);
+    assert.equal(inference.stderr.includes("xai-inference-key"), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

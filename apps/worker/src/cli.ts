@@ -16,22 +16,28 @@ function agentDataDir(): string {
   return dir;
 }
 
+function credentialArgs(): string[] {
+  const args = process.argv.slice(3);
+  return args[0] === "--" ? args.slice(1) : args;
+}
+
 if (command === "credentials-add" || command === "credentials-replace") {
-  const alias = process.argv[3] ?? "";
+  const args = credentialArgs();
+  const alias = args[0] ?? "";
   try {
     if (alias === "") {
       throw new Error("invalid_alias");
     }
-    if (command === "credentials-add" && process.argv.length > 5) {
+    if (command === "credentials-add" && args.length > 2) {
       throw new Error("unexpected_argument");
     }
-    if (command === "credentials-replace" && process.argv.length > 4) {
+    if (command === "credentials-replace" && args.length > 1) {
       throw new Error("unexpected_argument");
     }
-    const priority = command === "credentials-add" && process.argv[4] !== undefined
-      ? parsePriority(process.argv[4])
+    const priority = command === "credentials-add" && args[1] !== undefined
+      ? parsePriority(args[1])
       : undefined;
-    const secret = await readHiddenSecret("Grok Build user API key: ");
+    const secret = await readHiddenSecret("Grok API key (Cmd+V, then Enter): ");
     const profile = command === "credentials-add"
       ? addUserApiKey(agentDataDir(), alias, secret, process.env, priority)
       : replaceUserApiKey(agentDataDir(), alias, secret);
@@ -49,6 +55,9 @@ if (command === "credentials-add" || command === "credentials-replace") {
 
 if (command === "credentials-list") {
   try {
+    if (credentialArgs().length > 0) {
+      throw new Error("unexpected_argument");
+    }
     for (const profile of listAliases(agentDataDir())) {
       console.log([
         profile.alias,
@@ -68,8 +77,12 @@ if (command === "credentials-list") {
 }
 
 if (command === "credentials-remove") {
-  const alias = process.argv[3] ?? "";
+  const args = credentialArgs();
+  const alias = args[0] ?? "";
   try {
+    if (args.length > 1) {
+      throw new Error("unexpected_argument");
+    }
     removeProfile(agentDataDir(), alias);
     console.log(`removed alias ${alias}`);
     process.exit(0);

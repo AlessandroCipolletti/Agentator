@@ -83,7 +83,7 @@ The redesign mockups are desktop-only. Agent sessions do not run browser click-t
 | Restart | Stop, then `pnpm worker:start` |
 | Enroll | `pnpm worker:enroll` |
 | Revoke | `pnpm worker:revoke -- --id=<installation-id>` |
-| Add credential | `pnpm credentials:add -- <alias>` |
+| Add credential | `pnpm credentials:add -- <alias> [priority]` |
 | List credentials | `pnpm credentials:list` |
 | Replace credential | `pnpm credentials:replace -- <alias>` |
 | Remove credential | `pnpm credentials:remove -- <alias>` |
@@ -96,8 +96,8 @@ The worker connects outbound only. Restart it manually after sleep, crash, or Ct
 
 - Enroll once. The secret is printed once.
 - Store the worker secret in a private `file:` path or macOS `keychain:` reference.
-- Add Grok Build user keys only through the local CLI. Settings never accepts a raw key.
-- Keys starting with `xai-` are rejected as inference keys.
+- Add Grok API keys from console.x.ai only through the local CLI. Settings never accepts a raw key.
+- Keys starting with `xai-` are accepted. A selected key is injected as `XAI_API_KEY`, and cached Mac login is not used for that process.
 - Host `CURSOR_API_KEY`, `XAI_API_KEY`, and `GROK_BUILD_API_KEY` are not inherited by the agent process.
 
 ## PWA and push

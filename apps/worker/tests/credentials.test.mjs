@@ -25,7 +25,7 @@ function writeFakeGrok(dir) {
   const grok = join(binDir, "grok");
   writeFileSync(grok, `#!/usr/bin/env node
 const args = process.argv.slice(2);
-const key = process.env.CURSOR_API_KEY || "";
+const key = process.env.XAI_API_KEY || "";
 if (args[0] === "whoami") {
   const userId = key ? "user-" + key.slice(-4) : "cached-user";
   process.stdout.write(JSON.stringify({ isAuthenticated: true, userInfo: { userId } }));
@@ -85,11 +85,12 @@ test("file secret store round-trips without writing the secret into profiles.jso
   }
 });
 
-test("inference keys are rejected and disabled profiles fail closed", () => {
+test("xAI API keys are accepted and disabled profiles fail closed", () => {
   const dir = tempDir();
   const env = { AGENTATOR_CREDENTIAL_STORE: "file" };
   try {
-    assert.throws(() => addUserApiKey(dir, "bad", "xai-inference-key", env), /inference_key_rejected/);
+    addUserApiKey(dir, "xai-user", "xai-inference-key", env);
+    assert.equal(listAliases(dir).some((item) => item.alias === "xai-user"), true);
     addUserApiKey(dir, "build-user", "gb_test_user_key_9f2a", env);
     const profiles = JSON.parse(readFileSync(join(dir, "profiles.json"), "utf8"));
     profiles.profiles = profiles.profiles.map((item) => item.alias === "cached-login" ? { ...item, enabled: false, health: "disabled" } : item);
@@ -165,8 +166,10 @@ test("inherited env does not leak host secrets and profile injection stays proce
   assert.equal(clean.CURSOR_API_KEY, undefined);
   assert.equal(clean.XAI_API_KEY, undefined);
   const injected = injectProfileCredential(clean, "profile-only-secret");
-  assert.equal(injected.CURSOR_API_KEY, "profile-only-secret");
-  assert.equal(injected.XAI_API_KEY, undefined);
+  assert.equal(injected.XAI_API_KEY, "profile-only-secret");
+  assert.equal(injected.CURSOR_API_KEY, undefined);
+  assert.equal(typeof injected.GROK_AUTH_PATH, "string");
+  assert.equal(injected.GROK_AUTH_PATH.includes("agentator-no-cached-login.json"), true);
   assert.equal(envContainsSecrets(clean, ["host-cursor-secret", "xai-secret", "build-secret"]), false);
 });
 
@@ -563,7 +566,11 @@ test("pnpm credentials CLI uses hidden input and never echoes the secret", () =>
     assert.match(listed.stdout, /cli-user/);
     assert.match(listed.stdout, /\t1\t/);
     const source = readFileSync(resolve(root, "src/cli.ts"), "utf8");
+    const hidden = readFileSync(resolve(root, "src/credentials/hidden.ts"), "utf8");
     assert.match(source, /readHiddenSecret/);
+    assert.match(source, /Cmd\+V/);
+    assert.match(hidden, /\\u001b\[200~/);
+    assert.match(hidden, /ENABLE_BRACKETED_PASTE/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { existsSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import { AUTH_IDENTITY_REF } from "../provider/types.js";
 
 const ALLOWED_ENV = [
@@ -45,10 +46,14 @@ export function authorizedCredentialRef(value = AUTH_IDENTITY_REF): CredentialRe
   if (value === AUTH_IDENTITY_REF) {
     return { kind: "cached-grok-login", identityRef: AUTH_IDENTITY_REF };
   }
-  if (value.startsWith("xai") || !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(value)) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(value)) {
     throw new Error("unsupported_credential_ref");
   }
   return { kind: "user-api-key", identityRef: value };
+}
+
+function isolatedAuthPath(): string {
+  return join(tmpdir(), "agentator-no-cached-login.json");
 }
 
 export function injectProfileCredential(env: NodeJS.ProcessEnv, secret: string | null): NodeJS.ProcessEnv {
@@ -56,8 +61,16 @@ export function injectProfileCredential(env: NodeJS.ProcessEnv, secret: string |
   delete clean.CURSOR_API_KEY;
   delete clean.XAI_API_KEY;
   delete clean.GROK_BUILD_API_KEY;
+  delete clean.GROK_AUTH_PATH;
   if (secret) {
-    clean.CURSOR_API_KEY = secret;
+    const authPath = isolatedAuthPath();
+    try {
+      unlinkSync(authPath);
+    } catch {
+      // The isolated auth file must stay absent so cached login cannot win.
+    }
+    clean.XAI_API_KEY = secret;
+    clean.GROK_AUTH_PATH = authPath;
   }
   return clean;
 }

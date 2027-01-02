@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { profileAllowsModel, VERIFIED_MODELS } from "../provider/catalogue.js";
-import { aliasValid, looksLikeInferenceKey, maskCachedLogin, maskSecret } from "./mask.js";
+import { aliasValid, maskCachedLogin, maskSecret } from "./mask.js";
 import { deleteSecret, readSecret, secretStoreKind, writeSecret } from "./secret-store.js";
 
 export type CredentialMethod = "cached_login" | "user_api_key";
@@ -183,9 +183,6 @@ export function addUserApiKey(
   if (secret.trim() === "") {
     throw new Error("missing_secret");
   }
-  if (looksLikeInferenceKey(secret)) {
-    throw new Error("inference_key_rejected");
-  }
   const profiles = loadProfiles(agentDataDir);
   if (profiles.some((item) => item.alias === alias)) {
     throw new Error("alias_exists");
@@ -201,8 +198,8 @@ export function addUserApiKey(
 }
 
 export function replaceUserApiKey(agentDataDir: string, alias: string, secret: string, env: NodeJS.ProcessEnv = process.env): LocalProfile {
-  if (looksLikeInferenceKey(secret)) {
-    throw new Error("inference_key_rejected");
+  if (secret.trim() === "") {
+    throw new Error("missing_secret");
   }
   const profiles = loadProfiles(agentDataDir);
   const profile = profiles.find((item) => item.alias === alias);

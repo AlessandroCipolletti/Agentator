@@ -60,8 +60,10 @@ test("sanitized env injects only the cached login reference", () => {
   assert.equal(clean.WORKER_SECRET_REF, undefined);
   assert.equal(envContainsSecrets(clean, ["xai-secret", "gh-secret", "db-secret"]), false);
   assert.equal(authorizedCredentialRef().identityRef, "cached-grok-login");
-  assert.equal(injectProfileCredential(clean, "profile-secret").CURSOR_API_KEY, "profile-secret");
-  assert.throws(() => authorizedCredentialRef("xai-inference"), /unsupported_credential_ref/);
+  assert.equal(injectProfileCredential(clean, "profile-secret").XAI_API_KEY, "profile-secret");
+  assert.equal(injectProfileCredential(clean, "profile-secret").CURSOR_API_KEY, undefined);
+  assert.equal(authorizedCredentialRef("xai-user").identityRef, "xai-user");
+  assert.throws(() => authorizedCredentialRef("NOT VALID"), /unsupported_credential_ref/);
   assert.throws(() => resolveGrokExecutable({ GROK_BIN: "/tmp/not-grok", HOME: "/Users/owner" }), /untrusted_executable/);
 });
 
