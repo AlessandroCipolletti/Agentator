@@ -345,10 +345,12 @@ export function markProfileHealth(
       return;
     }
   }
+  const wasExhausted = profile.health === "exhausted";
   profile.health = health;
   profile.blockedReason = blockedReason;
   profile.lastCheckAt = now;
   if (resetAt) profile.resetAt = resetAt;
+  if (health === "ready" && wasExhausted) profile.resetAt = null;
   if (health === "throttled") profile.throttleUntil = throttleUntil;
   if (health !== "throttled") profile.throttleUntil = null;
   if (health === "exhausted" && profile.allowanceKnown && profile.accountAllowanceRef) {
@@ -359,6 +361,17 @@ export function markProfileHealth(
         sibling.blockedReason = "shared_pool_exhausted";
         sibling.lastCheckAt = now;
         if (resetAt) sibling.resetAt = resetAt;
+      }
+    }
+  }
+  if (health === "ready" && wasExhausted && profile.allowanceKnown && profile.accountAllowanceRef) {
+    for (const sibling of profiles) {
+      if (sibling.alias === alias) continue;
+      if (sibling.allowanceKnown && sibling.accountAllowanceRef === profile.accountAllowanceRef && sibling.health === "exhausted") {
+        sibling.health = "ready";
+        sibling.blockedReason = null;
+        sibling.resetAt = null;
+        sibling.lastCheckAt = now;
       }
     }
   }

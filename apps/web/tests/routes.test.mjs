@@ -519,6 +519,7 @@ test("settings subpages keep current extras and omit mockup-only controls", asyn
   assert.equal(limits.includes("Workspace memory"), false);
   assert.equal(limits.includes("Conversation history export"), false);
   assert.match(diagnostics, /Phone delivery is not claimed/);
+  assert.match(diagnostics, /item\.method === "user_api_key"/);
   assert.match(errors, /error-page/);
   assert.match(css, /settings-subnav/);
   assert.match(css, /min-height:\s*var\(--tap\)/);

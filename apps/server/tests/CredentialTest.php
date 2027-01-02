@@ -150,6 +150,25 @@ expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user'
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') !== 'cached-login', 'cached login is not selected while an API key exists');
 $credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted');
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'an exhausted higher-priority key yields the next available API key');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 1,
+        'resetAt' => '2027-01-08T10:00:00+00:00',
+    ]],
+]);
+$stillExhausted = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($stillExhausted) && (string) $stillExhausted['health'] === 'exhausted', 'worker republish cannot undo exhaustion before a confirmed reset');
+$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND health = 'exhausted'")
+    ->execute(['worker_id' => $workerId]);
 $credentials->markHealth($workerId, 'unknown-pool', 'exhausted', 'quota_exhausted');
 $sharedBlocked = false;
 try {
@@ -158,6 +177,8 @@ try {
     $sharedBlocked = $error->getMessage() === 'profile_unavailable';
 }
 expect($sharedBlocked, 'when every API key is unavailable dispatch fails closed without using cached login');
+$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND health = 'exhausted'")
+    ->execute(['worker_id' => $workerId]);
 $credentials->publishStatus($workerId, [
     'profiles' => [
         [
@@ -283,15 +304,11 @@ $policyHeaders = $headers;
 $policyHeaders['Idempotency-Key'] = 'cred-policy-' . substr($enrolled['id'], 0, 8);
 $patched = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $policyHeaders, json_encode([
     'expectedRevision' => (int) $profile['revision'],
-    'enabled' => true,
-    'permittedModels' => ['grok-4.7'],
     'priority' => 20,
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($patched->status === 200 && ($patched->payload['data']['priority'] ?? 0) === 20, 'policy PATCH updates non-secret profile metadata');
 $replay = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $policyHeaders, json_encode([
     'expectedRevision' => (int) $profile['revision'],
-    'enabled' => true,
-    'permittedModels' => ['grok-4.7'],
     'priority' => 20,
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($replay->status === 200 && ($replay->payload['data']['revision'] ?? null) === ($patched->payload['data']['revision'] ?? null), 'policy PATCH Idempotency-Key replay returns the same revision');
@@ -299,7 +316,7 @@ $conflictHeaders = $policyHeaders;
 $conflictHeaders['Idempotency-Key'] = 'cred-policy-conflict-' . substr($enrolled['id'], 0, 8);
 $conflict = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $conflictHeaders, json_encode([
     'expectedRevision' => (int) $profile['revision'],
-    'enabled' => false,
+    'priority' => 21,
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($conflict->status === 409, 'policy PATCH revision conflict returns 409');
 $secretPatchHeaders = $policyHeaders;
@@ -309,6 +326,14 @@ $secretPatch = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '
     'apiKey' => 'should-not-be-accepted',
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($secretPatch->status === 400 && ($secretPatch->payload['error']['details']['reason'] ?? '') === 'secret_field', 'policy PATCH with a secret field is rejected');
+$policyOnlyHeaders = $policyHeaders;
+$policyOnlyHeaders['Idempotency-Key'] = 'cred-policy-only-' . substr($enrolled['id'], 0, 8);
+$policyOnly = $app->handle('PATCH', '/api/v1/credentials/' . $profile['id'] . '/policy', $policyOnlyHeaders, json_encode([
+    'expectedRevision' => (int) ($patched->payload['data']['revision'] ?? 0),
+    'enabled' => false,
+    'priority' => 20,
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($policyOnly->status === 400 && ($policyOnly->payload['error']['details']['reason'] ?? '') === 'priority_only', 'policy PATCH accepts only a priority change');
 $priorityRow = $credentials->findByAlias($workerId, 'build-user');
 expect(is_array($priorityRow), 'API key exists before a Settings priority edit');
 $pdo->prepare('UPDATE credentials_metadata SET allow_fast = 1 WHERE id = :id')->execute(['id' => $priorityRow['id']]);
@@ -378,17 +403,9 @@ try {
 }
 expect($sendModelBlocked, 'send fails closed when the selected key does not permit the model');
 $buildUser = $credentials->findByAlias($workerId, 'build-user');
-$credentials->patchPolicy((string) $buildUser['id'], [
-    'expectedRevision' => (int) $buildUser['revision'],
-    'enabled' => false,
-]);
+$pdo->prepare("UPDATE credentials_metadata SET enabled = 0, health = 'disabled' WHERE id = :id")->execute(['id' => $buildUser['id']]);
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'a disabled higher-priority key yields the next available API key');
-$buildUser = $credentials->findByAlias($workerId, 'build-user');
-$credentials->patchPolicy((string) $buildUser['id'], [
-    'expectedRevision' => (int) $buildUser['revision'],
-    'enabled' => true,
-    'priority' => 1,
-]);
+$pdo->prepare("UPDATE credentials_metadata SET enabled = 1, health = 'ready', priority = 1 WHERE id = :id")->execute(['id' => $buildUser['id']]);
 $credentials->publishStatus($workerId, [
     'profiles' => [[
         'alias' => 'share-b',
@@ -407,6 +424,8 @@ $credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted'
 $shareB = $credentials->findByAlias($workerId, 'share-b');
 expect(is_array($shareB) && (string) $shareB['health'] === 'exhausted', 'shared-pool exhaustion marks the sibling API key exhausted');
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'shared-pool exhausted keys are both unavailable');
+$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND health = 'exhausted'")
+    ->execute(['worker_id' => $workerId]);
 $credentials->publishStatus($workerId, [
     'profiles' => [
         [
@@ -600,9 +619,11 @@ $credentials->publishStatus($workerId, [
         'priority' => 2,
     ]],
 ]);
-$republishedPriority = $credentials->findByAlias($workerId, 'build-user');
-expect(is_array($republishedPriority) && (int) $republishedPriority['priority'] === 9, 'worker republish updates the stored API key priority');
-expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'share-b', 'dispatch follows a republished lower priority number');
+$settingsPriority = $credentials->findByAlias($workerId, 'build-user');
+$credentials->patchPolicy((string) $settingsPriority['id'], [
+    'expectedRevision' => (int) $settingsPriority['revision'],
+    'priority' => 9,
+]);
 $credentials->publishStatus($workerId, [
     'profiles' => [[
         'alias' => 'build-user',
@@ -616,6 +637,14 @@ $credentials->publishStatus($workerId, [
         'remainingQuotaStatus' => 'unknown',
         'priority' => 1,
     ]],
+]);
+$republishedPriority = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($republishedPriority) && (int) $republishedPriority['priority'] === 9, 'worker republish keeps the Settings priority');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'share-b', 'dispatch follows the Settings priority order');
+$settingsPriority = $credentials->findByAlias($workerId, 'build-user');
+$credentials->patchPolicy((string) $settingsPriority['id'], [
+    'expectedRevision' => (int) $settingsPriority['revision'],
+    'priority' => 1,
 ]);
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'a restored higher priority number is selected again');
 
@@ -641,6 +670,8 @@ $credentials->publishStatus($workerId, [
 ]);
 
 $credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted');
+$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND alias = 'build-user'")
+    ->execute(['worker_id' => $workerId]);
 $credentials->publishStatus($workerId, [
     'profiles' => [
         [
@@ -669,6 +700,8 @@ $credentials->publishStatus($workerId, [
 ]);
 expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'tie-a', 'equal priorities break the tie by alias order');
 $pdo->prepare("DELETE FROM credentials_metadata WHERE worker_id = :worker_id AND alias IN ('tie-a', 'tie-b')")
+    ->execute(['worker_id' => $workerId]);
+$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND alias = 'build-user'")
     ->execute(['worker_id' => $workerId]);
 $credentials->publishStatus($workerId, [
     'profiles' => [
@@ -855,10 +888,7 @@ $credentials->patchBudget([
 $disabled = $credentials->findByAlias($workerId, 'unknown-pool');
 $ownerDisabled = $credentials->findByAlias($workerId, 'build-user');
 expect(is_array($ownerDisabled), 'build-user remains registered before disable');
-$credentials->patchPolicy((string) $ownerDisabled['id'], [
-    'expectedRevision' => (int) $ownerDisabled['revision'],
-    'enabled' => false,
-]);
+$pdo->prepare("UPDATE credentials_metadata SET enabled = 0, health = 'disabled' WHERE id = :id")->execute(['id' => $ownerDisabled['id']]);
 $credentials->publishStatus($workerId, [
     'profiles' => [[
         'alias' => 'build-user',

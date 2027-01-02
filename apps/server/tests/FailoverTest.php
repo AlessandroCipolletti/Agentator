@@ -149,17 +149,6 @@ $credentials->publishStatus($workerId, [
 $poolA = $credentials->findByAlias($workerId, 'pool-a');
 $poolB = $credentials->findByAlias($workerId, 'pool-b');
 expect(is_array($poolA) && is_array($poolB), 'failover profiles are registered');
-$credentials->patchPolicy((string) $poolA['id'], [
-    'expectedRevision' => (int) $poolA['revision'],
-    'permitFailover' => true,
-    'policyGroup' => 'permitted',
-]);
-$poolB = $credentials->findByAlias($workerId, 'pool-b');
-$credentials->patchPolicy((string) $poolB['id'], [
-    'expectedRevision' => (int) $poolB['revision'],
-    'permitFailover' => true,
-    'policyGroup' => 'permitted',
-]);
 $aggregationBlocked = false;
 try {
     $freshA = $credentials->findByAlias($workerId, 'pool-a');
@@ -451,10 +440,24 @@ for ($i = 0; $i < 8; $i++) {
     }
 }
 expect(is_array($claimedResetBack) && (($claimedResetBack['payload']['profileAlias'] ?? '') === 'pool-a'), 'key 1 reset returns traffic to key 1 while key 2 is still ready');
-$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE id = :id")
-    ->execute(['id' => $claimedResetBack['id']]);
-$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE id = :id")
-    ->execute(['id' => $claimedResetBack['payload']['turnId'] ?? '']);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias = 'pool-a'")
+    ->execute(['worker_id' => $workerId]);
+$successEvent = [
+    'eventId' => 'fail-success-restore-' . $suffix,
+    'commandId' => $claimedResetBack['id'],
+    'fencingGeneration' => $claimedResetBack['fencingGeneration'],
+    'attempt' => $claimedResetBack['attempt'],
+    'status' => 'succeeded',
+    'result' => [
+        'text' => 'key succeeded again',
+        'terminal' => 'succeeded',
+        'retryable' => false,
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $successEvent);
+$turns->applyAcceptedEvent((string) $claimedResetBack['id'], $successEvent);
+$restoredBySuccess = $credentials->findByAlias($workerId, 'pool-a');
+expect(is_array($restoredBySuccess) && (string) $restoredBySuccess['health'] === 'ready', 'a successful turn restores an exhausted key whose reset time is unknown');
 $pdo->prepare("UPDATE sessions SET state = 'idle' WHERE id = :id")->execute(['id' => $session['id']]);
 
 $credentials->publishStatus($workerId, [
@@ -880,17 +883,6 @@ $credentials->publishStatus($workerId, [
         'remainingQuotaStatus' => 'unknown',
     ]],
 ]);
-$poolC = $credentials->findByAlias($workerId, 'pool-c');
-$credentials->patchPolicy((string) $poolC['id'], [
-    'expectedRevision' => (int) $poolC['revision'],
-    'permitFailover' => true,
-    'policyGroup' => 'permitted',
-]);
-$poolB = $credentials->findByAlias($workerId, 'pool-b');
-$credentials->patchPolicy((string) $poolB['id'], [
-    'expectedRevision' => (int) $poolB['revision'],
-    'permitFailover' => false,
-]);
 $mismatch = $sessions->create($workspaceId, $workerId, ['title' => 'Mismatch ' . $suffix, 'profileAlias' => 'pool-a']);
 $turns->send($mismatch, [
     'text' => 'FIXTURE_QUOTA',
@@ -1007,12 +999,8 @@ $credentials->publishStatus($workerId, [
         'remainingQuotaStatus' => 'unknown',
     ]],
 ]);
-$poolB = $credentials->findByAlias($workerId, 'pool-b');
-$credentials->patchPolicy((string) $poolB['id'], [
-    'expectedRevision' => (int) $poolB['revision'],
-    'retryOnConfirmedReset' => false,
-    'permitFailover' => true,
-]);
+$pdo->prepare("UPDATE credentials_metadata SET retry_on_confirmed_reset = 0 WHERE worker_id = :worker_id AND alias = 'pool-b'")
+    ->execute(['worker_id' => $workerId]);
 $pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias <> 'pool-b' AND credential_method = 'user_api_key'")
     ->execute(['worker_id' => $workerId]);
 $resetOff = $sessions->create($workspaceId, $workerId, ['title' => 'Reset off ' . $suffix, 'profileAlias' => 'pool-b']);
@@ -1127,15 +1115,9 @@ expect(is_array($storedReset) && (string) $storedReset['health'] === 'exhausted'
 expect(($resetStore['state'] ?? '') === 'quota_blocked', 'a future confirmed reset keeps the session paused until that time');
 
 $resumeBlocked = false;
-$poolB = $credentials->findByAlias($workerId, 'pool-b');
-$credentials->patchPolicy((string) $poolB['id'], [
-    'expectedRevision' => (int) $poolB['revision'],
-    'retryOnConfirmedReset' => false,
-]);
-$pdo->prepare("UPDATE credentials_metadata SET reset_at = NULL WHERE worker_id = :worker_id AND alias = 'pool-b'")
+$pdo->prepare("UPDATE credentials_metadata SET retry_on_confirmed_reset = 0, health = 'exhausted', reset_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE worker_id = :worker_id AND credential_method = 'user_api_key'")
     ->execute(['worker_id' => $workerId]);
 $noResume = $sessions->create($workspaceId, $workerId, ['title' => 'Resume blocked ' . $suffix, 'profileAlias' => 'pool-b']);
-$credentials->markHealth($workerId, 'pool-b', 'exhausted', 'quota_exhausted');
 $pdo->prepare("UPDATE sessions SET state = 'quota_blocked' WHERE id = :id")->execute(['id' => $noResume['id']]);
 $noResume = $sessions->get($noResume['id']) ?? $noResume;
 try {
@@ -1143,7 +1125,18 @@ try {
 } catch (InvalidArgumentException $error) {
     $resumeBlocked = $error->getMessage() === 'profile_unavailable';
 }
-expect($resumeBlocked, 'owner resume stays fail-closed while the allowance is still exhausted');
+expect($resumeBlocked, 'owner resume stays fail-closed while a confirmed reset is still in the future');
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
+$unknownRetry = $sessions->create($workspaceId, $workerId, ['title' => 'Unknown reset retry ' . $suffix, 'profileAlias' => 'pool-b']);
+$pdo->prepare("UPDATE sessions SET state = 'quota_blocked' WHERE id = :id")->execute(['id' => $unknownRetry['id']]);
+$unknownRetry = $sessions->get($unknownRetry['id']) ?? $unknownRetry;
+$retried = $turns->resume($unknownRetry);
+$retriedKey = $credentials->findByAlias($workerId, 'pool-a');
+expect(($retried['state'] ?? '') !== 'quota_blocked', 'owner retry can resume when exhaustion has no confirmed reset');
+expect(is_array($retriedKey) && (string) $retriedKey['health'] === 'ready', 'owner retry restores an exhausted key whose reset time is unknown');
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias <> 'pool-b' AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
 
 $credentials->publishStatus($workerId, [
     'profiles' => [[

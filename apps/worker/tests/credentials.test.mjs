@@ -33,16 +33,18 @@ if (args[0] === "whoami") {
 }
 if (args[0] === "usage") {
   if (key.includes("failusage")) process.exit(1);
-  const resetsAt = key.endsWith("1111")
-    ? "2027-01-08T10:00:00.000Z"
-    : key.endsWith("2222")
-      ? "2027-01-15T10:00:00.000Z"
-      : "2027-01-03T10:00:00.000Z";
+  const resetsAt = key.includes("noreset")
+    ? undefined
+    : key.endsWith("1111")
+      ? "2027-01-08T10:00:00.000Z"
+      : key.endsWith("2222")
+        ? "2027-01-15T10:00:00.000Z"
+        : "2027-01-03T10:00:00.000Z";
   process.stdout.write(JSON.stringify({
     plan: "test",
     period: "weekly",
     usedPercent: 10,
-    resetsAt,
+    ...(resetsAt ? { resetsAt } : {}),
     payAsYouGo: { mode: "off", usedCents: 0 },
   }));
   process.exit(0);
@@ -265,6 +267,23 @@ test("a failed per-key usage probe does not copy another key reset time", () => 
   }
 });
 
+test("a successful usage probe without a reset time keeps the previous confirmed reset", () => {
+  const dir = tempDir();
+  try {
+    const grok = writeFakeGrok(dir);
+    const env = probeEnv(dir, grok);
+    addUserApiKey(dir, "key-keep", "gb_noreset_key_4444", env, 1);
+    const profiles = loadProfiles(dir);
+    const profile = profiles.find((item) => item.alias === "key-keep");
+    profile.resetAt = "2027-01-20T10:00:00.000Z";
+    writeFileSync(join(dir, "profiles.json"), `${JSON.stringify({ profiles }, null, 2)}\n`);
+    const payload = publishPayload(dir, env);
+    assert.equal(payload.profiles.find((item) => item.alias === "key-keep")?.resetAt, "2027-01-20T10:00:00.000Z");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("refresh keeps an exhausted key exhausted until its confirmed reset", () => {
   const dir = tempDir();
   try {
@@ -388,6 +407,10 @@ test("shared-pool exhaustion marks sibling aliases and throttle does not rotate"
     assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7" }), /profile_unavailable/);
     markProfileHealth(dir, "cached-login", "throttled", "rate_throttle", null, new Date(Date.now() - 1000).toISOString());
     assert.equal(loadProfiles(dir).find((item) => item.alias === "cached-login")?.health, "ready");
+    markProfileHealth(dir, "pool-a", "ready", null);
+    const restored = loadProfiles(dir);
+    assert.equal(restored.find((item) => item.alias === "pool-a")?.health, "ready");
+    assert.equal(restored.find((item) => item.alias === "pool-b")?.health, "ready");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

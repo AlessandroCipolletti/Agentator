@@ -74,9 +74,6 @@ function applyPlanUsage(profile: RefreshedProfile, plan: PlanUsage): void {
     profile.resetAt = nextReset;
     return;
   }
-  if (plan.resetAt === null) {
-    profile.resetAt = null;
-  }
 }
 
 function applyCheckedHealth(

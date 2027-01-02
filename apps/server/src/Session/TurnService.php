@@ -593,6 +593,8 @@ final class TurnService
                 $credentials->handleAuthFailure((string) $sessionRow['worker_id'], $alias);
             } elseif ($classified['class'] === 'billing_disabled' && is_array($sessionRow)) {
                 $credentials->handleBillingDisabled((string) $sessionRow['worker_id'], $alias);
+            } elseif ($turnStatus === 'succeeded' && is_array($sessionRow)) {
+                $credentials->restoreAllowanceAfterSuccess((string) $sessionRow['worker_id'], $alias);
             }
             if ($this->shouldPauseForGit($error, $result['gitSummary'] ?? null)) {
                 $pause = $this->pdo->prepare(

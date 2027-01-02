@@ -61,6 +61,7 @@ final class DiagnosticsService
             }
             $billingItems[] = [
                 'alias' => $item['alias'] ?? null,
+                'method' => $item['method'] ?? null,
                 'health' => $item['health'] ?? 'unknown',
                 'remainingQuotaStatus' => $item['remainingQuotaStatus'] ?? 'unknown',
             ];

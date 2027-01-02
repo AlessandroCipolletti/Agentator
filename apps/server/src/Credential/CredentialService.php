@@ -214,64 +214,30 @@ final class CredentialService
         if ((int) $input['expectedRevision'] !== (int) $row['revision']) {
             throw new \RuntimeException('conflict');
         }
-        $enabled = array_key_exists('enabled', $input) ? (($input['enabled'] ?? false) === true) : ((int) $row['enabled'] === 1);
-        $models = $row['permitted_models_json'];
-        if (isset($input['permittedModels']) && is_array($input['permittedModels'])) {
-            $clean = [];
-            foreach ($input['permittedModels'] as $model) {
-                if (is_string($model) && in_array($model, CapabilityCatalogue::MODELS, true)) {
-                    $clean[] = $model;
-                }
-            }
-            if ($clean === []) {
-                throw new \InvalidArgumentException('invalid_models');
-            }
-            $models = json_encode(array_values(array_unique($clean)), JSON_UNESCAPED_SLASHES);
-        }
-        $wasFast = (int) $row['allow_fast'] === 1;
-        $wasPaid = (int) $row['allow_paid_third_party'] === 1;
-        $allowFast = array_key_exists('allowFast', $input) ? (($input['allowFast'] ?? false) === true) : $wasFast;
-        $allowPaid = array_key_exists('allowPaidThirdParty', $input) ? (($input['allowPaidThirdParty'] ?? false) === true) : $wasPaid;
-        if (($allowFast && !$wasFast) || ($allowPaid && !$wasPaid)) {
-            if (($input['costWarningAccepted'] ?? false) !== true) {
-                throw new \InvalidArgumentException('cost_warning_required');
+        foreach (array_keys($input) as $field) {
+            if (!in_array($field, ['expectedRevision', 'priority'], true)) {
+                throw new \InvalidArgumentException(
+                    $field === 'crossAccountAggregation' ? 'cross_account_aggregation_blocked' : 'priority_only'
+                );
             }
         }
-        $priority = isset($input['priority']) ? max(1, min(1000, (int) $input['priority'])) : (int) $row['priority'];
-        $group = array_key_exists('policyGroup', $input)
-            ? (is_string($input['policyGroup']) && $input['policyGroup'] !== '' ? substr($input['policyGroup'], 0, 64) : null)
-            : $row['policy_group'];
-        if (array_key_exists('crossAccountAggregation', $input) && ($input['crossAccountAggregation'] ?? false) === true) {
-            throw new \InvalidArgumentException('cross_account_aggregation_blocked');
+        if (!isset($input['priority']) || !is_numeric($input['priority'])) {
+            throw new \InvalidArgumentException('invalid_priority');
         }
-        $permitFailover = array_key_exists('permitFailover', $input)
-            ? (($input['permitFailover'] ?? false) === true)
-            : ((int) ($row['permit_failover'] ?? 0) === 1);
-        $retryOnReset = array_key_exists('retryOnConfirmedReset', $input)
-            ? (($input['retryOnConfirmedReset'] ?? false) === true)
-            : ((int) ($row['retry_on_confirmed_reset'] ?? 0) === 1);
-        $health = $enabled ? ((string) $row['health'] === 'disabled' ? 'unknown' : (string) $row['health']) : 'disabled';
+        $priority = (int) $input['priority'];
+        if ($priority < 1 || $priority > 1000) {
+            throw new \InvalidArgumentException('invalid_priority');
+        }
         $this->pdo->beginTransaction();
         try {
             $revision = (int) $row['revision'] + 1;
             $update = $this->pdo->prepare(
                 'UPDATE credentials_metadata
-                 SET enabled = :enabled, permitted_models_json = :permitted_models_json, allow_fast = :allow_fast,
-                     allow_paid_third_party = :allow_paid_third_party, priority = :priority, policy_group = :policy_group,
-                     permit_failover = :permit_failover, retry_on_confirmed_reset = :retry_on_confirmed_reset,
-                     health = :health, revision = :revision, updated_at = UTC_TIMESTAMP()
+                 SET priority = :priority, revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND revision = :expected'
             );
             $update->execute([
-                'enabled' => $enabled ? 1 : 0,
-                'permitted_models_json' => $models,
-                'allow_fast' => $allowFast ? 1 : 0,
-                'allow_paid_third_party' => $allowPaid ? 1 : 0,
                 'priority' => $priority,
-                'policy_group' => $group,
-                'permit_failover' => $permitFailover ? 1 : 0,
-                'retry_on_confirmed_reset' => $retryOnReset ? 1 : 0,
-                'health' => $health,
                 'revision' => $revision,
                 'id' => $id,
                 'expected' => (int) $row['revision'],
@@ -360,37 +326,6 @@ final class CredentialService
             throw $error;
         }
         return $this->publicBudget();
-    }
-
-    public function resolveAlias(?string $workerId, mixed $requested): string
-    {
-        $alias = is_string($requested) && trim($requested) !== '' ? trim($requested) : self::DEFAULT_ALIAS;
-        if (preg_match('/^[a-z0-9][a-z0-9._-]{0,62}$/', $alias) !== 1) {
-            throw new \InvalidArgumentException('invalid_profile');
-        }
-        if ($workerId === null || $workerId === '') {
-            return $alias;
-        }
-        $this->releaseExpiredThrottles($workerId);
-        $row = $this->findByAlias($workerId, $alias);
-        if ($row === null) {
-            $count = $this->pdo->prepare('SELECT COUNT(*) FROM credentials_metadata WHERE worker_id = :worker_id');
-            $count->execute(['worker_id' => $workerId]);
-            if ((int) $count->fetchColumn() === 0 && $alias === self::DEFAULT_ALIAS) {
-                return $alias;
-            }
-            throw new \InvalidArgumentException('invalid_profile');
-        }
-        if ((int) $row['enabled'] !== 1 || (string) $row['health'] === 'disabled') {
-            throw new \InvalidArgumentException('profile_disabled');
-        }
-        if (in_array((string) $row['health'], ['auth_failed'], true)) {
-            throw new \InvalidArgumentException('profile_auth_failed');
-        }
-        if ($this->poolHealth($row) === 'exhausted' || in_array((string) $row['health'], ['unavailable', 'exhausted', 'throttled'], true) || $this->throttleActive($row)) {
-            throw new \InvalidArgumentException('profile_unavailable');
-        }
-        return $alias;
     }
 
     public function remainingParallelSlots(string $workerId, int $requested): int
@@ -606,14 +541,6 @@ final class CredentialService
         $statement->execute(['worker_id' => $workerId, 'alias' => $alias]);
         $row = $statement->fetch();
         return is_array($row) ? $row : null;
-    }
-
-    public function sessionAlias(string $sessionId): string
-    {
-        $statement = $this->pdo->prepare('SELECT profile_alias FROM sessions WHERE id = :id');
-        $statement->execute(['id' => $sessionId]);
-        $alias = $statement->fetchColumn();
-        return is_string($alias) && $alias !== '' ? $alias : self::DEFAULT_ALIAS;
     }
 
     public function selectDispatchAlias(?string $workerId, string $model = CapabilityCatalogue::DEFAULT_MODEL): string
@@ -840,6 +767,18 @@ final class CredentialService
                 $health = 'ready';
             }
         }
+        if (
+            is_array($existingForReset)
+            && (string) ($existingForReset['health'] ?? '') === 'exhausted'
+            && in_array($health, ['ready', 'unknown', 'throttled'], true)
+            && is_string($existingForReset['reset_at'] ?? null)
+            && $existingForReset['reset_at'] !== ''
+        ) {
+            $pending = strtotime((string) $existingForReset['reset_at'] . ' UTC');
+            if ($pending !== false && $pending > time()) {
+                $health = 'exhausted';
+            }
+        }
         $masked = isset($profile['maskedIdentifier']) && is_string($profile['maskedIdentifier'])
             ? substr($profile['maskedIdentifier'], 0, 64)
             : 'masked';
@@ -949,7 +888,7 @@ final class CredentialService
             'capabilities_json' => json_encode($capabilities, JSON_UNESCAPED_SLASHES),
             'health' => $health,
             'enabled' => $enabled ? 1 : 0,
-            'priority' => $priority ?? (int) $existing['priority'],
+            'priority' => (int) $existing['priority'],
             'usage_json' => $usage === null ? null : json_encode($usage, JSON_UNESCAPED_SLASHES),
             'reset_at' => $resetAt ?? (is_string($existing['reset_at'] ?? null) ? $existing['reset_at'] : null),
             'remaining_quota_status' => $remaining,
@@ -1608,49 +1547,30 @@ final class CredentialService
         $this->clearLegacyRehydration((string) $row['id']);
         $workerId = (string) $row['worker_id'];
         $this->restoreDueAllowances($workerId);
+        try {
+            $alias = $this->selectDispatchAlias($workerId);
+            $this->assertDispatchAllowed($workerId, $alias, CapabilityCatalogue::DEFAULT_MODEL, 'standard', null, $sessionId);
+            return;
+        } catch (\InvalidArgumentException $error) {
+            if ($error->getMessage() !== 'profile_unavailable' || $this->restoreUnknownResetAllowances($workerId) < 1) {
+                throw $error;
+            }
+        }
         $alias = $this->selectDispatchAlias($workerId);
         $this->assertDispatchAllowed($workerId, $alias, CapabilityCatalogue::DEFAULT_MODEL, 'standard', null, $sessionId);
     }
 
-    public function assertManualQuotaSwitch(string $workerId, string $currentAlias, string $nextAlias, string $sessionId): void
+    public function restoreAllowanceAfterSuccess(string $workerId, string $alias): void
     {
-        if (!$this->isSafeBoundary($sessionId, null)) {
-            throw new \InvalidArgumentException('profile_requires_idle');
+        $row = $this->findByAlias($workerId, $alias);
+        if ($row === null && $alias === self::DEFAULT_ALIAS) {
+            $this->ensureCachedLogin($workerId);
+            $row = $this->findByAlias($workerId, $alias);
         }
-        $currentRow = $this->findByAlias($workerId, $currentAlias);
-        $candidate = $this->findByAlias($workerId, $nextAlias);
-        if ($currentRow !== null && $candidate !== null && !$this->distinctPermittedAllowance($currentRow, $candidate)) {
-            throw new \InvalidArgumentException('cross_account_aggregation_blocked');
-        }
-    }
-
-    public function completeManualQuotaSwitch(string $sessionId, string $nextAlias, string $previousAlias): void
-    {
-        $session = $this->pdo->prepare('SELECT * FROM sessions WHERE id = :id');
-        $session->execute(['id' => $sessionId]);
-        $row = $session->fetch();
-        if (!is_array($row) || (string) $row['state'] !== 'quota_blocked') {
+        if (!is_array($row) || (string) ($row['health'] ?? '') !== 'exhausted') {
             return;
         }
-        if ((int) ($row['rehydration_required'] ?? 0) === 1) {
-            throw new \InvalidArgumentException('rehydration_required');
-        }
-        $this->assertManualQuotaSwitch((string) $row['worker_id'], $previousAlias, $nextAlias, $sessionId);
-        $this->recordReplacement($sessionId, $nextAlias);
-        $queued = $this->pdo->prepare(
-            "SELECT COUNT(*) FROM commands WHERE session_id = :session_id AND status = 'queued' AND type IN ('session.turn', 'workflow.prompt')"
-        );
-        $queued->execute(['session_id' => $sessionId]);
-        $nextState = (int) $queued->fetchColumn() > 0 ? 'queued' : 'idle';
-        $revision = (int) $row['revision'] + 1;
-        $update = $this->pdo->prepare(
-            "UPDATE sessions
-             SET native_session_ref = NULL, context_loss = 1, rehydration_required = 0, rehydration_reason = NULL,
-                 failover_alias = NULL, state = :state, revision = :revision, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
-             WHERE id = :id"
-        );
-        $update->execute(['state' => $nextState, 'revision' => $revision, 'id' => $sessionId]);
-        $this->changes->append('session', $sessionId, $revision, 'manual_profile_switch');
+        $this->restoreAllowanceReady($row);
     }
 
     public function releaseExpiredThrottles(?string $workerId): void
@@ -1778,10 +1698,30 @@ final class CredentialService
         return is_array($restored) && (string) ($restored['health'] ?? '') === 'ready';
     }
 
-    public function retryOnConfirmedResetAllowed(string $workerId, string $alias): bool
+    public function restoreUnknownResetAllowances(?string $workerId): int
     {
-        $row = $this->findByAlias($workerId, $alias);
-        return is_array($row) && (int) ($row['retry_on_confirmed_reset'] ?? 0) === 1;
+        $sql = "SELECT * FROM credentials_metadata
+                WHERE health = 'exhausted' AND enabled = 1
+                  AND (reset_at IS NULL OR reset_at = '')";
+        $params = [];
+        if ($workerId !== null && $workerId !== '') {
+            $sql .= ' AND worker_id = :worker_id';
+            $params['worker_id'] = $workerId;
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($params);
+        $restored = 0;
+        foreach ($statement->fetchAll() ?: [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $this->restoreAllowanceReady($row);
+            $fresh = $this->find((string) $row['id']);
+            if (is_array($fresh) && (string) ($fresh['health'] ?? '') === 'ready') {
+                $restored++;
+            }
+        }
+        return $restored;
     }
 
     /** @return array<string, int> */
@@ -1839,58 +1779,6 @@ final class CredentialService
         );
         $update->execute(['revision' => $revision, 'id' => $sessionId]);
         $this->changes->append('session', $sessionId, $revision, $reason);
-    }
-
-    private function eligibleFailover(string $workerId, string $currentAlias, string $model): ?string
-    {
-        $current = $this->findByAlias($workerId, $currentAlias);
-        if ($current === null || (int) ($current['permit_failover'] ?? 0) !== 1) {
-            return null;
-        }
-        if ((int) ($current['allowance_known'] ?? 0) !== 1 || !is_string($current['account_allowance_ref'] ?? null) || $current['account_allowance_ref'] === '') {
-            return null;
-        }
-        $group = is_string($current['policy_group'] ?? null) ? (string) $current['policy_group'] : '';
-        if ($group === '') {
-            return null;
-        }
-        $statement = $this->pdo->prepare(
-            "SELECT * FROM credentials_metadata
-             WHERE worker_id = :worker_id AND alias <> :alias AND enabled = 1 AND health = 'ready'
-               AND permit_failover = 1 AND policy_group = :policy_group
-             ORDER BY priority ASC, alias ASC"
-        );
-        $statement->execute(['worker_id' => $workerId, 'alias' => $currentAlias, 'policy_group' => $group]);
-        foreach ($statement->fetchAll() ?: [] as $candidate) {
-            if (!$this->distinctPermittedAllowance($current, $candidate)) {
-                continue;
-            }
-            $models = json_decode((string) $candidate['permitted_models_json'], true);
-            $allowed = is_array($models) ? $models : CapabilityCatalogue::MODELS;
-            if (!in_array($model, $allowed, true)) {
-                continue;
-            }
-            if ((int) $candidate['allow_fast'] === 1 && (int) $current['allow_fast'] !== 1) {
-                continue;
-            }
-            if ((int) $candidate['allow_paid_third_party'] === 1 && (int) $current['allow_paid_third_party'] !== 1) {
-                continue;
-            }
-            return (string) $candidate['alias'];
-        }
-        return null;
-    }
-
-    /** @param array<string, mixed> $current @param array<string, mixed> $candidate */
-    private function distinctPermittedAllowance(array $current, array $candidate): bool
-    {
-        if ((int) ($candidate['allowance_known'] ?? 0) !== 1 || !is_string($candidate['account_allowance_ref'] ?? null) || $candidate['account_allowance_ref'] === '') {
-            return false;
-        }
-        if ((int) ($current['allowance_known'] ?? 0) !== 1 || !is_string($current['account_allowance_ref'] ?? null)) {
-            return false;
-        }
-        return (string) $current['account_allowance_ref'] !== (string) $candidate['account_allowance_ref'];
     }
 
     private function ensureCachedLogin(string $workerId): void

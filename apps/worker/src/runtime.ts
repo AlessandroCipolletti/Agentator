@@ -9,7 +9,7 @@ import { applyFixtureCommit } from "./execution/fixture-git.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
 import { childCannotChangeProfile, commandDispatchAlias, resolveDispatchProfile } from "./credentials/policy.js";
-import { applyRemotePolicy, markProfileHealth } from "./credentials/store.js";
+import { applyRemotePolicy, loadProfiles, markProfileHealth } from "./credentials/store.js";
 import { publishPayload } from "./credentials/status.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
 import { runFixtureTurn } from "./provider/fixture.js";
@@ -854,6 +854,16 @@ async function runCommand(options: {
     });
     if (executed.folders) {
       await options.client.inventory(executed.folders as never);
+    }
+  }
+  if (
+    (options.command.type === "session.turn" || options.command.type === "workflow.prompt")
+    && executed.status === "succeeded"
+  ) {
+    const alias = commandDispatchAlias(options.agentDataDir, options.command.payload.profileAlias);
+    const current = loadProfiles(options.agentDataDir).find((profile) => profile.alias === alias);
+    if (current?.health === "exhausted") {
+      markProfileHealth(options.agentDataDir, alias, "ready", null);
     }
   }
   const event = {
