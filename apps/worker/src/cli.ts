@@ -1,6 +1,6 @@
 import { loadWorkerEnv, missingWorkerKeys } from "./config/index.js";
 import { readHiddenSecret } from "./credentials/hidden.js";
-import { addUserApiKey, describeStore, listAliases, removeProfile, replaceUserApiKey } from "./credentials/store.js";
+import { addUserApiKey, describeStore, listAliases, parsePriority, removeProfile, replaceUserApiKey } from "./credentials/store.js";
 import { describeAdapterBoundary, SIGNED_OFF_ADAPTER } from "./provider/index.js";
 import { describeSecurity } from "./security/index.js";
 import { startWorker } from "./runtime.js";
@@ -19,11 +19,26 @@ function agentDataDir(): string {
 if (command === "credentials-add" || command === "credentials-replace") {
   const alias = process.argv[3] ?? "";
   try {
+    if (alias === "") {
+      throw new Error("invalid_alias");
+    }
+    if (command === "credentials-add" && process.argv.length > 5) {
+      throw new Error("unexpected_argument");
+    }
+    if (command === "credentials-replace" && process.argv.length > 4) {
+      throw new Error("unexpected_argument");
+    }
+    const priority = command === "credentials-add" && process.argv[4] !== undefined
+      ? parsePriority(process.argv[4])
+      : undefined;
     const secret = await readHiddenSecret("Grok Build user API key: ");
     const profile = command === "credentials-add"
-      ? addUserApiKey(agentDataDir(), alias, secret)
+      ? addUserApiKey(agentDataDir(), alias, secret, process.env, priority)
       : replaceUserApiKey(agentDataDir(), alias, secret);
     console.log(`${command === "credentials-add" ? "added" : "replaced"} alias ${profile.alias} (${profile.maskedIdentifier})`);
+    if (command === "credentials-add") {
+      console.log(`priority ${profile.priority}`);
+    }
     console.log(describeStore());
     process.exit(0);
   } catch (error) {
@@ -35,7 +50,15 @@ if (command === "credentials-add" || command === "credentials-replace") {
 if (command === "credentials-list") {
   try {
     for (const profile of listAliases(agentDataDir())) {
-      console.log(`${profile.alias}\t${profile.method}\t${profile.maskedIdentifier}\t${profile.health}\t${profile.enabled ? "enabled" : "disabled"}`);
+      console.log([
+        profile.alias,
+        profile.method,
+        profile.maskedIdentifier,
+        profile.health,
+        profile.enabled ? "enabled" : "disabled",
+        String(profile.priority),
+        profile.resetAt ?? "-",
+      ].join("\t"));
     }
     process.exit(0);
   } catch (error) {

@@ -317,7 +317,7 @@ export function SessionDetails({
         ) : null}
         {session.state === "quota_blocked" ? (
           <p>
-            Quota is blocked. Queued jobs are retained.
+            All available API keys are exhausted. Queued jobs are retained.
             {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
           </p>
         ) : null}
@@ -441,7 +441,7 @@ export function SessionDetails({
               Workflow is paused for quota. Queued jobs are retained.
               {session.rehydrationRequired
                 ? " Explicit rehydration is required before this run can continue on another authorized profile."
-                : " Resume waits for a confirmed reset or an owner action."}
+                : " Resume continues automatically when any key becomes available."}
             </p>
           ) : null}
           {runDetail?.progress ? (

@@ -367,7 +367,7 @@ if (is_string($definitionId) && $definitionId !== '') {
 $notifications->writeQuotaBlocked((string) $session['id'], 'turn-quota');
 $quota = $pdo->prepare("SELECT safe_text FROM notifications WHERE session_id = :session_id AND kind = 'quota_blocked'");
 $quota->execute(['session_id' => $session['id']]);
-expect($quota->fetchColumn() === 'A session is blocked by quota', 'quota blocked writes a safe notification');
+expect($quota->fetchColumn() === 'All available keys are exhausted', 'quota blocked writes a safe notification');
 
 $tick = $app->handle('POST', '/api/v1/worker/push-tick', [
     'X-Worker-Id' => $enrolled['installationId'],

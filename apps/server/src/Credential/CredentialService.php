@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Agentator\Server\Credential;
 
+use Agentator\Server\Interaction\NotificationService;
 use Agentator\Server\Persistence\Ids;
 use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Session\CapabilityCatalogue;
@@ -611,6 +612,149 @@ final class CredentialService
         return is_string($alias) && $alias !== '' ? $alias : self::DEFAULT_ALIAS;
     }
 
+    public function selectDispatchAlias(?string $workerId, string $model = CapabilityCatalogue::DEFAULT_MODEL): string
+    {
+        unset($model);
+        if ($workerId === null || $workerId === '') {
+            return self::DEFAULT_ALIAS;
+        }
+        $this->releaseExpiredThrottles($workerId);
+        $this->restoreDueAllowances($workerId);
+        $statement = $this->pdo->prepare(
+            "SELECT * FROM credentials_metadata
+             WHERE worker_id = :worker_id AND credential_method = 'user_api_key'
+             ORDER BY priority ASC, alias ASC"
+        );
+        $statement->execute(['worker_id' => $workerId]);
+        $rows = $statement->fetchAll() ?: [];
+        if ($rows === []) {
+            $cached = $this->findByAlias($workerId, self::DEFAULT_ALIAS);
+            if (is_array($cached) && !$this->keyAvailable($cached)) {
+                throw new \InvalidArgumentException('profile_unavailable');
+            }
+            return self::DEFAULT_ALIAS;
+        }
+        foreach ($rows as $row) {
+            if (is_array($row) && $this->keyAvailable($row)) {
+                return (string) $row['alias'];
+            }
+        }
+        throw new \InvalidArgumentException('profile_unavailable');
+    }
+
+    public function metadataDispatchAlias(?string $workerId): string
+    {
+        try {
+            return $this->selectDispatchAlias($workerId);
+        } catch (\InvalidArgumentException) {
+            if ($workerId === null || $workerId === '') {
+                return self::DEFAULT_ALIAS;
+            }
+            $statement = $this->pdo->prepare(
+                "SELECT alias FROM credentials_metadata
+                 WHERE worker_id = :worker_id AND credential_method = 'user_api_key'
+                 ORDER BY priority ASC, alias ASC
+                 LIMIT 1"
+            );
+            $statement->execute(['worker_id' => $workerId]);
+            $alias = $statement->fetchColumn();
+            return is_string($alias) && $alias !== '' ? $alias : self::DEFAULT_ALIAS;
+        }
+    }
+
+    public function rememberDispatchAlias(string $sessionId, string $alias): void
+    {
+        $this->prepareDispatchIdentity($sessionId, $alias);
+    }
+
+    public function prepareDispatchIdentity(string $sessionId, string $alias): void
+    {
+        $session = $this->pdo->prepare('SELECT profile_alias, native_session_ref FROM sessions WHERE id = :id');
+        $session->execute(['id' => $sessionId]);
+        $row = $session->fetch();
+        if (!is_array($row)) {
+            return;
+        }
+        $previous = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
+            ? (string) $row['profile_alias']
+            : self::DEFAULT_ALIAS;
+        $hadTurn = $this->pdo->prepare('SELECT 1 FROM turns WHERE session_id = :session_id LIMIT 1');
+        $hadTurn->execute(['session_id' => $sessionId]);
+        $identityChanged = $previous !== $alias && ($hadTurn->fetchColumn() !== false || (is_string($row['native_session_ref'] ?? null) && $row['native_session_ref'] !== ''));
+        if ($identityChanged) {
+            $clear = $this->pdo->prepare(
+                'UPDATE sessions
+                 SET native_session_ref = NULL, context_loss = 1, rehydration_required = 0, rehydration_reason = NULL,
+                     failover_alias = NULL, updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id'
+            );
+            $clear->execute(['id' => $sessionId]);
+            $this->recordReplacement($sessionId, $alias);
+        }
+        $update = $this->pdo->prepare(
+            'UPDATE sessions SET profile_alias = :alias, updated_at = UTC_TIMESTAMP() WHERE id = :id'
+        );
+        $update->execute(['alias' => $alias, 'id' => $sessionId]);
+    }
+
+    public function rewriteQueuedDispatchAlias(string $sessionId, string $alias): void
+    {
+        $turns = $this->pdo->prepare(
+            "UPDATE turns SET profile_alias = :alias, updated_at = UTC_TIMESTAMP()
+             WHERE session_id = :session_id AND status = 'queued'"
+        );
+        $turns->execute(['alias' => $alias, 'session_id' => $sessionId]);
+        $commands = $this->pdo->prepare(
+            "SELECT id, payload FROM commands
+             WHERE session_id = :session_id AND status = 'queued' AND type IN ('session.turn', 'workflow.prompt')"
+        );
+        $commands->execute(['session_id' => $sessionId]);
+        foreach ($commands->fetchAll() ?: [] as $command) {
+            if (!is_array($command)) {
+                continue;
+            }
+            $payload = json_decode((string) ($command['payload'] ?? '{}'), true);
+            if (!is_array($payload)) {
+                $payload = [];
+            }
+            if (($payload['profileAlias'] ?? '') === $alias) {
+                continue;
+            }
+            $payload['profileAlias'] = $alias;
+            $update = $this->pdo->prepare('UPDATE commands SET payload = :payload, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = \'queued\'');
+            $update->execute([
+                'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
+                'id' => $command['id'],
+            ]);
+        }
+    }
+
+    public function dispatchAvailable(?string $workerId, string $model = CapabilityCatalogue::DEFAULT_MODEL, string $speed = 'standard', mixed $effort = null, ?string $sessionId = null): bool
+    {
+        try {
+            $alias = $this->selectDispatchAlias($workerId, $model);
+            $this->assertDispatchAllowed($workerId, $alias, $model, $speed, $effort, $sessionId);
+            return true;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
+    /** @param array<string, mixed> $row */
+    private function keyAvailable(array $row): bool
+    {
+        if ((int) ($row['enabled'] ?? 0) !== 1 || (string) ($row['health'] ?? '') === 'disabled') {
+            return false;
+        }
+        if (in_array((string) ($row['health'] ?? ''), ['auth_failed', 'unavailable', 'exhausted', 'throttled'], true)) {
+            return false;
+        }
+        if ($this->poolHealth($row) === 'exhausted' || $this->throttleActive($row)) {
+            return false;
+        }
+        return true;
+    }
+
     /** @return array<string, mixed> */
     public function publicBudget(): array
     {
@@ -684,7 +828,6 @@ final class CredentialService
         if (
             $health === 'exhausted'
             && is_array($existingForReset)
-            && (int) ($existingForReset['retry_on_confirmed_reset'] ?? 0) === 1
             && is_string($existingForReset['reset_at'] ?? null)
             && $existingForReset['reset_at'] !== ''
         ) {
@@ -721,6 +864,7 @@ final class CredentialService
             'effort' => CapabilityCatalogue::EFFORTS,
         ];
         $existing = $this->findByAlias($workerId, $alias);
+        $priority = isset($profile['priority']) ? max(1, min(1000, (int) $profile['priority'])) : null;
         $enabled = $existing === null
             ? (!array_key_exists('enabled', $profile) || ($profile['enabled'] ?? false) === true)
             : ((int) $existing['enabled'] === 1);
@@ -766,7 +910,7 @@ final class CredentialService
                 'permitted_models_json' => json_encode(array_values(array_unique($models)), JSON_UNESCAPED_SLASHES),
                 'allow_fast' => (($profile['allowFast'] ?? false) === true) ? 1 : 0,
                 'allow_paid_third_party' => (($profile['allowPaidThirdParty'] ?? false) === true) ? 1 : 0,
-                'priority' => isset($profile['priority']) ? (int) $profile['priority'] : 100,
+                'priority' => $priority ?? 100,
                 'policy_group' => isset($profile['policyGroup']) && is_string($profile['policyGroup']) ? substr($profile['policyGroup'], 0, 64) : null,
                 'usage_json' => $usage === null ? null : json_encode($usage, JSON_UNESCAPED_SLASHES),
                 'reset_at' => $resetAt,
@@ -779,7 +923,9 @@ final class CredentialService
             }
             return;
         }
-        if ($this->shouldDebounceHealth($existing, $health)) {
+        $priorityChanged = $priority !== null && (int) $existing['priority'] !== $priority;
+        $resetChanged = $resetAt !== null && (string) ($existing['reset_at'] ?? '') !== $resetAt;
+        if ($this->shouldDebounceHealth($existing, $health) && !$priorityChanged && !$resetChanged) {
             return;
         }
         $revision = (int) $existing['revision'] + 1;
@@ -787,7 +933,7 @@ final class CredentialService
             'UPDATE credentials_metadata
              SET credential_method = :credential_method, masked_identifier = :masked_identifier, account_allowance_ref = :account_allowance_ref,
                  allowance_known = :allowance_known, capabilities_json = :capabilities_json, health = :health, enabled = :enabled,
-                 last_check_at = UTC_TIMESTAMP(), usage_json = :usage_json, reset_at = :reset_at, remaining_quota_status = :remaining_quota_status,
+                 priority = :priority, last_check_at = UTC_TIMESTAMP(), usage_json = :usage_json, reset_at = :reset_at, remaining_quota_status = :remaining_quota_status,
                  blocked_reason = :blocked_reason, revision = :revision, updated_at = UTC_TIMESTAMP()
              WHERE id = :id'
         );
@@ -799,6 +945,7 @@ final class CredentialService
             'capabilities_json' => json_encode($capabilities, JSON_UNESCAPED_SLASHES),
             'health' => $health,
             'enabled' => $enabled ? 1 : 0,
+            'priority' => $priority ?? (int) $existing['priority'],
             'usage_json' => $usage === null ? null : json_encode($usage, JSON_UNESCAPED_SLASHES),
             'reset_at' => $resetAt ?? (is_string($existing['reset_at'] ?? null) ? $existing['reset_at'] : null),
             'remaining_quota_status' => $remaining,
@@ -1143,7 +1290,9 @@ final class CredentialService
             "SELECT COUNT(DISTINCT c.session_id)
              FROM commands c
              JOIN sessions s ON s.id = c.session_id
-             JOIN credentials_metadata m ON m.worker_id = c.worker_id AND m.alias = COALESCE(NULLIF(s.profile_alias, ''), 'cached-login')
+             LEFT JOIN turns t ON t.id = c.turn_id
+             JOIN credentials_metadata m ON m.worker_id = c.worker_id
+               AND m.alias = COALESCE(NULLIF(t.profile_alias, ''), NULLIF(s.profile_alias, ''), 'cached-login')
              WHERE c.worker_id = :worker_id
                AND c.type IN ('session.turn', 'workflow.prompt')
                AND c.status IN ('claimed', 'running', 'dispatching')
@@ -1204,10 +1353,15 @@ final class CredentialService
             throw new \InvalidArgumentException('invalid_health');
         }
         $row = $this->findByAlias($workerId, $alias);
+        if ($row === null && $alias === self::DEFAULT_ALIAS) {
+            $this->ensureCachedLogin($workerId);
+            $row = $this->findByAlias($workerId, $alias);
+        }
         if ($row === null) {
             return;
         }
-        if ($this->shouldDebounceHealth($row, $health) && $throttleUntil === null) {
+        $resetChanged = $resetAt !== null && (string) ($row['reset_at'] ?? '') !== $resetAt;
+        if ($this->shouldDebounceHealth($row, $health) && $throttleUntil === null && !$resetChanged) {
             return;
         }
         $ownTransaction = !$this->pdo->inTransaction();
@@ -1225,7 +1379,7 @@ final class CredentialService
             $update->execute([
                 'health' => $health,
                 'blocked_reason' => $reason,
-                'reset_at' => $resetAt !== null ? gmdate('Y-m-d H:i:s', strtotime($resetAt) ?: time()) : null,
+                'reset_at' => $this->normalizedResetAt($resetAt),
                 'throttle_until' => $throttleUntil,
                 'revision' => $revision,
                 'id' => $row['id'],
@@ -1263,9 +1417,11 @@ final class CredentialService
             return ['action' => 'none'];
         }
         $workerId = (string) $row['worker_id'];
-        $alias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
-            ? (string) $row['profile_alias']
-            : self::DEFAULT_ALIAS;
+        $alias = isset($turn['profile_alias']) && is_string($turn['profile_alias']) && $turn['profile_alias'] !== ''
+            ? (string) $turn['profile_alias']
+            : (is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
+                ? (string) $row['profile_alias']
+                : self::DEFAULT_ALIAS);
         $classified = \Agentator\Server\Queue\FailureClassifier::classify($result);
         $resetAt = $classified['quotaResetAt'];
         $this->markHealth($workerId, $alias, 'exhausted', 'quota_exhausted', $resetAt);
@@ -1277,31 +1433,72 @@ final class CredentialService
         if ($sessionModel === 'fixture' || !in_array($sessionModel, CapabilityCatalogue::MODELS, true)) {
             $sessionModel = CapabilityCatalogue::DEFAULT_MODEL;
         }
-        $candidate = $this->eligibleFailover($workerId, $alias, $sessionModel);
-        if ($candidate === null) {
-            return ['action' => 'paused', 'rehydrationRequired' => false, 'quotaResetAt' => $resetAt];
+        $speed = isset($turn['model_speed']) && is_string($turn['model_speed']) && $turn['model_speed'] !== ''
+            ? (string) $turn['model_speed']
+            : 'standard';
+        $effort = $turn['model_effort'] ?? null;
+        $candidate = null;
+        try {
+            $selected = $this->selectDispatchAlias($workerId, $sessionModel);
+            $this->assertDispatchAllowed($workerId, $selected, $sessionModel, $speed, $effort, $sessionId);
+            $candidate = $selected;
+        } catch (\InvalidArgumentException) {
+            $candidate = null;
         }
-        $revision = (int) $row['revision'] + 1;
-        $update = $this->pdo->prepare(
-            "UPDATE sessions
-             SET rehydration_required = 1, rehydration_reason = :reason, context_loss = 1, failover_alias = :alias,
-                 state = 'quota_blocked', revision = :revision, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
-             WHERE id = :id"
-        );
-        $update->execute([
-            'reason' => 'explicit_rehydration',
-            'alias' => $candidate,
-            'revision' => $revision,
-            'id' => $sessionId,
-        ]);
-        $this->changes->append('session', $sessionId, $revision, 'rehydration_required');
-        return [
-            'action' => 'rehydration_required',
-            'rehydrationRequired' => true,
-            'failoverAlias' => $candidate,
-            'contextLoss' => true,
-            'quotaResetAt' => $resetAt,
-        ];
+        if ($candidate !== null) {
+            $this->prepareDispatchIdentity($sessionId, $candidate);
+            $this->rewriteQueuedDispatchAlias($sessionId, $candidate);
+            $queued = $this->pdo->prepare(
+                "SELECT COUNT(*) FROM commands WHERE session_id = :session_id AND status = 'queued' AND type IN ('session.turn', 'workflow.prompt')"
+            );
+            $queued->execute(['session_id' => $sessionId]);
+            $nextState = (int) $queued->fetchColumn() > 0 ? 'queued' : 'idle';
+            $fresh = $this->pdo->prepare('SELECT revision, state FROM sessions WHERE id = :id');
+            $fresh->execute(['id' => $sessionId]);
+            $current = $fresh->fetch();
+            if (is_array($current) && (string) ($current['state'] ?? '') !== 'paused') {
+                $revision = (int) $current['revision'] + 1;
+                $update = $this->pdo->prepare(
+                    "UPDATE sessions
+                     SET rehydration_required = 0, rehydration_reason = NULL, failover_alias = NULL,
+                         state = :state, revision = :revision, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                     WHERE id = :id AND state <> 'paused'"
+                );
+                $update->execute([
+                    'state' => $nextState,
+                    'revision' => $revision,
+                    'id' => $sessionId,
+                ]);
+                $this->changes->append('session', $sessionId, $revision, 'quota_handoff');
+            }
+            return [
+                'action' => 'continued',
+                'rehydrationRequired' => false,
+                'profileAlias' => $candidate,
+                'contextLoss' => $candidate !== $alias,
+                'quotaResetAt' => $resetAt,
+            ];
+        }
+        $fresh = $this->pdo->prepare('SELECT revision, state FROM sessions WHERE id = :id');
+        $fresh->execute(['id' => $sessionId]);
+        $current = $fresh->fetch();
+        if (is_array($current) && (string) ($current['state'] ?? '') !== 'paused') {
+            $revision = (int) $current['revision'] + 1;
+            $update = $this->pdo->prepare(
+                "UPDATE sessions
+                 SET rehydration_required = 0, rehydration_reason = NULL, failover_alias = NULL,
+                     state = 'quota_blocked', revision = :revision, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND state <> 'paused'"
+            );
+            $update->execute([
+                'revision' => $revision,
+                'id' => $sessionId,
+            ]);
+            $this->changes->append('session', $sessionId, $revision, 'quota_blocked');
+        }
+        $turnId = isset($turn['id']) && is_string($turn['id']) ? $turn['id'] : $sessionId;
+        (new NotificationService($this->pdo, $this->changes))->writeQuotaBlocked($sessionId, $turnId);
+        return ['action' => 'paused', 'rehydrationRequired' => false, 'quotaResetAt' => $resetAt];
     }
 
     public function handleThrottle(string $workerId, string $alias, mixed $retryAfter, ?string $sessionId = null): void
@@ -1327,6 +1524,11 @@ final class CredentialService
     public function handleAuthFailure(string $workerId, string $alias): void
     {
         $this->markHealth($workerId, $alias, 'auth_failed', 'auth_failure');
+    }
+
+    public function handleBillingDisabled(string $workerId, string $alias): void
+    {
+        $this->markHealth($workerId, $alias, 'unavailable', 'billing_disabled');
     }
 
     /**
@@ -1453,10 +1655,8 @@ final class CredentialService
             throw new \InvalidArgumentException('rehydration_required');
         }
         $workerId = (string) $row['worker_id'];
-        $alias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
-            ? (string) $row['profile_alias']
-            : self::DEFAULT_ALIAS;
-        $this->restoreAllowanceIfResetDue($workerId, $alias, $sessionId);
+        $this->restoreDueAllowances($workerId);
+        $alias = $this->selectDispatchAlias($workerId);
         $this->assertDispatchAllowed($workerId, $alias, CapabilityCatalogue::DEFAULT_MODEL, 'standard', null, $sessionId);
     }
 
@@ -1529,6 +1729,7 @@ final class CredentialService
     public function releaseConfirmedQuotaPauses(): void
     {
         $this->releaseExpiredThrottles(null);
+        $this->restoreDueAllowances(null);
         $sessions = $this->pdo->query(
             "SELECT id, worker_id, profile_alias, revision FROM sessions
              WHERE state = 'quota_blocked' AND rehydration_required = 0
@@ -1546,12 +1747,16 @@ final class CredentialService
             if ((int) $pausedRun->fetchColumn() > 0) {
                 continue;
             }
-            $alias = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
-                ? (string) $row['profile_alias']
-                : self::DEFAULT_ALIAS;
-            if (!$this->restoreAllowanceIfResetDue((string) $row['worker_id'], $alias, (string) $row['id'])) {
+            if (!$this->dispatchAvailable((string) $row['worker_id'], CapabilityCatalogue::DEFAULT_MODEL, 'standard', null, (string) $row['id'])) {
                 continue;
             }
+            try {
+                $alias = $this->selectDispatchAlias((string) $row['worker_id']);
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+            $this->prepareDispatchIdentity((string) $row['id'], $alias);
+            $this->rewriteQueuedDispatchAlias((string) $row['id'], $alias);
             $queued = $this->pdo->prepare(
                 "SELECT COUNT(*) FROM commands WHERE session_id = :session_id AND status = 'queued' AND type IN ('session.turn', 'workflow.prompt')"
             );
@@ -1569,11 +1774,26 @@ final class CredentialService
         }
     }
 
+    public function restoreDueAllowances(?string $workerId): void
+    {
+        $sql = "SELECT * FROM credentials_metadata
+                WHERE health = 'exhausted' AND reset_at IS NOT NULL AND reset_at <> '' AND reset_at <= UTC_TIMESTAMP()";
+        $params = [];
+        if ($workerId !== null && $workerId !== '') {
+            $sql .= ' AND worker_id = :worker_id';
+            $params['worker_id'] = $workerId;
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($params);
+        foreach ($statement->fetchAll() ?: [] as $row) {
+            if (is_array($row)) {
+                $this->restoreAllowanceReady($row);
+            }
+        }
+    }
+
     public function restoreAllowanceIfResetDue(string $workerId, string $alias, ?string $sessionId = null): bool
     {
-        if (!$this->retryOnConfirmedResetAllowed($workerId, $alias)) {
-            return false;
-        }
         $resetAt = $this->confirmedResetAt($workerId, $alias, $sessionId);
         if ($resetAt === null) {
             return false;
@@ -1587,7 +1807,8 @@ final class CredentialService
             return false;
         }
         $this->restoreAllowanceReady($row);
-        return true;
+        $restored = $this->findByAlias($workerId, $alias);
+        return is_array($restored) && (string) ($restored['health'] ?? '') === 'ready';
     }
 
     public function retryOnConfirmedResetAllowed(string $workerId, string $alias): bool
@@ -1705,6 +1926,31 @@ final class CredentialService
         return (string) $current['account_allowance_ref'] !== (string) $candidate['account_allowance_ref'];
     }
 
+    private function ensureCachedLogin(string $workerId): void
+    {
+        if ($this->findByAlias($workerId, self::DEFAULT_ALIAS) !== null) {
+            return;
+        }
+        $this->upsertPublished($workerId, [
+            'alias' => self::DEFAULT_ALIAS,
+            'method' => 'cached_login',
+            'maskedIdentifier' => 'cached Grok login',
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => CapabilityCatalogue::MODELS,
+            'remainingQuotaStatus' => 'unknown',
+        ]);
+    }
+
+    private function normalizedResetAt(?string $resetAt): ?string
+    {
+        if ($resetAt === null || $resetAt === '') {
+            return null;
+        }
+        $when = strtotime($resetAt);
+        return $when === false ? null : gmdate('Y-m-d H:i:s', $when);
+    }
+
     private function confirmedResetAt(string $workerId, string $alias, ?string $sessionId): ?string
     {
         $row = $this->findByAlias($workerId, $alias);
@@ -1746,7 +1992,7 @@ final class CredentialService
             $revision = (int) $target['revision'] + 1;
             $update = $this->pdo->prepare(
                 "UPDATE credentials_metadata
-                 SET health = 'ready', blocked_reason = NULL, revision = :revision, updated_at = UTC_TIMESTAMP()
+                 SET health = 'ready', blocked_reason = NULL, reset_at = NULL, revision = :revision, updated_at = UTC_TIMESTAMP()
                  WHERE id = :id AND health = 'exhausted'"
             );
             $update->execute(['revision' => $revision, 'id' => $target['id']]);

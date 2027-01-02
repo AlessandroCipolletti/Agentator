@@ -17,6 +17,7 @@ use Agentator\Server\Queue\FailureClassifier;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
 use Agentator\Server\Workflow\WorkflowRunService;
+use Agentator\Server\Workflow\WorkflowService;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
 
@@ -102,6 +103,7 @@ $credentials->publishStatus($workerId, [
             'permittedModels' => ['grok-4.7', 'grok-4.6'],
             'policyGroup' => 'permitted',
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 1,
         ],
         [
             'alias' => 'pool-a-sibling',
@@ -114,6 +116,7 @@ $credentials->publishStatus($workerId, [
             'permittedModels' => ['grok-4.7', 'grok-4.6'],
             'policyGroup' => 'permitted',
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 50,
         ],
         [
             'alias' => 'pool-b',
@@ -126,6 +129,7 @@ $credentials->publishStatus($workerId, [
             'permittedModels' => ['grok-4.7', 'grok-4.6'],
             'policyGroup' => 'permitted',
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 2,
         ],
         [
             'alias' => 'unknown-b',
@@ -137,6 +141,7 @@ $credentials->publishStatus($workerId, [
             'permittedModels' => ['grok-4.7'],
             'policyGroup' => 'permitted',
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 90,
         ],
     ],
 ]);
@@ -202,6 +207,122 @@ $credentials->publishStatus($workerId, [
     ]],
 ]);
 
+$workflows = new WorkflowService($pdo, $changes);
+$runs = new WorkflowRunService($pdo, $changes, $turns);
+$quotaProgram = $workflows->create([
+    'name' => 'Quota handoff ' . $suffix,
+    'program' => [
+        'schemaVersion' => 1,
+        'name' => 'Quota handoff',
+        'inputs' => [],
+        'blocks' => [[
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Quota prompt',
+            'template' => 'FIXTURE_QUOTA workflow',
+            'nativeMode' => 'agent',
+        ]],
+    ],
+]);
+$workflowSession = $sessions->create($workspaceId, $workerId, ['title' => 'Workflow quota ' . $suffix, 'profileAlias' => 'pool-a']);
+$workflowStarted = $runs->start($workflowSession, [
+    'text' => 'workflow quota handoff',
+    'clientMessageId' => 'fail-wf-quota-' . $suffix,
+    'expectedSessionRevision' => $workflowSession['revision'],
+    'selection' => ['kind' => 'workflow', 'definitionId' => $quotaProgram['id']],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$runs->tick((string) ($workflowStarted['run']['id'] ?? ''));
+$claimedWorkflow = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $workflowSession['id']) {
+            $claimedWorkflow = $command;
+        }
+    }
+    if (is_array($claimedWorkflow)) {
+        break;
+    }
+}
+expect(is_array($claimedWorkflow) && (($claimedWorkflow['payload']['profileAlias'] ?? '') === 'pool-a'), 'workflow quota fixture starts on the highest-priority key');
+$workflowQuotaEvent = [
+    'eventId' => 'fail-wf-quota-' . $suffix,
+    'commandId' => $claimedWorkflow['id'],
+    'fencingGeneration' => $claimedWorkflow['fencingGeneration'],
+    'attempt' => $claimedWorkflow['attempt'],
+    'status' => 'failed',
+    'result' => [
+        'error' => 'quota_exhausted',
+        'terminal' => 'failed',
+        'retryable' => false,
+        'failureClass' => 'quota_exhausted',
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $workflowQuotaEvent);
+$turns->applyAcceptedEvent((string) $claimedWorkflow['id'], $workflowQuotaEvent);
+$runs->applyTurnResult((string) $claimedWorkflow['id']);
+$workflowRun = $runs->get((string) ($workflowStarted['run']['id'] ?? '')) ?? [];
+$workflowSession = $sessions->get($workflowSession['id']) ?? $workflowSession;
+expect(($workflowRun['status'] ?? '') !== 'paused_quota', 'workflow quota exhaustion continues when another key is available');
+expect(($workflowSession['state'] ?? '') !== 'quota_blocked', 'workflow quota handoff does not pause the session');
+expect(($workflowSession['rehydrationRequired'] ?? false) === false, 'workflow quota handoff does not require owner rehydration');
+$claimedWorkflowNext = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $workflowSession['id']) {
+            $claimedWorkflowNext = $command;
+        }
+    }
+    if (is_array($claimedWorkflowNext)) {
+        break;
+    }
+}
+expect(is_array($claimedWorkflowNext) && (($claimedWorkflowNext['payload']['profileAlias'] ?? '') === 'pool-b'), 'workflow quota handoff retries the prompt on the next available key');
+$workflowTurnCount = (int) $pdo->query("SELECT COUNT(*) FROM turns WHERE session_id = " . $pdo->quote($workflowSession['id']))->fetchColumn();
+expect($workflowTurnCount === 1, 'workflow quota handoff retries the same prompt turn');
+$runs->cancel((string) ($workflowStarted['run']['id'] ?? ''), ['expectedRevision' => ($runs->get((string) ($workflowStarted['run']['id'] ?? '')) ?? [])['revision'] ?? 0]);
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE session_id = :session_id AND status IN ('queued', 'claimed', 'running', 'dispatching')")
+    ->execute(['session_id' => $workflowSession['id']]);
+$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE session_id = :session_id AND status IN ('queued', 'claimed', 'dispatching', 'running')")
+    ->execute(['session_id' => $workflowSession['id']]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'pool-a',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****aaaa',
+        'accountAllowanceRef' => 'allowance:poolaaa',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 1,
+    ], [
+        'alias' => 'pool-a-sibling',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****aaab',
+        'accountAllowanceRef' => 'allowance:poolaaa',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 50,
+    ], [
+        'alias' => 'pool-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'accountAllowanceRef' => 'allowance:poolbbb',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 2,
+    ]],
+]);
+
 $session = $sessions->create($workspaceId, $workerId, ['title' => 'Failover ' . $suffix, 'profileAlias' => 'pool-a']);
 $turns->send($session, [
     'text' => 'FIXTURE_QUOTA',
@@ -232,6 +353,7 @@ for ($i = 0; $i < 8; $i++) {
     }
 }
 expect(is_array($claimed), 'quota fixture command is claimed');
+expect(($claimed['payload']['profileAlias'] ?? '') === 'pool-a', 'failover dispatch uses the automatically selected highest-priority key');
 $quotaEvent = [
     'eventId' => 'fail-quota-' . $suffix,
     'commandId' => $claimed['id'],
@@ -245,30 +367,9 @@ $quotaEvent = [
         'retryable' => false,
         'failureClass' => 'quota_exhausted',
         'quotaResetAt' => 'not-a-date',
+        'nativeId' => 'native-old',
     ],
 ];
-$queue->acceptEvent($workerId, (int) $worker['epoch'], $quotaEvent);
-$turns->applyAcceptedEvent((string) $claimed['id'], $quotaEvent);
-$session = $sessions->get($session['id']) ?? $session;
-$projected = $turns->projection($session);
-expect(($projected['state'] ?? '') === 'quota_blocked', 'quota exhaustion without a completed rehydration stays quota_blocked');
-expect(($projected['quotaResetAt'] ?? null) === null, 'unconfirmed quota reset is not recorded');
-expect(($projected['rehydrationRequired'] ?? false) === true, 'eligible permitted failover requires explicit rehydration');
-expect(($projected['failoverAlias'] ?? '') === 'pool-b', 'failover selects the distinct permitted allowance');
-expect(($projected['contextLoss'] ?? false) === true, 'cross-identity failover discloses context loss');
-expect(($projected['profileAlias'] ?? '') === 'pool-a', 'profile is not switched until explicit rehydration');
-$queueState = $turns->queue($session['id']);
-expect(count($queueState['pending'] ?? []) >= 1, 'failover pause retains the queued follow-up');
-$claimedAfterQuota = false;
-foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
-    if (($command['payload']['sessionId'] ?? '') === $session['id']) {
-        $claimedAfterQuota = true;
-    }
-}
-expect(!$claimedAfterQuota, 'quota_blocked sessions do not claim the retained follow-up');
-$turnCount = (int) $pdo->query("SELECT COUNT(*) FROM turns WHERE session_id = " . $pdo->quote($session['id']))->fetchColumn();
-expect($turnCount === 2, 'quota failover does not duplicate the ambiguous turn');
-
 $interactionId = Ids::uuid();
 $pdo->prepare(
     'INSERT INTO interactions
@@ -288,27 +389,96 @@ $pdo->prepare(
     'schema_json' => '{}',
     'state' => 'pending',
 ]);
-
-$rehydrated = $credentials->acceptRehydration($session['id'], [
-    'expectedRevision' => (int) $session['revision'],
-    'profileAlias' => 'pool-b',
-]);
-expect(($rehydrated['replacement'] ?? false) === true && ($rehydrated['contextLoss'] ?? false) === true, 'explicit rehydration records replacement and context loss');
-expect(is_array($rehydrated['reseed'] ?? null) && ($rehydrated['reseed']['queuedCount'] ?? 0) >= 1, 'rehydration reseeds the retained queue');
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $quotaEvent);
+$turns->applyAcceptedEvent((string) $claimed['id'], $quotaEvent);
 $session = $sessions->get($session['id']) ?? $session;
-expect(($session['profileAlias'] ?? '') === 'pool-b', 'explicit rehydration switches the session profile');
-expect(($session['nativeSessionRef'] ?? null) === null, 'rehydration does not claim the previous native session');
-expect(($session['rehydrationRequired'] ?? true) === false, 'rehydration clears the required flag');
+$projected = $turns->projection($session);
+expect(($projected['state'] ?? '') !== 'quota_blocked', 'quota exhaustion continues automatically when another key is available');
+expect(($projected['quotaResetAt'] ?? null) === null, 'unconfirmed quota reset is not recorded');
+expect(($projected['rehydrationRequired'] ?? false) === false, 'automatic handoff does not require owner rehydration');
+expect(($projected['profileAlias'] ?? '') === 'pool-b', 'exhaustion selects the next available API key');
+expect(($projected['contextLoss'] ?? false) === true, 'cross-identity handoff discloses context loss');
+expect(($session['nativeSessionRef'] ?? null) === null, 'identity change forgets the previous native session');
+$queueState = $turns->queue($session['id']);
+expect(count($queueState['pending'] ?? []) >= 1, 'automatic handoff retains the queued follow-up');
+$claimedAfterQuota = null;
+foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+    if (($command['payload']['sessionId'] ?? '') === $session['id']) {
+        $claimedAfterQuota = $command;
+    }
+}
+expect(is_array($claimedAfterQuota) && (($claimedAfterQuota['payload']['profileAlias'] ?? '') === 'pool-b'), 'the retained follow-up uses the next available key');
+$turnCount = (int) $pdo->query("SELECT COUNT(*) FROM turns WHERE session_id = " . $pdo->quote($session['id']))->fetchColumn();
+expect($turnCount === 2, 'quota handoff does not duplicate the failed turn');
 $stale = $pdo->prepare('SELECT state FROM interactions WHERE id = :id');
 $stale->execute(['id' => $interactionId]);
-expect($stale->fetchColumn() === 'stale', 'rehydration marks open approvals stale');
+expect($stale->fetchColumn() === 'stale', 'automatic handoff marks open approvals stale');
 $marker = $pdo->prepare("SELECT content FROM messages WHERE session_id = :session_id AND origin = 'system' ORDER BY sequence DESC LIMIT 1");
 $marker->execute(['session_id' => $session['id']]);
 $markerText = (string) $marker->fetchColumn();
-expect(str_contains($markerText, 'Replacement native session') && str_contains($markerText, 'Stale approvals were not replayed'), 'rehydration writes a bounded replacement marker');
+expect(str_contains($markerText, 'Replacement native session') && str_contains($markerText, 'Stale approvals were not replayed'), 'automatic handoff writes a bounded replacement marker');
+$quotaNotice = $pdo->prepare("SELECT COUNT(*) FROM notifications WHERE session_id = :session_id AND kind = 'quota_blocked'");
+$quotaNotice->execute(['session_id' => $session['id']]);
+expect((int) $quotaNotice->fetchColumn() === 0, 'rotation from one key to the next does not notify');
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE id = :id")
+    ->execute(['id' => $claimedAfterQuota['id']]);
+$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE id = :id")
+    ->execute(['id' => $claimedAfterQuota['payload']['turnId'] ?? '']);
+$pdo->prepare("UPDATE sessions SET state = 'idle' WHERE id = :id")->execute(['id' => $session['id']]);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) WHERE worker_id = :worker_id AND alias = 'pool-a'")
+    ->execute(['worker_id' => $workerId]);
+$credentials->releaseConfirmedQuotaPauses();
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'pool-a', 'a due higher-priority reset returns selection to key 1');
+$session = $sessions->get($session['id']) ?? $session;
+$session = $sessions->get($session['id']) ?? $session;
+$turns->send($session, [
+    'text' => 'after key 1 reset',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'fail-reset-back-' . $suffix,
+    'expectedSessionRevision' => $session['revision'],
+]);
+$claimedResetBack = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $session['id']) {
+            $claimedResetBack = $command;
+        }
+    }
+    if (is_array($claimedResetBack)) {
+        break;
+    }
+}
+expect(is_array($claimedResetBack) && (($claimedResetBack['payload']['profileAlias'] ?? '') === 'pool-a'), 'key 1 reset returns traffic to key 1 while key 2 is still ready');
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE id = :id")
+    ->execute(['id' => $claimedResetBack['id']]);
+$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE id = :id")
+    ->execute(['id' => $claimedResetBack['payload']['turnId'] ?? '']);
+$pdo->prepare("UPDATE sessions SET state = 'idle' WHERE id = :id")->execute(['id' => $session['id']]);
 
 $credentials->publishStatus($workerId, [
     'profiles' => [[
+        'alias' => 'pool-a',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****aaaa',
+        'accountAllowanceRef' => 'allowance:poolaaa',
+        'allowanceKnown' => true,
+        'health' => 'exhausted',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ], [
+        'alias' => 'pool-a-sibling',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****aaab',
+        'accountAllowanceRef' => 'allowance:poolaaa',
+        'allowanceKnown' => true,
+        'health' => 'exhausted',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ], [
         'alias' => 'pool-b',
         'method' => 'user_api_key',
         'maskedIdentifier' => '****bbbb',
@@ -317,6 +487,15 @@ $credentials->publishStatus($workerId, [
         'health' => 'ready',
         'enabled' => true,
         'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ], [
+        'alias' => 'unknown-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****cccc',
+        'allowanceKnown' => false,
+        'health' => 'exhausted',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
         'remainingQuotaStatus' => 'unknown',
     ]],
 ]);
@@ -357,9 +536,12 @@ $queue->acceptEvent($workerId, (int) $worker['epoch'], $noAltEvent);
 $turns->applyAcceptedEvent((string) $claimedNoAlt['id'], $noAltEvent);
 $noAlt = $sessions->get($noAlt['id']) ?? $noAlt;
 $noAltProjected = $turns->projection($noAlt);
-expect(($noAltProjected['state'] ?? '') === 'quota_blocked', 'no alternative leaves the session quota_blocked');
-expect(($noAltProjected['rehydrationRequired'] ?? false) === false, 'unknown or shared alternatives are not used as failover');
-expect(($noAltProjected['profileAlias'] ?? '') === 'pool-b', 'no alternative does not switch profiles');
+expect(($noAltProjected['state'] ?? '') === 'quota_blocked', 'all keys exhausted leaves the session quota_blocked');
+expect(($noAltProjected['rehydrationRequired'] ?? false) === false, 'all-keys exhaustion does not require rehydration');
+expect(($noAltProjected['profileAlias'] ?? '') === 'pool-b', 'all-keys exhaustion keeps the last used key as metadata');
+$noAltNotice = $pdo->prepare("SELECT safe_text FROM notifications WHERE session_id = :session_id AND kind = 'quota_blocked'");
+$noAltNotice->execute(['session_id' => $noAlt['id']]);
+expect($noAltNotice->fetchColumn() === 'All available keys are exhausted', 'all-keys exhaustion writes a quota notification');
 
 $credentials->handleThrottle($workerId, 'pool-b', 2);
 $throttled = $credentials->findByAlias($workerId, 'pool-b');
@@ -391,6 +573,155 @@ try {
     $authBlocked = $error->getMessage() === 'profile_auth_failed';
 }
 expect($authBlocked, 'auth_failed credentials are not retried indefinitely');
+$unknownSession = $sessions->create($workspaceId, $workerId, ['title' => 'Unknown ' . $suffix, 'profileAlias' => 'pool-b']);
+$turns->send($unknownSession, [
+    'text' => 'unknown failure',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'fail-unknown-' . $suffix,
+    'expectedSessionRevision' => $unknownSession['revision'],
+]);
+$claimedUnknown = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $unknownSession['id']) {
+            $claimedUnknown = $command;
+        }
+    }
+    if (is_array($claimedUnknown)) {
+        break;
+    }
+}
+$unknownEvent = [
+    'eventId' => 'fail-unknown-' . $suffix,
+    'commandId' => $claimedUnknown['id'],
+    'fencingGeneration' => $claimedUnknown['fencingGeneration'],
+    'attempt' => $claimedUnknown['attempt'],
+    'status' => 'failed',
+    'result' => [
+        'error' => 'mystery',
+        'terminal' => 'failed',
+        'retryable' => false,
+        'failureClass' => 'unknown',
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $unknownEvent);
+$turns->applyAcceptedEvent((string) $claimedUnknown['id'], $unknownEvent);
+$unknownSession = $sessions->get($unknownSession['id']) ?? $unknownSession;
+expect(($unknownSession['profileAlias'] ?? '') === 'pool-b', 'unknown errors do not rotate keys');
+expect(($unknownSession['state'] ?? '') !== 'quota_blocked', 'unknown errors do not quota-block the session');
+$authSession = $sessions->create($workspaceId, $workerId, ['title' => 'Auth ' . $suffix, 'profileAlias' => 'pool-b']);
+$turns->send($authSession, [
+    'text' => 'auth failure',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'fail-auth-' . $suffix,
+    'expectedSessionRevision' => $authSession['revision'],
+]);
+$claimedAuth = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $authSession['id']) {
+            $claimedAuth = $command;
+        }
+    }
+    if (is_array($claimedAuth)) {
+        break;
+    }
+}
+$authEvent = [
+    'eventId' => 'fail-auth-' . $suffix,
+    'commandId' => $claimedAuth['id'],
+    'fencingGeneration' => $claimedAuth['fencingGeneration'],
+    'attempt' => $claimedAuth['attempt'],
+    'status' => 'failed',
+    'result' => [
+        'error' => 'unauthorized',
+        'terminal' => 'failed',
+        'retryable' => false,
+        'failureClass' => 'auth_failure',
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $authEvent);
+$turns->applyAcceptedEvent((string) $claimedAuth['id'], $authEvent);
+$authSession = $sessions->get($authSession['id']) ?? $authSession;
+$poolBAfterAuth = $credentials->findByAlias($workerId, 'pool-b');
+expect(($authSession['profileAlias'] ?? '') === 'pool-b', 'auth failure does not rotate keys');
+expect(is_array($poolBAfterAuth) && (string) $poolBAfterAuth['health'] === 'auth_failed', 'auth failure marks the current key auth_failed');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'pool-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'accountAllowanceRef' => 'allowance:poolbbb',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ]],
+]);
+$billingSession = $sessions->create($workspaceId, $workerId, ['title' => 'Billing ' . $suffix, 'profileAlias' => 'pool-b']);
+$turns->send($billingSession, [
+    'text' => 'billing disabled',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'fail-billing-' . $suffix,
+    'expectedSessionRevision' => $billingSession['revision'],
+]);
+$claimedBilling = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $billingSession['id']) {
+            $claimedBilling = $command;
+        }
+    }
+    if (is_array($claimedBilling)) {
+        break;
+    }
+}
+$billingAlias = is_array($claimedBilling) ? (string) ($claimedBilling['payload']['profileAlias'] ?? '') : '';
+$billingEvent = [
+    'eventId' => 'fail-billing-' . $suffix,
+    'commandId' => $claimedBilling['id'] ?? '',
+    'fencingGeneration' => $claimedBilling['fencingGeneration'] ?? 0,
+    'attempt' => $claimedBilling['attempt'] ?? 0,
+    'status' => 'failed',
+    'result' => [
+        'error' => 'billing_disabled',
+        'terminal' => 'failed',
+        'retryable' => false,
+        'failureClass' => 'billing_disabled',
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $billingEvent);
+$turns->applyAcceptedEvent((string) ($claimedBilling['id'] ?? ''), $billingEvent);
+$billingSession = $sessions->get($billingSession['id']) ?? $billingSession;
+$billingKey = $billingAlias !== '' ? $credentials->findByAlias($workerId, $billingAlias) : null;
+expect(($billingSession['profileAlias'] ?? '') === $billingAlias, 'billing disabled does not rotate keys');
+expect(($billingSession['state'] ?? '') !== 'quota_blocked', 'billing disabled does not quota-block the session');
+expect(is_array($billingKey) && (string) $billingKey['health'] === 'unavailable', 'billing disabled marks the current key unavailable');
+$billingNotice = $pdo->prepare("SELECT COUNT(*) FROM notifications WHERE session_id = :session_id AND kind = 'quota_blocked'");
+$billingNotice->execute(['session_id' => $billingSession['id']]);
+expect((int) $billingNotice->fetchColumn() === 0, 'billing disabled does not write a quota notification');
+if ($billingAlias !== '') {
+    $credentials->publishStatus($workerId, [
+        'profiles' => [[
+            'alias' => $billingAlias,
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****bbbb',
+            'accountAllowanceRef' => $billingAlias === 'pool-b' ? 'allowance:poolbbb' : 'allowance:poolaaa',
+            'allowanceKnown' => $billingAlias === 'pool-b' || $billingAlias === 'pool-a',
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ]],
+    ]);
+}
 
 $credentials->publishStatus($workerId, [
     'profiles' => [[
@@ -596,8 +927,8 @@ $mismatchEvent = [
 $queue->acceptEvent($workerId, (int) $worker['epoch'], $mismatchEvent);
 $turns->applyAcceptedEvent((string) $claimedMismatch['id'], $mismatchEvent);
 $mismatch = $sessions->get($mismatch['id']) ?? $mismatch;
-expect(($mismatch['rehydrationRequired'] ?? false) === false, 'a model-mismatched candidate is not selected for failover');
-expect(($mismatch['profileAlias'] ?? '') === 'pool-a', 'model mismatch does not switch profiles');
+expect(($mismatch['rehydrationRequired'] ?? false) === false, 'automatic handoff does not require rehydration when a later key is ready');
+expect(($mismatch['profileAlias'] ?? '') === 'pool-b', 'permitFailover is not required for automatic handoff');
 
 $credentials->publishStatus($workerId, [
     'profiles' => [[
@@ -622,6 +953,8 @@ $credentials->publishStatus($workerId, [
         'remainingQuotaStatus' => 'unknown',
     ]],
 ]);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias IN ('pool-b', 'unknown-b', 'pool-c')")
+    ->execute(['worker_id' => $workerId]);
 $samePool = $sessions->create($workspaceId, $workerId, ['title' => 'Same pool ' . $suffix, 'profileAlias' => 'pool-a']);
 $turns->send($samePool, [
     'text' => 'FIXTURE_QUOTA same pool',
@@ -658,7 +991,8 @@ $sameEvent = [
 $queue->acceptEvent($workerId, (int) $worker['epoch'], $sameEvent);
 $turns->applyAcceptedEvent((string) $claimedSame['id'], $sameEvent);
 $samePool = $sessions->get($samePool['id']) ?? $samePool;
-expect(($samePool['failoverAlias'] ?? null) !== 'pool-a-sibling', 'a second alias on the same allowance is not a failover candidate');
+expect(($samePool['profileAlias'] ?? '') !== 'pool-a-sibling', 'a second alias on the same allowance is not spare capacity');
+expect(($samePool['state'] ?? '') === 'quota_blocked', 'shared-pool exhaustion pauses when no other pool is available');
 
 $credentials->publishStatus($workerId, [
     'profiles' => [[
@@ -679,6 +1013,8 @@ $credentials->patchPolicy((string) $poolB['id'], [
     'retryOnConfirmedReset' => false,
     'permitFailover' => true,
 ]);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias <> 'pool-b' AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
 $resetOff = $sessions->create($workspaceId, $workerId, ['title' => 'Reset off ' . $suffix, 'profileAlias' => 'pool-b']);
 $turns->send($resetOff, [
     'text' => 'FIXTURE_QUOTA reset off',
@@ -728,20 +1064,67 @@ $turns->applyAcceptedEvent((string) $claimedResetOff['id'], $resetOffEvent);
 $runs = new WorkflowRunService($pdo, $changes, $turns);
 $runs->tickDue();
 $resetOff = $sessions->get($resetOff['id']) ?? $resetOff;
-expect(($resetOff['state'] ?? '') === 'quota_blocked', 'confirmed reset does not retry when the owner flag is off');
-
 $poolB = $credentials->findByAlias($workerId, 'pool-b');
-$credentials->patchPolicy((string) $poolB['id'], [
-    'expectedRevision' => (int) $poolB['revision'],
-    'retryOnConfirmedReset' => true,
-]);
-$runs->tickDue();
-$resetOff = $sessions->get($resetOff['id']) ?? $resetOff;
-$poolB = $credentials->findByAlias($workerId, 'pool-b');
-expect(($resetOff['state'] ?? '') === 'queued', 'confirmed reset retries only when the owner flag is on');
+expect(($resetOff['state'] ?? '') === 'queued', 'confirmed reset retries automatically without an owner flag');
 expect(is_array($poolB) && (string) $poolB['health'] === 'ready', 'confirmed reset restores the exhausted allowance');
 $resetTurnCount = (int) $pdo->query("SELECT COUNT(*) FROM turns WHERE session_id = " . $pdo->quote($resetOff['id']))->fetchColumn();
 expect($resetTurnCount === 2, 'confirmed reset retry does not duplicate the failed turn');
+$futureReset = gmdate('c', time() + 3600);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND alias <> 'pool-b' AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'pool-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'accountAllowanceRef' => 'allowance:poolbbb',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ]],
+]);
+$resetStore = $sessions->create($workspaceId, $workerId, ['title' => 'Reset store ' . $suffix, 'profileAlias' => 'pool-b']);
+$turns->send($resetStore, [
+    'text' => 'FIXTURE_QUOTA future reset',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'fail-reset-store-' . $suffix,
+    'expectedSessionRevision' => $resetStore['revision'],
+]);
+$claimedResetStore = null;
+for ($i = 0; $i < 8; $i++) {
+    foreach ($queue->claim($workerId, (int) $worker['epoch'], 2) as $command) {
+        if (($command['payload']['sessionId'] ?? '') === $resetStore['id']) {
+            $claimedResetStore = $command;
+        }
+    }
+    if (is_array($claimedResetStore)) {
+        break;
+    }
+}
+$resetStoreEvent = [
+    'eventId' => 'fail-reset-store-' . $suffix,
+    'commandId' => $claimedResetStore['id'],
+    'fencingGeneration' => $claimedResetStore['fencingGeneration'],
+    'attempt' => $claimedResetStore['attempt'],
+    'status' => 'failed',
+    'result' => [
+        'error' => 'quota_exhausted',
+        'terminal' => 'failed',
+        'retryable' => false,
+        'failureClass' => 'quota_exhausted',
+        'quotaResetAt' => $futureReset,
+    ],
+];
+$queue->acceptEvent($workerId, (int) $worker['epoch'], $resetStoreEvent);
+$turns->applyAcceptedEvent((string) $claimedResetStore['id'], $resetStoreEvent);
+$storedReset = $credentials->findByAlias($workerId, 'pool-b');
+$resetStore = $sessions->get($resetStore['id']) ?? $resetStore;
+expect(is_array($storedReset) && (string) $storedReset['health'] === 'exhausted' && is_string($storedReset['reset_at'] ?? null) && $storedReset['reset_at'] !== '', 'confirmed quota reset is stored on the exhausted key');
+expect(($resetStore['state'] ?? '') === 'quota_blocked', 'a future confirmed reset keeps the session paused until that time');
 
 $resumeBlocked = false;
 $poolB = $credentials->findByAlias($workerId, 'pool-b');
@@ -775,7 +1158,9 @@ $credentials->publishStatus($workerId, [
         'remainingQuotaStatus' => 'unknown',
     ]],
 ]);
-$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE worker_id = :worker_id AND status IN ('claimed', 'running', 'dispatching')")
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE worker_id = :worker_id AND status IN ('queued', 'claimed', 'running', 'dispatching')")
+    ->execute(['worker_id' => $workerId]);
+$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE session_id IN (SELECT id FROM sessions WHERE worker_id = :worker_id) AND status IN ('queued', 'claimed', 'dispatching', 'running')")
     ->execute(['worker_id' => $workerId]);
 $budget = $credentials->publicBudget();
 $credentials->patchBudget([
@@ -855,6 +1240,24 @@ $switched = $sessions->patch($manual['id'], [
 ]);
 expect(($switched['profileAlias'] ?? '') === 'pool-a', 'manual profile selection remains available at a quota-blocked safe boundary');
 expect(($switched['contextLoss'] ?? false) === true, 'manual quota-boundary switch discloses context loss');
+
+$pdo->prepare("UPDATE sessions SET state = 'quota_blocked', rehydration_required = 0 WHERE id = :id")->execute(['id' => $noAlt['id']]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'pool-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'accountAllowanceRef' => 'allowance:poolbbb',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ]],
+]);
+$runs->tickDue();
+$noAlt = $sessions->get($noAlt['id']) ?? $noAlt;
+expect(($noAlt['state'] ?? '') !== 'quota_blocked', 'a quota-blocked session resumes automatically when any key becomes available');
 
 $pdo->prepare('UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 SECOND) WHERE id = :id')->execute(['id' => $workerId]);
 $app = new App($config, $root . '/migrations');

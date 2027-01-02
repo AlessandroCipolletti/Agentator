@@ -173,7 +173,7 @@ final class NotificationService
             $sessionId,
             'quota-blocked:' . $sessionId . ':' . $turnId,
             'quota_blocked',
-            'A session is blocked by quota',
+            'All available keys are exhausted',
         );
     }
 

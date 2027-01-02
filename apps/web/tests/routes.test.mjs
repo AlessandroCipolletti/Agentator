@@ -133,7 +133,7 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /not identical/);
   assert.match(session, /awaiting_answer/);
   assert.match(session, /Waiting for an owner/);
-  assert.match(session, /Quota is blocked/);
+  assert.match(session, /All available API keys are exhausted/);
   assert.match(session, /explicit rehydration/);
   assert.match(session, /Context and cache are lost/);
   assert.match(session, /Rehydrate explicitly/);

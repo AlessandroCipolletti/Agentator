@@ -84,10 +84,7 @@ export async function runProductionTurn(options: {
     effort = choice.effort;
     const stats = options.journal.sessionDispatchStats(sessionId);
     const budget = options.journal.loadBudget();
-    const sessionAlias = typeof options.payload.sessionProfileAlias === "string" && options.payload.sessionProfileAlias !== ""
-      ? options.payload.sessionProfileAlias
-      : (typeof options.payload.profileAlias === "string" && options.payload.profileAlias !== "" ? options.payload.profileAlias : "cached-login");
-    childCannotChangeProfile(sessionAlias, options.payload.profileAlias);
+    childCannotChangeProfile("", options.payload.profileAlias);
     const decision = resolveDispatchProfile({
       agentDataDir: options.agentDataDir,
       alias: options.payload.profileAlias,
@@ -194,7 +191,11 @@ export async function runProductionTurn(options: {
     if (!probe.available) {
       return fail(options, started, probe.blockedReason ?? "adapter_unavailable", false, null, settleGit());
     }
-    const stored = options.journal.nativeSession(sessionId);
+    let stored = options.journal.nativeSession(sessionId);
+    if (stored && stored.authIdentityRef !== identityRef) {
+      options.journal.forgetNativeSession(sessionId);
+      stored = null;
+    }
     if (stored) {
       native = await adapter.resumeSession(
         {

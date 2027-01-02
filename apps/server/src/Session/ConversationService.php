@@ -47,7 +47,7 @@ final class ConversationService
                 ? self::titleFromPrompt($input['firstPrompt'], $kind === 'global' ? 'Global session' : 'New session')
                 : ($kind === 'global' ? 'Global session' : 'New session'));
         $id = Ids::uuid();
-        $profileAlias = (new CredentialService($this->pdo, $this->changes))->resolveAlias($workerId, $input['profileAlias'] ?? null);
+        $profileAlias = (new CredentialService($this->pdo, $this->changes))->metadataDispatchAlias($workerId);
         $this->pdo->beginTransaction();
         try {
             $insert = $this->pdo->prepare(

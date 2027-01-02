@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -41,4 +43,67 @@ test("worker start is no longer a Step 05 no-op", async () => {
   const source = await readFile(resolve(root, "src/cli.ts"), "utf8");
   assert.match(source, /startWorker/);
   assert.equal(source.includes("Heartbeat and polling are Step 06"), false);
+});
+
+test("credentials add accepts a priority and list prints it without the secret", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentator-cli-"));
+  const secret = "gb_cli_priority_key_55bb";
+  try {
+    const added = spawnSync("node", ["dist/cli.js", "credentials-add", "priority-key", "2"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${secret}\n`,
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(added.status, 0);
+    assert.equal(added.stdout.includes(secret), false);
+    assert.match(added.stdout, /added alias priority-key/);
+    assert.match(added.stdout, /priority 2/);
+    const listed = spawnSync("node", ["dist/cli.js", "credentials-list"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(listed.status, 0);
+    assert.equal(listed.stdout.includes(secret), false);
+    assert.match(listed.stdout, /priority-key/);
+    assert.match(listed.stdout, /\t2\t/);
+    const stored = readFileSync(join(dir, "profiles.json"), "utf8");
+    assert.equal(stored.includes(secret), false);
+    assert.match(stored, /"priority": 2/);
+    const missing = spawnSync("node", ["dist/cli.js", "credentials-add"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${secret}\n`,
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /invalid_alias/);
+    const extra = spawnSync("node", ["dist/cli.js", "credentials-add", "priority-key", "2", "extra"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${secret}\n`,
+      env: {
+        ...process.env,
+        AGENT_DATA_DIR: dir,
+        AGENTATOR_CREDENTIAL_STORE: "file",
+      },
+    });
+    assert.equal(extra.status, 1);
+    assert.match(extra.stderr, /unexpected_argument/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

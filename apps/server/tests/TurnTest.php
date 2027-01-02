@@ -102,6 +102,10 @@ $replay = $turns->send($sessionA, [
     'expectedSessionRevision' => 1,
 ]);
 expect(($first['turn']['id'] ?? '') === ($replay['turn']['id'] ?? ''), 'duplicate clientMessageId returns the original turn');
+$turnPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$turnPayloadStmt->execute(['id' => $first['turn']['id'] ?? '']);
+$turnPayload = json_decode((string) $turnPayloadStmt->fetchColumn(), true);
+expect(($turnPayload['profileAlias'] ?? '') === 'cached-login', 'turn dispatch falls back to cached login when no API key exists');
 $conflict = false;
 try {
     $turns->send($sessionA, [

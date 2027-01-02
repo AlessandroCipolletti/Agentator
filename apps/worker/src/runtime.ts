@@ -8,7 +8,7 @@ import { executeFixtureCommand } from "./execution/fixture.js";
 import { applyFixtureCommit } from "./execution/fixture-git.js";
 import { attachmentPolicyFromPayload, attachmentRefsFromPayload, currentAttachmentMeta, rootsFromPayload, validateAttachmentRefs } from "./execution/attachments.js";
 import { runProductionTurn } from "./execution/turn.js";
-import { childCannotChangeProfile, resolveDispatchProfile } from "./credentials/policy.js";
+import { childCannotChangeProfile, commandDispatchAlias, resolveDispatchProfile } from "./credentials/policy.js";
 import { applyRemotePolicy, markProfileHealth } from "./credentials/store.js";
 import { publishPayload } from "./credentials/status.js";
 import { pinnedCatalogue, validateLocalSelection } from "./provider/catalogue.js";
@@ -417,12 +417,7 @@ async function runCommand(options: {
           allowFixture: true,
         });
         const budget = options.journal.loadBudget();
-        const sessionAlias = typeof options.command.payload.sessionProfileAlias === "string" && options.command.payload.sessionProfileAlias !== ""
-          ? options.command.payload.sessionProfileAlias
-          : (typeof options.command.payload.profileAlias === "string" && options.command.payload.profileAlias !== ""
-            ? options.command.payload.profileAlias
-            : "cached-login");
-        childCannotChangeProfile(sessionAlias, options.command.payload.profileAlias);
+        childCannotChangeProfile("", options.command.payload.profileAlias);
         resolveDispatchProfile({
           agentDataDir: options.agentDataDir,
           alias: options.command.payload.profileAlias,
@@ -557,7 +552,7 @@ async function runCommand(options: {
       options.journal.rememberDispatchNative(dispatchId, `fixture:${options.command.id}`);
       maybeCrash("after_dispatch", process.env, options.command.payload ?? {});
       if (fixtureText.includes("FIXTURE_THROTTLE")) {
-        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        const alias = commandDispatchAlias(options.agentDataDir, options.command.payload.profileAlias);
         markProfileHealth(options.agentDataDir, alias, "throttled", "rate_throttle", null, new Date(Date.now() + 2000).toISOString());
         executed = {
           status: "failed",
@@ -572,7 +567,7 @@ async function runCommand(options: {
           receipt: { commandId: options.command.id, executed: true, reason: "rate_throttle" },
         };
       } else if (fixtureText.includes("FIXTURE_AUTH")) {
-        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        const alias = commandDispatchAlias(options.agentDataDir, options.command.payload.profileAlias);
         markProfileHealth(options.agentDataDir, alias, "auth_failed", "auth_failed");
         executed = {
           status: "failed",
@@ -586,7 +581,7 @@ async function runCommand(options: {
           receipt: { commandId: options.command.id, executed: true, reason: "auth_failure" },
         };
       } else if (fixtureText.includes("FIXTURE_QUOTA")) {
-        const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+        const alias = commandDispatchAlias(options.agentDataDir, options.command.payload.profileAlias);
         markProfileHealth(
           options.agentDataDir,
           alias,
@@ -781,7 +776,7 @@ async function runCommand(options: {
       });
       executed = { status: turn.status, result: turn.result, receipt: turn.receipt };
       const failureClass = typeof turn.result.failureClass === "string" ? turn.result.failureClass : null;
-      const alias = typeof options.command.payload.profileAlias === "string" ? options.command.payload.profileAlias : "cached-login";
+      const alias = commandDispatchAlias(options.agentDataDir, options.command.payload.profileAlias);
       if (failureClass === "quota_exhausted") {
         markProfileHealth(
           options.agentDataDir,
@@ -988,11 +983,14 @@ async function classifyOpenDispatch(
   const nativeId = dispatch.nativeId ?? journal.dispatchNative(dispatch.dispatchId);
   if (!fixtureAdapter && grokAdapter === SIGNED_OFF_ADAPTER && nativeId) {
     const adapter = new GrokAcpAdapter(journal);
+    const storedDispatch = journal.getDispatch(dispatch.commandId);
+    const appSessionId = storedDispatch?.sessionId || dispatch.commandId;
+    const storedNative = journal.nativeSession(appSessionId);
     const inspected = await adapter.inspectTurn({
-      appSessionId: dispatch.commandId,
+      appSessionId,
       nativeSessionId: nativeId,
       adapterVersion: "2.0.21",
-      authIdentityRef: "cached-grok-login",
+      authIdentityRef: storedNative?.authIdentityRef ?? "cached-grok-login",
     }, dispatch.dispatchId);
     inspect = inspected.classification;
   }

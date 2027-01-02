@@ -14,6 +14,8 @@ use Agentator\Server\Queue\ChangeLog;
 use Agentator\Server\Queue\CommandQueue;
 use Agentator\Server\Session\ConversationService;
 use Agentator\Server\Session\TurnService;
+use Agentator\Server\Workflow\WorkflowRunService;
+use Agentator\Server\Workflow\WorkflowService;
 use Agentator\Server\Workspace\InventoryService;
 use Agentator\Server\Workspace\ProjectService;
 
@@ -93,6 +95,8 @@ $published = $credentials->publishStatus($workerId, [
             'enabled' => true,
             'permittedModels' => ['grok-4.7', 'grok-4.6'],
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 10,
+            'resetAt' => '2027-01-03T10:00:00+00:00',
         ],
         [
             'alias' => 'build-user',
@@ -104,6 +108,8 @@ $published = $credentials->publishStatus($workerId, [
             'enabled' => true,
             'permittedModels' => ['grok-4.7'],
             'remainingQuotaStatus' => 'unknown',
+            'priority' => 1,
+            'resetAt' => '2027-01-08T10:00:00+00:00',
         ],
         [
             'alias' => 'unknown-pool',
@@ -132,6 +138,65 @@ expect(is_array($shared) && ($shared['shared'] ?? false) === true && count($shar
 expect(in_array('unknown-pool', $published['allowances']['unknownIdentityAliases'], true), 'unknown identity is not invented as a fresh pool');
 expect(($published['usage']['remainingQuotaStatus'] ?? '') === 'unknown', 'GET metadata keeps remaining quota unknown');
 expect(($published['budget']['providerSpendingPolicy'] ?? '') === 'observed_usage_json', 'provider-side spending policy status is recorded');
+$publishedByAlias = [];
+foreach ($published['items'] as $item) {
+    $publishedByAlias[(string) ($item['alias'] ?? '')] = $item;
+}
+expect(($publishedByAlias['cached-login']['resetAt'] ?? '') === '2027-01-03T10:00:00+00:00', 'cached login keeps its own published reset time');
+expect(($publishedByAlias['build-user']['resetAt'] ?? '') === '2027-01-08T10:00:00+00:00', 'published API key keeps its own reset time');
+expect(($publishedByAlias['build-user']['priority'] ?? 0) === 1, 'published API key keeps its own priority');
+expect(($publishedByAlias['build-user']['resetAt'] ?? '') !== ($publishedByAlias['cached-login']['resetAt'] ?? ''), 'published API key does not inherit the cached-login reset time');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'dispatch selects the highest-priority available API key');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') !== 'cached-login', 'cached login is not selected while an API key exists');
+$credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'an exhausted higher-priority key yields the next available API key');
+$credentials->markHealth($workerId, 'unknown-pool', 'exhausted', 'quota_exhausted');
+$sharedBlocked = false;
+try {
+    $credentials->selectDispatchAlias($workerId, 'grok-4.7');
+} catch (InvalidArgumentException $error) {
+    $sharedBlocked = $error->getMessage() === 'profile_unavailable';
+}
+expect($sharedBlocked, 'when every API key is unavailable dispatch fails closed without using cached login');
+$credentials->publishStatus($workerId, [
+    'profiles' => [
+        [
+            'alias' => 'cached-login',
+            'method' => 'cached_login',
+            'maskedIdentifier' => 'cached Grok login',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 10,
+        ],
+        [
+            'alias' => 'build-user',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****9f2a',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 1,
+        ],
+        [
+            'alias' => 'unknown-pool',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****bbbb',
+            'allowanceKnown' => false,
+            'health' => 'unknown',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ],
+    ],
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'a restored higher-priority key is selected again');
 
 $secretRejected = false;
 try {
@@ -231,7 +296,7 @@ $projects = new ProjectService($pdo, $changes, $inventory);
 $sessions = new ConversationService($pdo, $changes, $projects, $inventory, $workers);
 $turns = new TurnService($pdo, $changes);
 $session = $sessions->create($workspaceId, $workerId, ['title' => 'Credential session', 'profileAlias' => 'cached-login']);
-expect(($session['profileAlias'] ?? '') === 'cached-login', 'session creation stores the selected profile alias');
+expect(($session['profileAlias'] ?? '') === 'build-user', 'session creation stores the automatically selected API key');
 $accepted = $turns->send($session, [
     'text' => 'record usage without inventing quota',
     'clientMessageId' => 'cred-usage',
@@ -243,23 +308,444 @@ $accepted = $turns->send($session, [
 $payloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
 $payloadStmt->execute(['id' => $accepted['turn']['id'] ?? '']);
 $payload = json_decode((string) $payloadStmt->fetchColumn(), true);
-expect(($payload['profileAlias'] ?? '') === 'cached-login', 'dispatch payload carries the session profile alias');
-$scopeRejected = false;
+expect(($payload['profileAlias'] ?? '') === 'build-user', 'dispatch payload carries the automatically selected API key');
+$turnAlias = $pdo->prepare('SELECT profile_alias FROM turns WHERE id = :id');
+$turnAlias->execute(['id' => $accepted['turn']['id'] ?? '']);
+expect($turnAlias->fetchColumn() === 'build-user', 'the selected API key is stored on the turn');
+$fresh = $sessions->get($session['id']) ?? $session;
+$override = $turns->send($fresh, [
+    'text' => 'client cannot choose a key',
+    'clientMessageId' => 'cred-scope',
+    'expectedSessionRevision' => $fresh['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'profileAlias' => 'cached-login',
+    'attachmentIds' => [],
+]);
+$overrideStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$overrideStmt->execute(['id' => $override['turn']['id'] ?? '']);
+$overridePayload = json_decode((string) $overrideStmt->fetchColumn(), true);
+expect(($overridePayload['profileAlias'] ?? '') === 'build-user', 'a client profileAlias cannot override automatic selection');
+$modelBlocked = false;
 try {
-    $fresh = $sessions->get($session['id']) ?? $session;
-    $turns->send($fresh, [
-        'text' => 'child cannot change profile',
-        'clientMessageId' => 'cred-scope',
-        'expectedSessionRevision' => $fresh['revision'],
+    $credentials->assertDispatchAllowed($workerId, 'build-user', 'grok-4.6', 'standard', null);
+} catch (InvalidArgumentException $error) {
+    $modelBlocked = $error->getMessage() === 'unsupported_capability';
+}
+expect($modelBlocked, 'a model not permitted on the selected key fails closed');
+$sendModelBlocked = false;
+try {
+    $freshModel = $sessions->get($session['id']) ?? $session;
+    $turns->send($freshModel, [
+        'text' => 'model not permitted on selected key',
+        'clientMessageId' => 'cred-model-block',
+        'expectedSessionRevision' => $freshModel['revision'],
         'selection' => ['kind' => 'native', 'mode' => 'agent'],
-        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
-        'profileAlias' => 'build-user',
+        'model' => ['id' => 'grok-4.6', 'speed' => 'standard'],
         'attachmentIds' => [],
     ]);
 } catch (InvalidArgumentException $error) {
-    $scopeRejected = $error->getMessage() === 'profile_scope';
+    $sendModelBlocked = $error->getMessage() === 'unsupported_capability';
 }
-expect($scopeRejected, 'a prompt cannot implicitly change the credential profile');
+expect($sendModelBlocked, 'send fails closed when the selected key does not permit the model');
+$buildUser = $credentials->findByAlias($workerId, 'build-user');
+$credentials->patchPolicy((string) $buildUser['id'], [
+    'expectedRevision' => (int) $buildUser['revision'],
+    'enabled' => false,
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'a disabled higher-priority key yields the next available API key');
+$buildUser = $credentials->findByAlias($workerId, 'build-user');
+$credentials->patchPolicy((string) $buildUser['id'], [
+    'expectedRevision' => (int) $buildUser['revision'],
+    'enabled' => true,
+    'priority' => 1,
+]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'share-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****cccc',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 2,
+    ]],
+]);
+$credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted');
+$shareB = $credentials->findByAlias($workerId, 'share-b');
+expect(is_array($shareB) && (string) $shareB['health'] === 'exhausted', 'shared-pool exhaustion marks the sibling API key exhausted');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'unknown-pool', 'shared-pool exhausted keys are both unavailable');
+$credentials->publishStatus($workerId, [
+    'profiles' => [
+        [
+            'alias' => 'cached-login',
+            'method' => 'cached_login',
+            'maskedIdentifier' => 'cached Grok login',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 10,
+        ],
+        [
+            'alias' => 'build-user',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****9f2a',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 1,
+        ],
+        [
+            'alias' => 'share-b',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****cccc',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 2,
+        ],
+        [
+            'alias' => 'unknown-pool',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****bbbb',
+            'allowanceKnown' => false,
+            'health' => 'unknown',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ],
+    ],
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'restored shared-pool keys select the highest-priority API key again');
+$blockedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Quota blocked send', 'profileAlias' => 'cached-login']);
+$pdo->prepare("UPDATE credentials_metadata SET health = 'exhausted', reset_at = NULL WHERE worker_id = :worker_id AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
+$pdo->prepare("UPDATE sessions SET state = 'quota_blocked' WHERE id = :id")->execute(['id' => $blockedSession['id']]);
+$blockedSession = $sessions->get($blockedSession['id']) ?? $blockedSession;
+$quotaSendBlocked = false;
+try {
+    $turns->send($blockedSession, [
+        'text' => 'do not continue while every key is exhausted',
+        'clientMessageId' => 'cred-quota-blocked',
+        'expectedSessionRevision' => $blockedSession['revision'],
+        'selection' => ['kind' => 'native', 'mode' => 'agent'],
+        'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+        'profileAlias' => 'unknown-pool',
+        'attachmentIds' => [],
+    ]);
+} catch (InvalidArgumentException $error) {
+    $quotaSendBlocked = $error->getMessage() === 'profile_unavailable';
+}
+$blockedAfter = $sessions->get($blockedSession['id']) ?? $blockedSession;
+expect($quotaSendBlocked && ($blockedAfter['state'] ?? '') === 'quota_blocked', 'a quota-blocked session still refuses a new send while every key is exhausted');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 1,
+    ], [
+        'alias' => 'share-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****cccc',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 2,
+    ], [
+        'alias' => 'unknown-pool',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****bbbb',
+        'allowanceKnown' => false,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ]],
+]);
+$blockedSession = $sessions->get($blockedSession['id']) ?? $blockedSession;
+$turns->send($blockedSession, [
+    'text' => 'continue after a key becomes available',
+    'clientMessageId' => 'cred-quota-resume-send',
+    'expectedSessionRevision' => $blockedSession['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'profileAlias' => 'unknown-pool',
+    'attachmentIds' => [],
+]);
+$blockedAfter = $sessions->get($blockedSession['id']) ?? $blockedSession;
+expect(($blockedAfter['state'] ?? '') !== 'quota_blocked' && ($blockedAfter['profileAlias'] ?? '') === 'build-user', 'a quota-blocked session resumes automatically when a key is available');
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE session_id = :session_id AND status IN ('queued', 'claimed', 'running', 'dispatching')")
+    ->execute(['session_id' => $blockedSession['id']]);
+$pdo->prepare("UPDATE turns SET status = 'succeeded' WHERE session_id = :session_id AND status IN ('queued', 'claimed', 'dispatching', 'running')")
+    ->execute(['session_id' => $blockedSession['id']]);
+$pdo->prepare("UPDATE sessions SET state = 'idle' WHERE id = :id")->execute(['id' => $blockedSession['id']]);
+$workers->heartbeat($worker, [
+    'start' => true,
+    'version' => '0.0.0',
+    'capabilities' => ['heartbeat', 'inventory', 'acp'],
+]);
+$workflows = new WorkflowService($pdo, $changes);
+$runs = new WorkflowRunService($pdo, $changes, $turns);
+$promptDef = $workflows->create([
+    'name' => 'Credential dispatch',
+    'program' => [
+        'schemaVersion' => 1,
+        'name' => 'Credential dispatch',
+        'inputs' => [],
+        'blocks' => [[
+            'id' => 'p1',
+            'type' => 'prompt',
+            'label' => 'Dispatch prompt',
+            'template' => 'Use the selected key',
+            'nativeMode' => 'agent',
+        ]],
+    ],
+]);
+$workflowSession = $sessions->create($workspaceId, $workerId, ['title' => 'Workflow dispatch', 'profileAlias' => 'cached-login']);
+$started = $runs->start($workflowSession, [
+    'text' => 'workflow automatic key',
+    'clientMessageId' => 'cred-workflow',
+    'expectedSessionRevision' => $workflowSession['revision'],
+    'selection' => ['kind' => 'workflow', 'definitionId' => $promptDef['id']],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'profileAlias' => 'cached-login',
+]);
+$runs->tick((string) ($started['run']['id'] ?? ''));
+$workflowPayloadStmt = $pdo->prepare("SELECT payload FROM commands WHERE session_id = :session_id AND type = 'workflow.prompt' LIMIT 1");
+$workflowPayloadStmt->execute(['session_id' => $workflowSession['id']]);
+$workflowPayload = json_decode((string) $workflowPayloadStmt->fetchColumn(), true);
+expect(is_array($workflowPayload) && ($workflowPayload['profileAlias'] ?? '') === 'build-user', 'workflow dispatch uses the automatically selected API key');
+$workflowTurnAlias = $pdo->prepare("SELECT profile_alias FROM turns WHERE session_id = :session_id AND run_id IS NOT NULL LIMIT 1");
+$workflowTurnAlias->execute(['session_id' => $workflowSession['id']]);
+expect($workflowTurnAlias->fetchColumn() === 'build-user', 'workflow turn stores the automatically selected API key');
+$freshRun = $runs->get((string) ($started['run']['id'] ?? '')) ?? [];
+$runs->cancel((string) ($started['run']['id'] ?? ''), ['expectedRevision' => $freshRun['revision'] ?? 0]);
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE session_id = :session_id AND status IN ('queued', 'claimed', 'running', 'dispatching')")
+    ->execute(['session_id' => $workflowSession['id']]);
+
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 9,
+    ], [
+        'alias' => 'share-b',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****cccc',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 2,
+    ]],
+]);
+$republishedPriority = $credentials->findByAlias($workerId, 'build-user');
+expect(is_array($republishedPriority) && (int) $republishedPriority['priority'] === 9, 'worker republish updates the stored API key priority');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'share-b', 'dispatch follows a republished lower priority number');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 1,
+    ]],
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'a restored higher priority number is selected again');
+
+$credentials->handleThrottle($workerId, 'build-user', 30);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'share-b', 'a throttled higher-priority key yields the next available API key');
+$pdo->prepare("UPDATE credentials_metadata SET health = 'ready', throttle_until = NULL WHERE worker_id = :worker_id AND alias = 'build-user'")
+    ->execute(['worker_id' => $workerId]);
+$credentials->handleAuthFailure($workerId, 'build-user');
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'share-b', 'an auth_failed higher-priority key yields the next available API key');
+$credentials->publishStatus($workerId, [
+    'profiles' => [[
+        'alias' => 'build-user',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****9f2a',
+        'accountAllowanceRef' => 'allowance:aaa111',
+        'allowanceKnown' => true,
+        'health' => 'ready',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7'],
+        'remainingQuotaStatus' => 'unknown',
+        'priority' => 1,
+    ]],
+]);
+
+$credentials->markHealth($workerId, 'build-user', 'exhausted', 'quota_exhausted');
+$credentials->publishStatus($workerId, [
+    'profiles' => [
+        [
+            'alias' => 'tie-b',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****tie1',
+            'allowanceKnown' => false,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 3,
+        ],
+        [
+            'alias' => 'tie-a',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****tie2',
+            'allowanceKnown' => false,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 3,
+        ],
+    ],
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'tie-a', 'equal priorities break the tie by alias order');
+$pdo->prepare("DELETE FROM credentials_metadata WHERE worker_id = :worker_id AND alias IN ('tie-a', 'tie-b')")
+    ->execute(['worker_id' => $workerId]);
+$credentials->publishStatus($workerId, [
+    'profiles' => [
+        [
+            'alias' => 'cached-login',
+            'method' => 'cached_login',
+            'maskedIdentifier' => 'cached Grok login',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 10,
+        ],
+        [
+            'alias' => 'build-user',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****9f2a',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 1,
+        ],
+        [
+            'alias' => 'share-b',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****cccc',
+            'accountAllowanceRef' => 'allowance:aaa111',
+            'allowanceKnown' => true,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+            'priority' => 2,
+        ],
+    ],
+]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'build-user', 'dispatch returns to the highest-priority key after throttle and auth recovery');
+
+$pickerSession = $sessions->create($workspaceId, $workerId, ['title' => 'Picker ignored']);
+$patchedPicker = $sessions->patch($pickerSession['id'], [
+    'expectedRevision' => (int) $pickerSession['revision'],
+    'profileAlias' => 'unknown-pool',
+]);
+expect(($patchedPicker['profileAlias'] ?? '') === 'unknown-pool', 'session profile PATCH still stores last-used metadata');
+$pickerAccepted = $turns->send($patchedPicker, [
+    'text' => 'picker cannot choose the dispatch key',
+    'clientMessageId' => 'cred-picker',
+    'expectedSessionRevision' => $patchedPicker['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'attachmentIds' => [],
+]);
+$pickerPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$pickerPayloadStmt->execute(['id' => $pickerAccepted['turn']['id'] ?? '']);
+$pickerPayload = json_decode((string) $pickerPayloadStmt->fetchColumn(), true);
+expect(($pickerPayload['profileAlias'] ?? '') === 'build-user', 'session profile controls do not decide the dispatch key');
+
+$legacySession = $sessions->create($workspaceId, $workerId, ['title' => 'Legacy alias']);
+$pdo->prepare("UPDATE sessions SET profile_alias = 'cached-login' WHERE id = :id")->execute(['id' => $legacySession['id']]);
+$legacySession = $sessions->get($legacySession['id']) ?? $legacySession;
+$legacyAccepted = $turns->send($legacySession, [
+    'text' => 'legacy cached-login session still dispatch',
+    'clientMessageId' => 'cred-legacy',
+    'expectedSessionRevision' => $legacySession['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'fast'],
+    'attachmentIds' => [],
+]);
+$legacyPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$legacyPayloadStmt->execute(['id' => $legacyAccepted['turn']['id'] ?? '']);
+$legacyPayload = json_decode((string) $legacyPayloadStmt->fetchColumn(), true);
+expect(($legacyPayload['profileAlias'] ?? '') === 'build-user' && ($legacyPayload['speed'] ?? '') === 'fast', 'an old session alias still dispatches with the selected key and Fast setting');
+
+$pdo->prepare('UPDATE workers SET updated_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 SECOND) WHERE id = :id')->execute(['id' => $workerId]);
+$httpCreateHeaders = $headers;
+$httpCreateHeaders['Idempotency-Key'] = 'cred-http-create-' . substr($enrolled['id'], 0, 8);
+$httpCreated = $app->handle('POST', '/api/v1/sessions', $httpCreateHeaders, json_encode([
+    'title' => 'HTTP automatic key',
+    'profileAlias' => 'cached-login',
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($httpCreated->status === 200 && (($httpCreated->payload['data']['profileAlias'] ?? '') === 'build-user'), 'HTTP session create ignores a client profileAlias');
+$httpSessionId = (string) ($httpCreated->payload['data']['id'] ?? '');
+$httpSendHeaders = $headers;
+$httpSendHeaders['Idempotency-Key'] = 'cred-http-send-' . substr($enrolled['id'], 0, 8);
+$httpSent = $app->handle('POST', '/api/v1/sessions/' . $httpSessionId . '/messages', $httpSendHeaders, json_encode([
+    'text' => 'http automatic key',
+    'clientMessageId' => 'cred-http-send',
+    'expectedSessionRevision' => (int) ($httpCreated->payload['data']['revision'] ?? 0),
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'profileAlias' => 'cached-login',
+    'attachmentIds' => [],
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+$httpTurnId = (string) ($httpSent->payload['data']['turn']['id'] ?? '');
+$httpPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$httpPayloadStmt->execute(['id' => $httpTurnId]);
+$httpPayload = json_decode((string) $httpPayloadStmt->fetchColumn(), true);
+expect($httpSent->status === 200 && ($httpPayload['profileAlias'] ?? '') === 'build-user', 'HTTP send ignores a client profileAlias and stores the selected key');
+$pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE session_id IN (:picker, :legacy, :http) AND status IN ('queued', 'claimed', 'running', 'dispatching')")
+    ->execute(['picker' => $pickerSession['id'], 'legacy' => $legacySession['id'], 'http' => $httpSessionId]);
+
 $secretPromptRejected = false;
 try {
     $freshSecret = $sessions->get($session['id']) ?? $session;
@@ -476,6 +962,21 @@ $credentials->patchBudget([
     'expectedRevision' => $parallelBudget['revision'],
     'maxParallelSessions' => 1,
 ]);
+$readyUnknown = $credentials->findByAlias($workerId, 'unknown-pool');
+if (is_array($readyUnknown)) {
+    $credentials->publishStatus($workerId, [
+        'profiles' => [[
+            'alias' => 'unknown-pool',
+            'method' => 'user_api_key',
+            'maskedIdentifier' => '****bbbb',
+            'allowanceKnown' => false,
+            'health' => 'ready',
+            'enabled' => true,
+            'permittedModels' => ['grok-4.7', 'grok-4.6'],
+            'remainingQuotaStatus' => 'unknown',
+        ]],
+    ]);
+}
 $capA = $sessions->create($workspaceId, $workerId, ['title' => 'Cap A', 'profileAlias' => 'cached-login']);
 $capB = $sessions->create($workspaceId, $workerId, ['title' => 'Cap B', 'profileAlias' => 'cached-login']);
 $turns->send($capA, [
@@ -545,3 +1046,21 @@ $credentials->patchBudget([
     'requirePreciseDollarCap' => false,
     'hardDollarCap' => null,
 ]);
+$pdo->prepare("DELETE FROM credentials_metadata WHERE worker_id = :worker_id AND credential_method = 'user_api_key'")
+    ->execute(['worker_id' => $workerId]);
+expect($credentials->selectDispatchAlias($workerId, 'grok-4.7') === 'cached-login', 'dispatch uses cached login when no API key exists');
+$cachedSession = $sessions->create($workspaceId, $workerId, ['title' => 'Cached fallback']);
+expect(($cachedSession['profileAlias'] ?? '') === 'cached-login', 'session creation stores cached login when no API key exists');
+$cachedAccepted = $turns->send($cachedSession, [
+    'text' => 'cached login fallback',
+    'clientMessageId' => 'cred-cached-fallback',
+    'expectedSessionRevision' => $cachedSession['revision'],
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'grok-4.7', 'speed' => 'standard'],
+    'profileAlias' => 'build-user',
+    'attachmentIds' => [],
+]);
+$cachedPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :id');
+$cachedPayloadStmt->execute(['id' => $cachedAccepted['turn']['id'] ?? '']);
+$cachedPayload = json_decode((string) $cachedPayloadStmt->fetchColumn(), true);
+expect(($cachedPayload['profileAlias'] ?? '') === 'cached-login', 'empty key list dispatch payload uses cached login');

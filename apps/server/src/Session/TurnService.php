@@ -44,6 +44,7 @@ final class TurnService
         if (($session['archivedAt'] ?? null) !== null) {
             throw new \InvalidArgumentException('session_archived');
         }
+        [$session, $input] = $this->adoptAvailableQuotaResume($session, $input);
         $text = isset($input['text']) && is_string($input['text']) ? trim($input['text']) : '';
         if ($text === '' || strlen($text) > self::MAX_PROMPT) {
             throw new \InvalidArgumentException('invalid_prompt');
@@ -83,10 +84,7 @@ final class TurnService
         $effort = $choice['effort'];
         $catalogueRevision = $choice['catalogueRevision'];
         $credentials = new CredentialService($this->pdo, $this->changes);
-        $profileAlias = $credentials->sessionAlias((string) $session['id']);
-        if (isset($input['profileAlias']) && is_string($input['profileAlias']) && $input['profileAlias'] !== '' && $input['profileAlias'] !== $profileAlias) {
-            throw new \InvalidArgumentException('profile_scope');
-        }
+        $profileAlias = $credentials->selectDispatchAlias(is_string($workerId) ? $workerId : null, $modelId);
         $credentials->assertDispatchAllowed(is_string($workerId) ? $workerId : null, $profileAlias, $modelId, $speed, $effort, (string) $session['id']);
         $attachments = isset($input['attachmentIds']) && is_array($input['attachmentIds']) ? $input['attachmentIds'] : [];
         $resolvedAttachment = null;
@@ -137,6 +135,12 @@ final class TurnService
             if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
                 throw new \RuntimeException('conflict');
             }
+            if ((string) ($locked['state'] ?? '') === 'quota_blocked') {
+                throw new \InvalidArgumentException('profile_unavailable');
+            }
+            $profileAlias = $credentials->selectDispatchAlias(is_string($locked['worker_id'] ?? null) ? (string) $locked['worker_id'] : null, $modelId);
+            $credentials->assertDispatchAllowed(is_string($locked['worker_id'] ?? null) ? (string) $locked['worker_id'] : null, $profileAlias, $modelId, $speed, $effort, (string) $session['id']);
+            $credentials->rememberDispatchAlias((string) $session['id'], $profileAlias);
             $held = $this->activeWorkflowRunId((string) $session['id']) !== null;
             $sequence = $this->allocateMessageSequence((string) $session['id'], $held);
             $insertMessage = $this->pdo->prepare(
@@ -577,25 +581,21 @@ final class TurnService
             $workerId = $this->pdo->prepare('SELECT worker_id, profile_alias FROM sessions WHERE id = :id');
             $workerId->execute(['id' => $turn['session_id']]);
             $sessionRow = $workerId->fetch();
-            $alias = is_array($sessionRow) && is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                ? (string) $sessionRow['profile_alias']
-                : 'cached-login';
+            $alias = isset($turn['profile_alias']) && is_string($turn['profile_alias']) && $turn['profile_alias'] !== ''
+                ? (string) $turn['profile_alias']
+                : (is_array($sessionRow) && is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
+                    ? (string) $sessionRow['profile_alias']
+                    : 'cached-login');
             $credentials = new CredentialService($this->pdo, $this->changes);
             if ($classified['class'] === 'quota_exhausted') {
-                $quota = $this->pdo->prepare(
-                    "UPDATE sessions SET state = 'quota_blocked', revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
-                     WHERE id = :id AND state <> 'paused'"
-                );
-                $quota->execute(['id' => $turn['session_id']]);
-                $this->changes->append('session', (string) $turn['session_id'], 1, 'quota_blocked');
                 $turn['status'] = $turnStatus;
                 $credentials->handleQuotaBoundary((string) $turn['session_id'], $turn, $result);
-                (new \Agentator\Server\Interaction\NotificationService($this->pdo, $this->changes))
-                    ->writeQuotaBlocked((string) $turn['session_id'], (string) $turn['id']);
             } elseif ($classified['class'] === 'rate_throttle' && is_array($sessionRow)) {
                 $credentials->handleThrottle((string) $sessionRow['worker_id'], $alias, $result['retryAfter'] ?? null, (string) $turn['session_id']);
             } elseif ($classified['class'] === 'auth_failure' && is_array($sessionRow)) {
                 $credentials->handleAuthFailure((string) $sessionRow['worker_id'], $alias);
+            } elseif ($classified['class'] === 'billing_disabled' && is_array($sessionRow)) {
+                $credentials->handleBillingDisabled((string) $sessionRow['worker_id'], $alias);
             }
             if ($this->shouldPauseForGit($error, $result['gitSummary'] ?? null)) {
                 $pause = $this->pdo->prepare(
@@ -1199,6 +1199,41 @@ final class TurnService
         );
         $statement->execute(['session_id' => $sessionId]);
         return $statement->fetchColumn() === 'failed';
+    }
+
+    /**
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $input
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function adoptAvailableQuotaResume(array $session, array $input): array
+    {
+        if ((string) ($session['state'] ?? '') !== 'quota_blocked') {
+            return [$session, $input];
+        }
+        if (($session['rehydrationRequired'] ?? false) === true) {
+            throw new \InvalidArgumentException('rehydration_required');
+        }
+        $beforeRevision = (int) ($session['revision'] ?? 0);
+        (new CredentialService($this->pdo, $this->changes))->releaseConfirmedQuotaPauses();
+        $fresh = $this->pdo->prepare('SELECT state, revision, rehydration_required FROM sessions WHERE id = :id');
+        $fresh->execute(['id' => $session['id']]);
+        $row = $fresh->fetch();
+        if (!is_array($row)) {
+            throw new \InvalidArgumentException('missing');
+        }
+        $session['state'] = (string) $row['state'];
+        $session['revision'] = (int) $row['revision'];
+        $session['rehydrationRequired'] = (int) ($row['rehydration_required'] ?? 0) === 1;
+        if ((string) $session['state'] === 'quota_blocked') {
+            throw new \InvalidArgumentException(
+                ($session['rehydrationRequired'] ?? false) === true ? 'rehydration_required' : 'profile_unavailable'
+            );
+        }
+        if (isset($input['expectedSessionRevision']) && (int) $input['expectedSessionRevision'] === $beforeRevision) {
+            $input['expectedSessionRevision'] = (int) $session['revision'];
+        }
+        return [$session, $input];
     }
 
     /** @return array<string, mixed>|null */

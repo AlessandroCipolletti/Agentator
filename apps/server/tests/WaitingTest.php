@@ -386,6 +386,8 @@ $quotaQueue = $turns->queue($sessionC['id']);
 expect(count($quotaQueue['pending'] ?? []) >= 1, 'quota pause retains the queued follow-up');
 $unknownEvent = FailureClassifier::classify(['error' => 'provider exploded']);
 expect($unknownEvent['class'] === 'unknown', 'unknown quota-like failures stay unknown');
+$pdo->prepare("UPDATE credentials_metadata SET health = 'ready', blocked_reason = NULL, reset_at = NULL WHERE worker_id = :worker_id AND alias = 'cached-login'")
+    ->execute(['worker_id' => $workerId]);
 
 $pdo->prepare("UPDATE workers SET heartbeat_at = '2000-01-01 00:00:00' WHERE id = :id")->execute(['id' => $workerId]);
 $sessionD = $sessions->create($workspaceId, $workerId, ['title' => 'Waiting D ' . $suffix]);

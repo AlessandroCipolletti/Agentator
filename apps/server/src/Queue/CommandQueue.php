@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Agentator\Server\Queue;
 
+use Agentator\Server\Credential\CredentialService;
 use Agentator\Server\Persistence\Ids;
 use PDO;
 
@@ -123,6 +124,9 @@ final class CommandQueue
                         continue;
                     }
                     if ((string) $row['type'] === 'workflow.prompt' && !$this->workflowPromptClaimable($row)) {
+                        continue;
+                    }
+                    if (!$this->rebindDispatchAlias($row)) {
                         continue;
                     }
                     $claimedSessions[$sessionId] = true;
@@ -527,6 +531,44 @@ final class CommandQueue
     public function isNativeTurnType(string $type): bool
     {
         return in_array($type, self::NATIVE_TURN_TYPES, true);
+    }
+
+    /** @param array<string, mixed> $command */
+    private function rebindDispatchAlias(array $command): bool
+    {
+        $sessionId = (string) ($command['session_id'] ?? '');
+        $workerId = (string) ($command['worker_id'] ?? '');
+        if ($sessionId === '' || $workerId === '') {
+            return false;
+        }
+        $payload = json_decode((string) ($command['payload'] ?? '{}'), true);
+        if (!is_array($payload)) {
+            $payload = [];
+        }
+        $model = isset($payload['model']) && is_string($payload['model']) && $payload['model'] !== '' ? $payload['model'] : 'grok-4.7';
+        $speed = isset($payload['speed']) && is_string($payload['speed']) && $payload['speed'] !== '' ? $payload['speed'] : 'standard';
+        $effort = $payload['effort'] ?? null;
+        $credentials = new CredentialService($this->pdo, $this->changes);
+        try {
+            $alias = $credentials->selectDispatchAlias($workerId, $model);
+            $credentials->assertDispatchAllowed($workerId, $alias, $model, $speed, $effort, $sessionId);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+        $credentials->prepareDispatchIdentity($sessionId, $alias);
+        if (($payload['profileAlias'] ?? '') !== $alias) {
+            $payload['profileAlias'] = $alias;
+            $update = $this->pdo->prepare('UPDATE commands SET payload = :payload, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+            $update->execute([
+                'payload' => json_encode($payload, JSON_UNESCAPED_SLASHES),
+                'id' => $command['id'],
+            ]);
+            if (is_string($command['turn_id'] ?? null) && $command['turn_id'] !== '') {
+                $turn = $this->pdo->prepare('UPDATE turns SET profile_alias = :alias, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+                $turn->execute(['alias' => $alias, 'id' => $command['turn_id']]);
+            }
+        }
+        return true;
     }
 
     private function sessionTurnClaimable(string $sessionId): bool

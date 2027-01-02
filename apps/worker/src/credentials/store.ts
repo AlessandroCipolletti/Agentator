@@ -91,7 +91,10 @@ export function loadProfiles(agentDataDir: string): LocalProfile[] {
     permitFailover: profile.permitFailover === true,
     retryOnConfirmedReset: profile.retryOnConfirmedReset === true,
     throttleUntil: typeof profile.throttleUntil === "string" ? profile.throttleUntil : null,
-    resetAt: typeof profile.resetAt === "string" ? profile.resetAt : null,
+    resetAt: typeof profile.resetAt === "string" && !Number.isNaN(Date.parse(profile.resetAt)) ? profile.resetAt : null,
+    priority: Number.isInteger(profile.priority) && profile.priority >= 1 && profile.priority <= 1000
+      ? profile.priority
+      : (profile.method === "cached_login" ? 10 : 100),
     permittedModels: expandPermittedModels(Array.isArray(profile.permittedModels) ? profile.permittedModels : [...VERIFIED_MODELS]),
   }));
   if (!profiles.some((item) => item.alias === DEFAULT_ALIAS)) {
@@ -117,7 +120,7 @@ function expireLocalHealth(profiles: LocalProfile[]): boolean {
         changed = true;
       }
     }
-    if (profile.health === "exhausted" && profile.retryOnConfirmedReset && profile.resetAt) {
+    if (profile.health === "exhausted" && profile.resetAt) {
       const reset = Date.parse(profile.resetAt);
       if (!Number.isNaN(reset) && reset <= now) {
         profile.health = "ready";
@@ -139,17 +142,41 @@ export function saveProfiles(agentDataDir: string, profiles: LocalProfile[]): vo
   chmodSync(path, 0o600);
 }
 
-export function listAliases(agentDataDir: string): Array<{ alias: string; method: CredentialMethod; maskedIdentifier: string; health: CredentialHealth; enabled: boolean }> {
+export function parsePriority(value: unknown): number {
+  const parsed = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
+    throw new Error("invalid_priority");
+  }
+  return parsed;
+}
+
+export function listAliases(agentDataDir: string): Array<{
+  alias: string;
+  method: CredentialMethod;
+  maskedIdentifier: string;
+  health: CredentialHealth;
+  enabled: boolean;
+  priority: number;
+  resetAt: string | null;
+}> {
   return loadProfiles(agentDataDir).map((profile) => ({
     alias: profile.alias,
     method: profile.method,
     maskedIdentifier: profile.maskedIdentifier,
     health: profile.health,
     enabled: profile.enabled,
+    priority: profile.priority,
+    resetAt: profile.resetAt,
   }));
 }
 
-export function addUserApiKey(agentDataDir: string, alias: string, secret: string, env: NodeJS.ProcessEnv = process.env): LocalProfile {
+export function addUserApiKey(
+  agentDataDir: string,
+  alias: string,
+  secret: string,
+  env: NodeJS.ProcessEnv = process.env,
+  priority?: number | string,
+): LocalProfile {
   if (!aliasValid(alias) || alias === DEFAULT_ALIAS) {
     throw new Error("invalid_alias");
   }
@@ -164,6 +191,9 @@ export function addUserApiKey(agentDataDir: string, alias: string, secret: strin
     throw new Error("alias_exists");
   }
   const profile = emptyProfile(alias, "user_api_key", maskSecret(secret));
+  if (priority !== undefined) {
+    profile.priority = parsePriority(priority);
+  }
   writeSecret(agentDataDir, profile.id, secret.trim(), env);
   profiles.push(profile);
   saveProfiles(agentDataDir, profiles);
@@ -183,6 +213,11 @@ export function replaceUserApiKey(agentDataDir: string, alias: string, secret: s
   profile.maskedIdentifier = maskSecret(secret);
   profile.health = "unknown";
   profile.blockedReason = null;
+  profile.accountAllowanceRef = null;
+  profile.allowanceKnown = false;
+  profile.lastCheckAt = null;
+  profile.resetAt = null;
+  profile.throttleUntil = null;
   saveProfiles(agentDataDir, profiles);
   return profile;
 }
@@ -249,8 +284,15 @@ export function applyRemotePolicy(agentDataDir: string, policy: unknown): void {
       changed = true;
     }
     if (typeof row.priority === "number") {
-      profile.priority = row.priority;
-      changed = true;
+      try {
+        const priority = parsePriority(row.priority);
+        if (profile.priority !== priority) {
+          profile.priority = priority;
+          changed = true;
+        }
+      } catch {
+        // keep the local priority when remote metadata is out of range
+      }
     }
     if (row.policyGroup === null || typeof row.policyGroup === "string") {
       profile.policyGroup = row.policyGroup;

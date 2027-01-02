@@ -367,6 +367,7 @@ final class App
                     : 'Credential status is invalid';
                 return Envelope::failure('invalid', $message, false, $requestId, ['reason' => $error->getMessage()]);
             }
+            $runs->tickDue();
             return new ApiResult(Envelope::success($published, $requestId), 200, $requestId);
         }
 

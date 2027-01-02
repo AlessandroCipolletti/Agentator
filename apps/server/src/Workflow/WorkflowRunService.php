@@ -97,6 +97,7 @@ final class WorkflowRunService
         if (($session['archivedAt'] ?? null) !== null) {
             throw new \InvalidArgumentException('session_archived');
         }
+        [$session, $input] = $this->adoptAvailableQuotaResume($session, $input);
         $text = isset($input['text']) && is_string($input['text']) ? trim($input['text']) : '';
         if ($text === '' || strlen($text) > TurnService::MAX_PROMPT) {
             throw new \InvalidArgumentException('invalid_prompt');
@@ -141,10 +142,7 @@ final class WorkflowRunService
         $modelInput['selection'] = ['kind' => 'native', 'mode' => 'agent'];
         $choice = CapabilityCatalogue::validateSelection($modelInput, $catalogue, $this->workerAllowsFixture($workerId));
         $credentials = new CredentialService($this->pdo, $this->changes);
-        $profileAlias = $credentials->sessionAlias((string) $session['id']);
-        if (isset($input['profileAlias']) && is_string($input['profileAlias']) && $input['profileAlias'] !== '' && $input['profileAlias'] !== $profileAlias) {
-            throw new \InvalidArgumentException('profile_scope');
-        }
+        $profileAlias = $credentials->selectDispatchAlias($workerId, $choice['modelId']);
         $credentials->assertDispatchAllowed($workerId, $profileAlias, $choice['modelId'], $choice['speed'], $choice['effort'], (string) $session['id']);
 
         $definition = $this->definitionRow($definitionId);
@@ -209,9 +207,15 @@ final class WorkflowRunService
             if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
                 throw new \RuntimeException('conflict');
             }
+            if ((string) ($locked['state'] ?? '') === 'quota_blocked') {
+                throw new \InvalidArgumentException('profile_unavailable');
+            }
             if ($this->activeRunId((string) $session['id']) !== null) {
                 throw new \RuntimeException('conflict');
             }
+            $profileAlias = $credentials->selectDispatchAlias(is_string($locked['worker_id'] ?? null) ? (string) $locked['worker_id'] : $workerId, $choice['modelId']);
+            $credentials->assertDispatchAllowed(is_string($locked['worker_id'] ?? null) ? (string) $locked['worker_id'] : $workerId, $profileAlias, $choice['modelId'], $choice['speed'], $choice['effort'], (string) $session['id']);
+            $credentials->rememberDispatchAlias((string) $session['id'], $profileAlias);
             $sequenceStatement = $this->pdo->prepare(
                 'SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id = :session_id'
             );
@@ -590,6 +594,13 @@ final class WorkflowRunService
             $modelId = isset($defaults['modelId']) && is_string($defaults['modelId']) && $defaults['modelId'] !== '' ? $defaults['modelId'] : 'grok-4.7';
             $speed = isset($defaults['speed']) && is_string($defaults['speed']) ? $defaults['speed'] : 'standard';
             $effort = isset($defaults['effort']) && is_string($defaults['effort']) ? $defaults['effort'] : null;
+            $profileAlias = $this->selectedDispatchAlias(
+                is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null,
+                (string) $run['session_id'],
+                $modelId,
+                $speed,
+                $effort
+            );
             $messageId = Ids::uuid();
             $turnId = Ids::uuid();
             $commandId = Ids::uuid();
@@ -630,9 +641,7 @@ final class WorkflowRunService
                 'model_speed' => $speed,
                 'model_effort' => $effort,
                 'catalogue_revision' => $defaults['catalogueRevision'] ?? null,
-                'profile_alias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                    ? $sessionRow['profile_alias']
-                    : CredentialService::DEFAULT_ALIAS,
+                'profile_alias' => $profileAlias,
                 'status' => 'queued',
             ]);
             $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
@@ -662,9 +671,7 @@ final class WorkflowRunService
                         'effort' => $effort,
                         'pauseAndInsert' => true,
                         'runId' => $run['id'],
-                        'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                            ? $sessionRow['profile_alias']
-                            : CredentialService::DEFAULT_ALIAS,
+                        'profileAlias' => $profileAlias,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                         'projectName' => $this->projectNameForSessionRow($sessionRow),
                     ]),
@@ -1317,7 +1324,7 @@ final class WorkflowRunService
             ];
         }
         $sessionId = (string) $run['session_id'];
-        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot, profile_alias FROM sessions WHERE id = :id');
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
         $session->execute(['id' => $sessionId]);
         $sessionRow = $session->fetch();
         if (!is_array($sessionRow)) {
@@ -1328,6 +1335,13 @@ final class WorkflowRunService
         $template = isset($block['template']) && is_string($block['template']) ? $block['template'] : '';
         $resolved = WorkflowTemplate::resolve($template, $scopeVars);
         $choice = $this->resolveTurnConfig($run, $block, is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null);
+        $profileAlias = $this->selectedDispatchAlias(
+            is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null,
+            $sessionId,
+            $choice['modelId'],
+            $choice['speed'],
+            $choice['effort']
+        );
         $attachments = $this->resolveAttachments($block, $scopeVars);
         $nativeFileRef = $attachments === [] ? null : (string) $attachments[0]['relativePath'];
         if ($nativeFileRef === null || $nativeFileRef === '') {
@@ -1375,9 +1389,7 @@ final class WorkflowRunService
                 'model_speed' => $choice['speed'],
                 'model_effort' => $choice['effort'],
                 'catalogue_revision' => $choice['catalogueRevision'],
-                'profile_alias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                    ? $sessionRow['profile_alias']
-                    : CredentialService::DEFAULT_ALIAS,
+                'profile_alias' => $profileAlias,
                 'status' => 'queued',
             ]);
         } catch (\PDOException $error) {
@@ -1429,9 +1441,7 @@ final class WorkflowRunService
                     'speed' => $choice['speed'],
                     'effort' => $choice['effort'],
                     'catalogueRevision' => $choice['catalogueRevision'],
-                    'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                        ? $sessionRow['profile_alias']
-                        : CredentialService::DEFAULT_ALIAS,
+                    'profileAlias' => $profileAlias,
                     'nativeMode' => $choice['mode'],
                     'attachments' => $attachments,
                     'nativeFileRef' => $nativeFileRef,
@@ -1900,23 +1910,26 @@ final class WorkflowRunService
             'retryable' => $commandResult['retryable'] ?? false,
         ]);
         if ($classified['class'] === 'quota_exhausted') {
+            $sessionState = $this->pdo->prepare('SELECT state FROM sessions WHERE id = :id');
+            $sessionState->execute(['id' => $run['session_id']]);
+            $state = (string) $sessionState->fetchColumn();
+            if ($state === 'recovering' || $status === 'uncertain') {
+                $this->updateBlockRun($executionKey, 'waiting', [
+                    'error' => $turn['error_summary'] ?? 'quota_exhausted',
+                    'uncertain' => true,
+                ]);
+                $this->storeRun($run, 'recovering', $cursor, null, $counts);
+                $this->setSessionState((string) $run['session_id'], 'recovering');
+                return;
+            }
+            if ($state !== 'quota_blocked') {
+                $this->retryQuotaHandoff($run, $cursor, $turn, $counts);
+                return;
+            }
             $this->updateBlockRun($executionKey, 'failed', ['error' => 'quota_exhausted']);
             $cursor['quotaResetAt'] = $classified['quotaResetAt'];
             $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
             $this->setSessionState((string) $run['session_id'], 'quota_blocked');
-            $this->notifications->writeQuotaBlocked((string) $run['session_id'], (string) ($turn['id'] ?? $run['id']));
-            $turn['status'] = $status;
-            $failover = (new CredentialService($this->pdo, $this->changes))->handleQuotaBoundary(
-                (string) $run['session_id'],
-                $turn,
-                $commandResult + ['failureClass' => 'quota_exhausted', 'quotaResetAt' => $classified['quotaResetAt']]
-            );
-            if (($failover['action'] ?? '') === 'rehydration_required') {
-                $cursor['rehydrationRequired'] = true;
-                $cursor['failoverAlias'] = $failover['failoverAlias'] ?? null;
-                $cursor['contextLoss'] = true;
-                $this->storeRun($run, 'paused_quota', $cursor, null, $counts);
-            }
             return;
         }
         if ($status === 'cancelled') {
@@ -2025,6 +2038,41 @@ final class WorkflowRunService
             return $artifact['relativePath'];
         }
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $session
+     * @param array<string, mixed> $input
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function adoptAvailableQuotaResume(array $session, array $input): array
+    {
+        if ((string) ($session['state'] ?? '') !== 'quota_blocked') {
+            return [$session, $input];
+        }
+        if (($session['rehydrationRequired'] ?? false) === true) {
+            throw new \InvalidArgumentException('rehydration_required');
+        }
+        $beforeRevision = (int) ($session['revision'] ?? 0);
+        (new CredentialService($this->pdo, $this->changes))->releaseConfirmedQuotaPauses();
+        $fresh = $this->pdo->prepare('SELECT state, revision, rehydration_required FROM sessions WHERE id = :id');
+        $fresh->execute(['id' => $session['id']]);
+        $row = $fresh->fetch();
+        if (!is_array($row)) {
+            throw new \InvalidArgumentException('missing');
+        }
+        $session['state'] = (string) $row['state'];
+        $session['revision'] = (int) $row['revision'];
+        $session['rehydrationRequired'] = (int) ($row['rehydration_required'] ?? 0) === 1;
+        if ((string) $session['state'] === 'quota_blocked') {
+            throw new \InvalidArgumentException(
+                ($session['rehydrationRequired'] ?? false) === true ? 'rehydration_required' : 'profile_unavailable'
+            );
+        }
+        if (isset($input['expectedSessionRevision']) && (int) $input['expectedSessionRevision'] === $beforeRevision) {
+            $input['expectedSessionRevision'] = (int) $session['revision'];
+        }
+        return [$session, $input];
     }
 
     /**
@@ -2540,10 +2588,13 @@ final class WorkflowRunService
         if ($this->activeRunId($sessionId) !== null) {
             return;
         }
-        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot, profile_alias FROM sessions WHERE id = :id');
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot, profile_alias, state FROM sessions WHERE id = :id');
         $session->execute(['id' => $sessionId]);
         $sessionRow = $session->fetch();
         if (!is_array($sessionRow)) {
+            return;
+        }
+        if ((string) ($sessionRow['state'] ?? '') === 'quota_blocked') {
             return;
         }
         $held = $this->pdo->prepare(
@@ -2559,6 +2610,15 @@ final class WorkflowRunService
             if (!is_array($turn)) {
                 continue;
             }
+            $profileAlias = $this->selectedDispatchAlias(
+                is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null,
+                $sessionId,
+                is_string($turn['model_id'] ?? null) ? (string) $turn['model_id'] : 'grok-4.7',
+                is_string($turn['model_speed'] ?? null) ? (string) $turn['model_speed'] : 'standard',
+                $turn['model_effort'] ?? null
+            );
+            $this->pdo->prepare('UPDATE turns SET profile_alias = :alias, updated_at = UTC_TIMESTAMP() WHERE id = :id')
+                ->execute(['alias' => $profileAlias, 'id' => $turn['id']]);
             $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
             try {
                 $commandId = Ids::uuid();
@@ -2587,9 +2647,7 @@ final class WorkflowRunService
                         'speed' => $turn['model_speed'],
                         'effort' => $turn['model_effort'],
                         'catalogueRevision' => $turn['catalogue_revision'],
-                        'profileAlias' => is_string($sessionRow['profile_alias'] ?? null) && $sessionRow['profile_alias'] !== ''
-                            ? $sessionRow['profile_alias']
-                            : CredentialService::DEFAULT_ALIAS,
+                        'profileAlias' => $profileAlias,
                         'scope' => $this->decode((string) ($sessionRow['scope_snapshot'] ?? '{}')),
                         'projectName' => $this->projectNameForSessionRow($sessionRow),
                     ]),
@@ -2998,40 +3056,32 @@ final class WorkflowRunService
                 continue;
             }
             if ($status === 'paused_quota') {
-                $resetAt = isset($cursor['quotaResetAt']) && is_string($cursor['quotaResetAt']) ? $cursor['quotaResetAt'] : null;
-                $when = is_string($resetAt) ? strtotime($resetAt) : false;
-                $sessionAlias = $this->pdo->prepare('SELECT worker_id, profile_alias FROM sessions WHERE id = :id');
+                $sessionAlias = $this->pdo->prepare('SELECT worker_id, rehydration_required FROM sessions WHERE id = :id');
                 $sessionAlias->execute(['id' => $row['session_id']]);
                 $aliasRow = $sessionAlias->fetch();
-                $alias = is_array($aliasRow) && is_string($aliasRow['profile_alias'] ?? null) && $aliasRow['profile_alias'] !== ''
-                    ? (string) $aliasRow['profile_alias']
-                    : 'cached-login';
-                $retryAllowed = is_array($aliasRow)
-                    && (new CredentialService($this->pdo, $this->changes))->retryOnConfirmedResetAllowed((string) $aliasRow['worker_id'], $alias);
-                if ($retryAllowed && $when !== false && $when <= time()) {
-                    $sessionFlags = $this->pdo->prepare('SELECT rehydration_required FROM sessions WHERE id = :id');
-                    $sessionFlags->execute(['id' => $row['session_id']]);
-                    if ((int) $sessionFlags->fetchColumn() === 1) {
-                        continue;
+                if (!is_array($aliasRow) || (int) ($aliasRow['rehydration_required'] ?? 0) === 1) {
+                    continue;
+                }
+                $credentials = new CredentialService($this->pdo, $this->changes);
+                $credentials->restoreDueAllowances((string) $aliasRow['worker_id']);
+                if (!$credentials->dispatchAvailable((string) $aliasRow['worker_id'])) {
+                    continue;
+                }
+                $this->pdo->beginTransaction();
+                try {
+                    $run = $this->lockRun((string) $row['id']);
+                    if ((string) $run['status'] === 'paused_quota') {
+                        $cursor = $this->decode((string) ($run['cursor_json'] ?? '{}'));
+                        unset($cursor['quotaResetAt'], $cursor['rehydrationRequired'], $cursor['failoverAlias']);
+                        $this->retryQuotaHandoff($run, $cursor, ['id' => $cursor['waiting']['turnId'] ?? null], $this->decode((string) $run['counts_json']));
+                        $this->tickLocked((string) $run['id']);
                     }
-                    (new CredentialService($this->pdo, $this->changes))->restoreAllowanceIfResetDue((string) $aliasRow['worker_id'], $alias, (string) $row['session_id']);
-                    $this->pdo->beginTransaction();
-                    try {
-                        $run = $this->lockRun((string) $row['id']);
-                        if ((string) $run['status'] === 'paused_quota') {
-                            $cursor = $this->advancePastQuotaFailure($run, $cursor);
-                            unset($cursor['quotaResetAt']);
-                            $this->storeRun($run, 'running', $cursor, null);
-                            $this->setSessionState((string) $run['session_id'], 'queued');
-                            $this->tickLocked((string) $run['id']);
-                        }
-                        $this->pdo->commit();
-                    } catch (\Throwable $error) {
-                        if ($this->pdo->inTransaction()) {
-                            $this->pdo->rollBack();
-                        }
-                        throw $error;
+                    $this->pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($this->pdo->inTransaction()) {
+                        $this->pdo->rollBack();
                     }
+                    throw $error;
                 }
             }
         }
@@ -3042,6 +3092,104 @@ final class WorkflowRunService
      * @param array<string, mixed> $cursor
      * @return array<string, mixed>
      */
+    /**
+     * @param array<string, mixed> $run
+     * @param array<string, mixed> $cursor
+     * @param array<string, mixed> $turn
+     * @param array<string, mixed> $counts
+     */
+    private function retryQuotaHandoff(array $run, array $cursor, array $turn, array $counts): void
+    {
+        $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : [];
+        $executionKey = (string) ($waiting['executionKey'] ?? '');
+        $turnId = isset($waiting['turnId']) && is_string($waiting['turnId']) && $waiting['turnId'] !== ''
+            ? $waiting['turnId']
+            : (isset($turn['id']) && is_string($turn['id']) ? $turn['id'] : '');
+        if ($executionKey === '' || $turnId === '') {
+            $this->storeRun($run, 'running', $cursor, null, $counts);
+            $this->setSessionState((string) $run['session_id'], 'queued');
+            return;
+        }
+        $session = $this->pdo->prepare('SELECT worker_id, scope_snapshot FROM sessions WHERE id = :id');
+        $session->execute(['id' => $run['session_id']]);
+        $sessionRow = $session->fetch();
+        if (!is_array($sessionRow)) {
+            return;
+        }
+        $turnRow = $this->pdo->prepare('SELECT * FROM turns WHERE id = :id');
+        $turnRow->execute(['id' => $turnId]);
+        $storedTurn = $turnRow->fetch();
+        if (!is_array($storedTurn)) {
+            return;
+        }
+        $modelId = is_string($storedTurn['model_id'] ?? null) && $storedTurn['model_id'] !== '' ? (string) $storedTurn['model_id'] : 'grok-4.7';
+        $speed = is_string($storedTurn['model_speed'] ?? null) && $storedTurn['model_speed'] !== '' ? (string) $storedTurn['model_speed'] : 'standard';
+        $effort = is_string($storedTurn['model_effort'] ?? null) ? (string) $storedTurn['model_effort'] : null;
+        $profileAlias = $this->selectedDispatchAlias(
+            is_string($sessionRow['worker_id'] ?? null) ? (string) $sessionRow['worker_id'] : null,
+            (string) $run['session_id'],
+            $modelId,
+            $speed,
+            $effort
+        );
+        $this->updateBlockRun($executionKey, 'running', ['retry' => 'quota_handoff']);
+        $resetTurn = $this->pdo->prepare(
+            "UPDATE turns
+             SET status = 'queued', profile_alias = :alias, error_summary = NULL, result_text = NULL,
+                 finished_at = NULL, started_at = NULL, revision = revision + 1, updated_at = UTC_TIMESTAMP()
+             WHERE id = :id"
+        );
+        $resetTurn->execute(['alias' => $profileAlias, 'id' => $turnId]);
+        $resetMessage = $this->pdo->prepare("UPDATE messages SET final_status = 'queued' WHERE turn_id = :turn_id");
+        $resetMessage->execute(['turn_id' => $turnId]);
+        $previous = $this->pdo->prepare('SELECT payload FROM commands WHERE turn_id = :turn_id ORDER BY created_at DESC, id DESC LIMIT 1');
+        $previous->execute(['turn_id' => $turnId]);
+        $payload = json_decode((string) ($previous->fetchColumn() ?: '{}'), true);
+        if (!is_array($payload)) {
+            $payload = [];
+        }
+        $payload['profileAlias'] = $profileAlias;
+        $payload['turnId'] = $turnId;
+        $payload['sessionId'] = $run['session_id'];
+        $commandId = Ids::uuid();
+        $this->pdo->query("SELECT GET_LOCK('agentator_command_seq', 5)");
+        try {
+            $commandSequence = (int) $this->pdo->query('SELECT COALESCE(MAX(sequence), 0) + 1 FROM commands')->fetchColumn();
+            $insertCommand = $this->pdo->prepare(
+                'INSERT INTO commands
+                 (id, type, worker_id, session_id, payload, turn_id, sequence, status, dedup_key, lease_owner, lease_expires_at,
+                  fencing_generation, attempts, next_attempt_at, revision, expires_at, result_json, created_at, updated_at)
+                 VALUES
+                 (:id, :type, :worker_id, :session_id, :payload, :turn_id, :sequence, :status, :dedup_key, NULL, NULL,
+                  0, 0, UTC_TIMESTAMP(), 1, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $insertCommand->execute([
+                'id' => $commandId,
+                'type' => 'workflow.prompt',
+                'worker_id' => $sessionRow['worker_id'],
+                'session_id' => $run['session_id'],
+                'payload' => $this->encode($payload),
+                'turn_id' => $turnId,
+                'sequence' => $commandSequence,
+                'status' => 'queued',
+                'dedup_key' => 'workflow.prompt:' . $turnId . ':handoff:' . $commandId,
+            ]);
+        } finally {
+            $this->pdo->query("SELECT RELEASE_LOCK('agentator_command_seq')");
+        }
+        $cursor['waiting'] = [
+            'kind' => 'prompt',
+            'executionKey' => $executionKey,
+            'blockId' => $waiting['blockId'] ?? null,
+            'turnId' => $turnId,
+            'commandId' => $commandId,
+        ];
+        unset($cursor['quotaResetAt'], $cursor['rehydrationRequired'], $cursor['failoverAlias']);
+        $cursor['contextLoss'] = true;
+        $this->storeRun($run, 'running', $cursor, $turnId, $counts);
+        $this->setSessionState((string) $run['session_id'], 'queued');
+    }
+
     private function advancePastQuotaFailure(array $run, array $cursor): array
     {
         $waiting = is_array($cursor['waiting'] ?? null) ? $cursor['waiting'] : null;
@@ -4325,6 +4473,15 @@ final class WorkflowRunService
         $statement->execute(['id' => $projectId]);
         $name = $statement->fetchColumn();
         return is_string($name) && $name !== '' ? $name : null;
+    }
+
+    private function selectedDispatchAlias(?string $workerId, string $sessionId, string $model, string $speed = 'standard', mixed $effort = null): string
+    {
+        $credentials = new CredentialService($this->pdo, $this->changes);
+        $alias = $credentials->selectDispatchAlias($workerId, $model);
+        $credentials->assertDispatchAllowed($workerId, $alias, $model, $speed, $effort, $sessionId);
+        $credentials->rememberDispatchAlias($sessionId, $alias);
+        return $alias;
     }
 
     private function encode(mixed $value): string

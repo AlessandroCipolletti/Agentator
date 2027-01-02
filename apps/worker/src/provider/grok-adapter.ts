@@ -129,7 +129,7 @@ export class GrokAcpAdapter implements CodingAgentAdapter {
     authorizedCredentialRef(ref.authIdentityRef);
     await this.ensureReady();
     const stored = this.journal.nativeSession(ref.appSessionId);
-    if (!stored || stored.nativeSessionId !== ref.nativeSessionId) {
+    if (!stored || stored.nativeSessionId !== ref.nativeSessionId || stored.authIdentityRef !== this.identityRef) {
       throw new Error("native_session_unrestorable");
     }
     writeSandboxProfile(scope);

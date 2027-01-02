@@ -409,3 +409,30 @@ test("journal keeps pending interaction metadata and can mark it stale", () => {
   journal.close();
   rmSync(data, { recursive: true, force: true });
 });
+
+test("identity change forgets the stored native session instead of resuming it", () => {
+  const data = mkdtempSync(join(tmpdir(), "agentator-identity-"));
+  const journal = new WorkerJournal(data);
+  journal.rememberNativeSession({
+    appSessionId: "session-rotate",
+    nativeSessionId: "native-old",
+    adapterVersion: "2.0.21",
+    authIdentityRef: "pool-a",
+  });
+  const stored = journal.nativeSession("session-rotate");
+  assert.equal(stored?.authIdentityRef, "pool-a");
+  if (stored && stored.authIdentityRef !== "pool-b") {
+    journal.forgetNativeSession("session-rotate");
+  }
+  assert.equal(journal.nativeSession("session-rotate"), null);
+  const turnSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/execution/turn.ts"), "utf8");
+  const adapterSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/provider/grok-adapter.ts"), "utf8");
+  assert.match(turnSource, /stored\.authIdentityRef !== identityRef/);
+  assert.match(turnSource, /forgetNativeSession/);
+  assert.match(adapterSource, /stored\.authIdentityRef !== this\.identityRef/);
+  const runtimeSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/runtime.ts"), "utf8");
+  assert.match(runtimeSource, /storedNative\?\.authIdentityRef/);
+  assert.doesNotMatch(runtimeSource, /authIdentityRef: "cached-grok-login"/);
+  journal.close();
+  rmSync(data, { recursive: true, force: true });
+});

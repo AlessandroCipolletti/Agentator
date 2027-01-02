@@ -872,10 +872,10 @@ export function SessionPage() {
             {session?.state === "quota_blocked" ? (
               <div className="recovery-banner" role="status">
                 <p>
-                  The selected credential reached its available quota.
+                  All available API keys are exhausted.
                   {session.rehydrationRequired
                     ? " Explicit rehydration is required before another authorized profile can continue."
-                    : " No eligible backup is assumed. The next prompt stays saved until a credential becomes available."}
+                    : " The next prompt stays saved until a key becomes available."}
                   {session.quotaResetAt ? ` Confirmed retry/reset: ${formatDateTime(session.quotaResetAt)}.` : " No confirmed retry/reset time is recorded."}
                 </p>
                 <div className="row">

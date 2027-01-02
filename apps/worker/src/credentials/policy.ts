@@ -1,5 +1,5 @@
 import { profileAllowsModel, validateLocalSelection } from "../provider/catalogue.js";
-import { findProfile, loadProfileSecret, type LocalProfile } from "./store.js";
+import { findProfile, loadProfiles, loadProfileSecret, type LocalProfile } from "./store.js";
 
 export type BudgetSnapshot = {
   maxTurns: number | null;
@@ -18,6 +18,42 @@ export type DispatchDecision = {
 
 const BLOCKING_HEALTH = new Set(["disabled", "auth_failed", "unavailable", "exhausted", "throttled"]);
 
+function throttleActive(profile: LocalProfile): boolean {
+  if (!profile.throttleUntil) return false;
+  const until = Date.parse(profile.throttleUntil);
+  return !Number.isNaN(until) && until > Date.now();
+}
+
+function poolExhausted(profiles: LocalProfile[], profile: LocalProfile): boolean {
+  if (!profile.allowanceKnown || !profile.accountAllowanceRef) return false;
+  return profiles.some((item) => (
+    item.allowanceKnown
+    && item.accountAllowanceRef === profile.accountAllowanceRef
+    && item.health === "exhausted"
+  ));
+}
+
+function keyAvailable(profiles: LocalProfile[], profile: LocalProfile): boolean {
+  if (!profile.enabled || profile.health === "disabled") return false;
+  if (BLOCKING_HEALTH.has(profile.health) || throttleActive(profile) || poolExhausted(profiles, profile)) return false;
+  return true;
+}
+
+export function selectDispatchAlias(agentDataDir: string): string {
+  const profiles = loadProfiles(agentDataDir);
+  const apiKeys = profiles
+    .filter((profile) => profile.method === "user_api_key")
+    .sort((left, right) => left.priority - right.priority || left.alias.localeCompare(right.alias));
+  if (apiKeys.length === 0) {
+    const cached = profiles.find((profile) => profile.alias === "cached-login" || profile.method === "cached_login");
+    if (cached && !keyAvailable(profiles, cached)) throw new Error("profile_unavailable");
+    return "cached-login";
+  }
+  const selected = apiKeys.find((profile) => keyAvailable(profiles, profile));
+  if (!selected) throw new Error("profile_unavailable");
+  return selected.alias;
+}
+
 export function resolveDispatchProfile(options: {
   agentDataDir: string;
   alias?: unknown;
@@ -33,8 +69,11 @@ export function resolveDispatchProfile(options: {
   sessionAgeSeconds?: number;
   env?: NodeJS.ProcessEnv;
 }): DispatchDecision {
-  const alias = typeof options.alias === "string" && options.alias !== "" ? options.alias : "cached-login";
-  const profile = findProfile(options.agentDataDir, alias);
+  const alias = typeof options.alias === "string" && options.alias !== ""
+    ? options.alias
+    : selectDispatchAlias(options.agentDataDir);
+  const profiles = loadProfiles(options.agentDataDir);
+  const profile = findProfile(options.agentDataDir, alias) ?? profiles.find((item) => item.alias === alias);
   if (!profile) {
     throw new Error("invalid_profile");
   }
@@ -43,6 +82,9 @@ export function resolveDispatchProfile(options: {
   }
   if (BLOCKING_HEALTH.has(profile.health) || profile.health === "auth_failed") {
     throw new Error(profile.health === "auth_failed" ? "profile_auth_failed" : "profile_unavailable");
+  }
+  if (throttleActive(profile) || poolExhausted(profiles, profile)) {
+    throw new Error("profile_unavailable");
   }
   const choice = validateLocalSelection({
     model: options.model,
@@ -89,8 +131,13 @@ export function assertBudget(
   }
 }
 
-export function childCannotChangeProfile(sessionAlias: string, requested: unknown): void {
-  if (typeof requested === "string" && requested !== "" && requested !== sessionAlias) {
-    throw new Error("profile_scope");
+export function commandDispatchAlias(agentDataDir: string, payloadAlias: unknown): string {
+  if (typeof payloadAlias === "string" && payloadAlias !== "") return payloadAlias;
+  return selectDispatchAlias(agentDataDir);
+}
+
+export function childCannotChangeProfile(_sessionAlias: string, requested: unknown): void {
+  if (typeof requested === "string" && requested !== "" && !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(requested)) {
+    throw new Error("invalid_profile");
   }
 }
