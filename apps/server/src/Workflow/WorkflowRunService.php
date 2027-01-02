@@ -2050,9 +2050,6 @@ final class WorkflowRunService
         if ((string) ($session['state'] ?? '') !== 'quota_blocked') {
             return [$session, $input];
         }
-        if (($session['rehydrationRequired'] ?? false) === true) {
-            throw new \InvalidArgumentException('rehydration_required');
-        }
         $beforeRevision = (int) ($session['revision'] ?? 0);
         (new CredentialService($this->pdo, $this->changes))->releaseConfirmedQuotaPauses();
         $fresh = $this->pdo->prepare('SELECT state, revision, rehydration_required FROM sessions WHERE id = :id');
@@ -2065,9 +2062,7 @@ final class WorkflowRunService
         $session['revision'] = (int) $row['revision'];
         $session['rehydrationRequired'] = (int) ($row['rehydration_required'] ?? 0) === 1;
         if ((string) $session['state'] === 'quota_blocked') {
-            throw new \InvalidArgumentException(
-                ($session['rehydrationRequired'] ?? false) === true ? 'rehydration_required' : 'profile_unavailable'
-            );
+            throw new \InvalidArgumentException('profile_unavailable');
         }
         if (isset($input['expectedSessionRevision']) && (int) $input['expectedSessionRevision'] === $beforeRevision) {
             $input['expectedSessionRevision'] = (int) $session['revision'];
@@ -2089,7 +2084,7 @@ final class WorkflowRunService
             return is_string($reason) && $reason !== '' ? $reason : 'paused_user';
         }
         if ((string) $row['status'] === 'paused_quota') {
-            return (($cursor['rehydrationRequired'] ?? false) === true) ? 'rehydration_required' : 'quota_blocked';
+            return 'quota_blocked';
         }
         if ((string) $row['status'] === 'paused_worker') {
             return 'worker_offline';
@@ -3059,7 +3054,7 @@ final class WorkflowRunService
                 $sessionAlias = $this->pdo->prepare('SELECT worker_id, rehydration_required FROM sessions WHERE id = :id');
                 $sessionAlias->execute(['id' => $row['session_id']]);
                 $aliasRow = $sessionAlias->fetch();
-                if (!is_array($aliasRow) || (int) ($aliasRow['rehydration_required'] ?? 0) === 1) {
+                if (!is_array($aliasRow)) {
                     continue;
                 }
                 $credentials = new CredentialService($this->pdo, $this->changes);

@@ -243,6 +243,7 @@ expect($list->status === 200 && str_contains($listJson, 'cached-login') && str_c
 expect(!str_contains($listJson, 'super-secret') && !preg_match('/"apiKey"/', $listJson), 'GET /credentials payloads contain aliases only');
 expect(($list->payload['data']['usage']['remainingQuotaStatus'] ?? '') === 'unknown', 'GET /credentials does not invent remaining quota');
 expect(($list->payload['data']['setupMode'] ?? '') === 'cli', 'remote setup stays CLI-only');
+expect(str_contains((string) ($list->payload['data']['localManage'] ?? ''), 'pnpm credentials:replace'), 'GET /credentials tells the owner to replace secrets on the Mac CLI');
 expect(is_array($list->payload['data']['allowances'] ?? null), 'GET /credentials returns allowance summary');
 expect(array_key_exists('unknownIdentityIsNotAFreshPool', $list->payload['data']['allowances'] ?? []), 'unknown identity is not invented as a fresh pool');
 $listedBuild = $credentials->findByAlias($workerId, 'build-user');
@@ -716,7 +717,7 @@ $patchedPicker = $sessions->patch($pickerSession['id'], [
     'expectedRevision' => (int) $pickerSession['revision'],
     'profileAlias' => 'unknown-pool',
 ]);
-expect(($patchedPicker['profileAlias'] ?? '') === 'unknown-pool', 'session profile PATCH still stores last-used metadata');
+expect(($patchedPicker['profileAlias'] ?? '') !== 'unknown-pool', 'session profile PATCH cannot choose a key');
 $pickerAccepted = $turns->send($patchedPicker, [
     'text' => 'picker cannot choose the dispatch key',
     'clientMessageId' => 'cred-picker',
@@ -771,6 +772,14 @@ $httpPayloadStmt = $pdo->prepare('SELECT payload FROM commands WHERE turn_id = :
 $httpPayloadStmt->execute(['id' => $httpTurnId]);
 $httpPayload = json_decode((string) $httpPayloadStmt->fetchColumn(), true);
 expect($httpSent->status === 200 && ($httpPayload['profileAlias'] ?? '') === 'build-user', 'HTTP send ignores a client profileAlias and stores the selected key');
+$httpSession = $sessions->get($httpSessionId) ?? [];
+$httpPatchHeaders = $headers;
+$httpPatchHeaders['Idempotency-Key'] = 'cred-http-patch-' . substr($enrolled['id'], 0, 8);
+$httpPatched = $app->handle('PATCH', '/api/v1/sessions/' . $httpSessionId, $httpPatchHeaders, json_encode([
+    'expectedRevision' => (int) ($httpSession['revision'] ?? 0),
+    'profileAlias' => 'cached-login',
+], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($httpPatched->status === 200 && (($httpPatched->payload['data']['profileAlias'] ?? '') === 'build-user'), 'HTTP session PATCH ignores a client profileAlias');
 $pdo->prepare("UPDATE commands SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL WHERE session_id IN (:picker, :legacy, :http) AND status IN ('queued', 'claimed', 'running', 'dispatching')")
     ->execute(['picker' => $pickerSession['id'], 'legacy' => $legacySession['id'], 'http' => $httpSessionId]);
 
@@ -941,20 +950,23 @@ $queuedManage = $app->handle('POST', '/api/v1/credentials/manage-request', $mana
     'alias' => 'build-user',
     'action' => 'replace',
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($queuedManage->status === 200 && ($queuedManage->payload['data']['action'] ?? '') === 'replace', 'remote Settings can queue a local credential-management request');
+expect($queuedManage->status === 400 && ($queuedManage->payload['error']['details']['reason'] ?? '') === 'cli_only', 'remote credential manage requests stay CLI-only');
 $secretManage = $app->handle('POST', '/api/v1/credentials/manage-request', array_merge($manageHeaders, ['Idempotency-Key' => 'cred-manage-secret-' . substr($enrolled['id'], 0, 8)]), json_encode([
     'alias' => 'build-user',
     'action' => 'add',
     'apiKey' => 'super-secret',
 ], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($secretManage->status === 400, 'credential manage request rejects a secret field');
+expect($secretManage->status === 400 && ($secretManage->payload['error']['details']['reason'] ?? '') === 'secret_field', 'credential manage request rejects a secret field');
 $listedManage = $app->handle('GET', '/api/v1/credentials', [
     'Cookie' => Cookies::NAME . '=' . $login['token'],
     'Origin' => $origin,
 ]);
 $manageJson = json_encode($listedManage->payload) ?: '';
 $listedRequests = $listedManage->payload['data']['manageRequests'] ?? [];
-expect(is_array($listedRequests) && ($listedRequests[0]['alias'] ?? '') === 'build-user' && ($listedRequests[0]['action'] ?? '') === 'replace' && !str_contains($manageJson, 'super-secret'), 'GET /credentials lists pending manage requests without secrets');
+expect(is_array($listedRequests) && $listedRequests === [] && !str_contains($manageJson, 'super-secret'), 'GET /credentials lists no remote manage requests and no secrets');
+$legacyManageId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+$pdo->prepare('INSERT INTO credential_manage_requests (id, worker_id, alias, action, status, created_at, updated_at) VALUES (:id, :worker_id, :alias, :action, :status, UTC_TIMESTAMP(), UTC_TIMESTAMP())')
+    ->execute(['id' => $legacyManageId, 'worker_id' => $workerId, 'alias' => 'build-user', 'action' => 'replace', 'status' => 'pending']);
 $beatManage = $app->handle('POST', '/api/v1/worker/heartbeat', [
     'X-Worker-Id' => $enrolled['installationId'],
     'Authorization' => 'Bearer ' . $enrolled['secret'],
@@ -963,15 +975,15 @@ $beatManage = $app->handle('POST', '/api/v1/worker/heartbeat', [
     'Idempotency-Key' => 'cred-beat-manage-' . substr($enrolled['id'], 0, 8),
 ], '{"start":false,"version":"0.0.0"}');
 $pendingManage = $beatManage->payload['data']['pendingCredentialRequests'] ?? [];
-expect(is_array($pendingManage) && ($pendingManage[0]['alias'] ?? '') === 'build-user', 'heartbeat returns pending credential manage requests');
+expect(is_array($pendingManage) && ($pendingManage[0]['alias'] ?? '') === 'build-user', 'heartbeat returns leftover pending credential manage requests');
 $ackManage = $app->handle('POST', '/api/v1/worker/credential-manage-ack', [
     'X-Worker-Id' => $enrolled['installationId'],
     'Authorization' => 'Bearer ' . $enrolled['secret'],
     'X-Worker-Version' => '0.0.0',
     'Content-Type' => 'application/json',
     'Idempotency-Key' => 'cred-ack-manage-' . substr($enrolled['id'], 0, 8),
-], json_encode(['ids' => [$queuedManage->payload['data']['id'] ?? '']], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($ackManage->status === 200 && (int) ($ackManage->payload['data']['acked'] ?? 0) === 1, 'worker can acknowledge a local credential-management request');
+], json_encode(['ids' => [$legacyManageId]], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($ackManage->status === 200 && (int) ($ackManage->payload['data']['acked'] ?? 0) === 1, 'worker can acknowledge a leftover local credential-management request');
 $budgetHeaders = $headers;
 $budgetHeaders['Idempotency-Key'] = 'cred-budget-' . substr($enrolled['id'], 0, 8);
 $budgetNow = $credentials->publicBudget();

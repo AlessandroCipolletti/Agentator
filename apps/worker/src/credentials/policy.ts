@@ -54,6 +54,18 @@ export function selectDispatchAlias(agentDataDir: string): string {
   return selected.alias;
 }
 
+function requestedDispatchAlias(agentDataDir: string, requested: unknown): string {
+  const profiles = loadProfiles(agentDataDir);
+  const hasApiKeys = profiles.some((profile) => profile.method === "user_api_key");
+  if (typeof requested === "string" && requested !== "") {
+    if (requested === "cached-login" && hasApiKeys) {
+      return selectDispatchAlias(agentDataDir);
+    }
+    return requested;
+  }
+  return selectDispatchAlias(agentDataDir);
+}
+
 export function resolveDispatchProfile(options: {
   agentDataDir: string;
   alias?: unknown;
@@ -69,9 +81,7 @@ export function resolveDispatchProfile(options: {
   sessionAgeSeconds?: number;
   env?: NodeJS.ProcessEnv;
 }): DispatchDecision {
-  const alias = typeof options.alias === "string" && options.alias !== ""
-    ? options.alias
-    : selectDispatchAlias(options.agentDataDir);
+  const alias = requestedDispatchAlias(options.agentDataDir, options.alias);
   const profiles = loadProfiles(options.agentDataDir);
   const profile = findProfile(options.agentDataDir, alias) ?? profiles.find((item) => item.alias === alias);
   if (!profile) {
@@ -132,8 +142,7 @@ export function assertBudget(
 }
 
 export function commandDispatchAlias(agentDataDir: string, payloadAlias: unknown): string {
-  if (typeof payloadAlias === "string" && payloadAlias !== "") return payloadAlias;
-  return selectDispatchAlias(agentDataDir);
+  return requestedDispatchAlias(agentDataDir, payloadAlias);
 }
 
 export function childCannotChangeProfile(_sessionAlias: string, requested: unknown): void {

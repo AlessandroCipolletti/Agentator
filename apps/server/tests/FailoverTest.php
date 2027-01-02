@@ -1238,8 +1238,11 @@ $switched = $sessions->patch($manual['id'], [
     'expectedRevision' => (int) $manual['revision'],
     'profileAlias' => 'pool-a',
 ]);
-expect(($switched['profileAlias'] ?? '') === 'pool-a', 'manual profile selection remains available at a quota-blocked safe boundary');
-expect(($switched['contextLoss'] ?? false) === true, 'manual quota-boundary switch discloses context loss');
+expect(($switched['profileAlias'] ?? '') !== 'pool-a' && ($switched['state'] ?? '') === 'quota_blocked', 'session PATCH cannot choose a key at a quota-blocked boundary');
+$runs->tickDue();
+$switched = $sessions->get($manual['id']) ?? $switched;
+expect(($switched['state'] ?? '') !== 'quota_blocked', 'a quota-blocked session resumes automatically when a key is available');
+expect(($switched['profileAlias'] ?? '') === 'pool-a', 'automatic resume selects the highest-priority available key');
 
 $pdo->prepare("UPDATE sessions SET state = 'quota_blocked', rehydration_required = 0 WHERE id = :id")->execute(['id' => $noAlt['id']]);
 $credentials->publishStatus($workerId, [
@@ -1293,6 +1296,16 @@ $pdo->prepare("UPDATE sessions SET state = 'quota_blocked', rehydration_required
 $httpSession = $sessions->get($httpSession['id']) ?? $httpSession;
 $credentials->publishStatus($workerId, [
     'profiles' => [[
+        'alias' => 'pool-a',
+        'method' => 'user_api_key',
+        'maskedIdentifier' => '****aaaa',
+        'accountAllowanceRef' => 'allowance:poolaaa',
+        'allowanceKnown' => true,
+        'health' => 'exhausted',
+        'enabled' => true,
+        'permittedModels' => ['grok-4.7', 'grok-4.6'],
+        'remainingQuotaStatus' => 'unknown',
+    ], [
         'alias' => 'pool-b',
         'method' => 'user_api_key',
         'maskedIdentifier' => '****bbbb',
@@ -1310,8 +1323,9 @@ $http = $app->handle('POST', '/api/v1/sessions/' . $httpSession['id'] . '/rehydr
     Csrf::HEADER => $login['csrf'],
     'Content-Type' => 'application/json',
     'Idempotency-Key' => 'fail-rehydrate-' . $suffix,
-], json_encode(['expectedRevision' => (int) $httpSession['revision'], 'profileAlias' => 'pool-b'], JSON_UNESCAPED_SLASHES) ?: '{}');
-expect($http->status === 200 && (($http->payload['data']['profileAlias'] ?? '') === 'pool-b'), 'HTTP rehydrate switches the session after explicit owner action');
+], json_encode(['expectedRevision' => (int) $httpSession['revision'], 'profileAlias' => 'pool-a'], JSON_UNESCAPED_SLASHES) ?: '{}');
+expect($http->status === 200 && (($http->payload['data']['profileAlias'] ?? '') === 'pool-b'), 'legacy rehydrate ignores a client profileAlias and uses the available key');
+expect(($http->payload['data']['rehydrationRequired'] ?? true) === false, 'legacy rehydrate clears the leftover rehydration flag');
 $staleRevision = $app->handle('POST', '/api/v1/sessions/' . $httpSession['id'] . '/rehydrate', [
     'Cookie' => Cookies::NAME . '=' . $login['token'],
     'Origin' => $origin,
@@ -1320,4 +1334,11 @@ $staleRevision = $app->handle('POST', '/api/v1/sessions/' . $httpSession['id'] .
     'Idempotency-Key' => 'fail-rehydrate-stale-' . $suffix,
 ], json_encode(['expectedRevision' => (int) $httpSession['revision'], 'profileAlias' => 'pool-b'], JSON_UNESCAPED_SLASHES) ?: '{}');
 expect($staleRevision->status === 400 || $staleRevision->status === 409, 'stale rehydrate is rejected');
+$legacyAuto = $sessions->create($workspaceId, $workerId, ['title' => 'Legacy auto ' . $suffix, 'profileAlias' => 'pool-a']);
+$pdo->prepare("UPDATE sessions SET state = 'quota_blocked', rehydration_required = 1, failover_alias = 'pool-b', context_loss = 1 WHERE id = :id")
+    ->execute(['id' => $legacyAuto['id']]);
+$runs->tickDue();
+$legacyAuto = $sessions->get($legacyAuto['id']) ?? $legacyAuto;
+expect(($legacyAuto['rehydrationRequired'] ?? true) === false && ($legacyAuto['state'] ?? '') !== 'quota_blocked', 'a leftover rehydration flag resumes automatically when a key is available');
+expect(($legacyAuto['profileAlias'] ?? '') === 'pool-b', 'legacy rehydration recovery uses the automatically selected key');
 $pdo->prepare('UPDATE workers SET updated_at = UTC_TIMESTAMP() WHERE id = :id')->execute(['id' => $workerId]);

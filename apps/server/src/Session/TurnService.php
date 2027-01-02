@@ -366,9 +366,6 @@ final class TurnService
         if (!in_array((string) $session['state'], ['paused', 'quota_blocked'], true)) {
             throw new \InvalidArgumentException('not_paused');
         }
-        if (($session['rehydrationRequired'] ?? false) === true) {
-            throw new \InvalidArgumentException('rehydration_required');
-        }
         if ((string) $session['state'] === 'quota_blocked') {
             (new CredentialService($this->pdo, $this->changes))->assertQuotaResumeAllowed((string) $session['id']);
         }
@@ -1211,9 +1208,6 @@ final class TurnService
         if ((string) ($session['state'] ?? '') !== 'quota_blocked') {
             return [$session, $input];
         }
-        if (($session['rehydrationRequired'] ?? false) === true) {
-            throw new \InvalidArgumentException('rehydration_required');
-        }
         $beforeRevision = (int) ($session['revision'] ?? 0);
         (new CredentialService($this->pdo, $this->changes))->releaseConfirmedQuotaPauses();
         $fresh = $this->pdo->prepare('SELECT state, revision, rehydration_required FROM sessions WHERE id = :id');
@@ -1226,9 +1220,7 @@ final class TurnService
         $session['revision'] = (int) $row['revision'];
         $session['rehydrationRequired'] = (int) ($row['rehydration_required'] ?? 0) === 1;
         if ((string) $session['state'] === 'quota_blocked') {
-            throw new \InvalidArgumentException(
-                ($session['rehydrationRequired'] ?? false) === true ? 'rehydration_required' : 'profile_unavailable'
-            );
+            throw new \InvalidArgumentException('profile_unavailable');
         }
         if (isset($input['expectedSessionRevision']) && (int) $input['expectedSessionRevision'] === $beforeRevision) {
             $input['expectedSessionRevision'] = (int) $session['revision'];

@@ -812,7 +812,7 @@ final class App
                 throw $error;
             } catch (\InvalidArgumentException $error) {
                 if ($error->getMessage() === 'missing') {
-                    return Envelope::failure('missing', 'Credential profile not found', false, $requestId);
+                    return Envelope::failure('missing', 'API key not found', false, $requestId);
                 }
                 return Envelope::failure('invalid', 'Credential policy is invalid', false, $requestId, ['reason' => $error->getMessage()]);
             }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -261,6 +261,8 @@ test("workspace and settings expose worker inventory status", async () => {
   const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
   const createSessionSource = client.slice(client.indexOf("export async function createSession"), client.indexOf("export async function patchSession"));
   assert.equal(createSessionSource.includes("profileAlias"), false);
+  assert.equal(client.includes("queueCredentialManage"), false);
+  assert.equal(client.includes("profileAlias"), false);
   assert.equal(credentials.includes("Permitted models"), false);
   assert.equal(credentials.includes("Policy group"), false);
   assert.equal(credentials.includes("Allow fast routing"), false);
@@ -523,4 +525,32 @@ test("settings subpages keep current extras and omit mockup-only controls", asyn
   assert.match(css, /grid-template-columns:\s*1fr/);
   assert.match(sw, /url\.pathname\.includes\("\/api\/"\)/);
   assert.equal(sw.includes("cache.put"), false);
+});
+
+test("closeout leaves no user-facing credential profile choice", async () => {
+  async function collect(dir) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    const files = [];
+    for (const entry of entries) {
+      const path = resolve(dir, entry.name);
+      if (entry.isDirectory()) files.push(...await collect(path));
+      else if (/\.(tsx|ts|css)$/.test(entry.name)) files.push(path);
+    }
+    return files;
+  }
+  const files = await collect(resolve(root, "src"));
+  const sources = await Promise.all(files.map((file) => readFile(file, "utf8")));
+  const joined = sources.join("\n");
+  assert.equal(joined.includes("Credential profile"), false);
+  assert.equal(joined.includes("Change profile at this safe boundary"), false);
+  assert.equal(joined.includes("Rehydrate explicitly"), false);
+  assert.equal(joined.includes("Permit failover"), false);
+  assert.equal(joined.includes("queueCredentialManage"), false);
+  const session = await readSessionSources();
+  assert.equal(session.includes("profileAlias"), false);
+  const client = await readFile(resolve(root, "src/api/client.ts"), "utf8");
+  const createSessionSource = client.slice(client.indexOf("export async function createSession"), client.indexOf("export async function patchSession"));
+  assert.equal(createSessionSource.includes("profileAlias"), false);
+  assert.equal(client.includes("rehydrateSession"), false);
+  assert.equal(client.includes("queueCredentialManage"), false);
 });

@@ -188,7 +188,7 @@ final class CredentialService
             'usage' => $this->usageSummary($workerId),
             'blockedReason' => $this->blockedReason($items),
             'officialDashboardUrl' => self::DASHBOARD_URL,
-            'localManage' => 'Add, replace, or remove secrets on the Mac with pnpm credentials:add, pnpm credentials:list, and pnpm credentials:remove. The remote Settings page never accepts a raw key.',
+            'localManage' => 'Add, replace, or remove secrets on the Mac with pnpm credentials:add, pnpm credentials:replace, pnpm credentials:remove, and pnpm credentials:list. The remote Settings page never accepts a raw key.',
             'setupMode' => 'cli',
             'manageRequests' => $this->pendingManageRequests($workerId),
             'schemaVersion' => 1,
@@ -1102,45 +1102,11 @@ final class CredentialService
      */
     public function queueManageRequest(?string $workerId, array $input): array
     {
+        unset($workerId);
         if (self::containsSecret($input)) {
             throw new \InvalidArgumentException('secret_field');
         }
-        if ($workerId === null || $workerId === '') {
-            throw new \InvalidArgumentException('missing');
-        }
-        $alias = isset($input['alias']) && is_string($input['alias']) ? trim($input['alias']) : '';
-        $action = isset($input['action']) && is_string($input['action']) ? $input['action'] : '';
-        if (preg_match('/^[a-z0-9][a-z0-9._-]{0,62}$/', $alias) !== 1 || !in_array($action, ['add', 'replace', 'remove'], true)) {
-            throw new \InvalidArgumentException('invalid_manage_request');
-        }
-        $id = Ids::uuid();
-        $this->pdo->beginTransaction();
-        try {
-            $insert = $this->pdo->prepare(
-                'INSERT INTO credential_manage_requests (id, worker_id, alias, action, status, created_at, updated_at)
-                 VALUES (:id, :worker_id, :alias, :action, :status, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
-            );
-            $insert->execute([
-                'id' => $id,
-                'worker_id' => $workerId,
-                'alias' => $alias,
-                'action' => $action,
-                'status' => 'pending',
-            ]);
-            $this->changes->append('credential_manage', $id, 1, 'queued');
-            $this->pdo->commit();
-        } catch (\Throwable $error) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $error;
-        }
-        return [
-            'id' => $id,
-            'alias' => $alias,
-            'action' => $action,
-            'status' => 'pending',
-        ];
+        throw new \InvalidArgumentException('cli_only');
     }
 
     /** @return list<array<string, mixed>> */
@@ -1556,25 +1522,9 @@ final class CredentialService
         if (!$this->isSafeBoundary($sessionId, null)) {
             throw new \InvalidArgumentException('rehydration_requires_safe_boundary');
         }
-        $alias = is_string($input['profileAlias'] ?? null) && $input['profileAlias'] !== ''
-            ? $input['profileAlias']
-            : (string) ($row['failover_alias'] ?? '');
-        $proposed = is_string($row['failover_alias'] ?? null) ? (string) $row['failover_alias'] : '';
-        if ($alias === '' || ($proposed !== '' && $alias !== $proposed)) {
-            throw new \InvalidArgumentException('invalid_profile');
-        }
         $workerId = (string) $row['worker_id'];
-        $candidate = $this->findByAlias($workerId, $alias);
-        if ($candidate === null || (int) $candidate['enabled'] !== 1 || (string) $candidate['health'] !== 'ready') {
-            throw new \InvalidArgumentException('invalid_profile');
-        }
-        $current = is_string($row['profile_alias'] ?? null) && $row['profile_alias'] !== ''
-            ? (string) $row['profile_alias']
-            : self::DEFAULT_ALIAS;
-        $currentRow = $this->findByAlias($workerId, $current);
-        if ($currentRow !== null && !$this->distinctPermittedAllowance($currentRow, $candidate)) {
-            throw new \InvalidArgumentException('cross_account_aggregation_blocked');
-        }
+        $alias = $this->selectDispatchAlias($workerId);
+        $this->assertDispatchAllowed($workerId, $alias, CapabilityCatalogue::DEFAULT_MODEL, 'standard', null, $sessionId);
         $revision = (int) $row['revision'] + 1;
         $reseed = [];
         $ownTransaction = !$this->pdo->inTransaction();
@@ -1655,9 +1605,7 @@ final class CredentialService
         if (!is_array($row)) {
             throw new \InvalidArgumentException('missing');
         }
-        if ((int) ($row['rehydration_required'] ?? 0) === 1) {
-            throw new \InvalidArgumentException('rehydration_required');
-        }
+        $this->clearLegacyRehydration((string) $row['id']);
         $workerId = (string) $row['worker_id'];
         $this->restoreDueAllowances($workerId);
         $alias = $this->selectDispatchAlias($workerId);
@@ -1730,10 +1678,25 @@ final class CredentialService
         }
     }
 
+    public function clearLegacyRehydration(?string $sessionId = null): void
+    {
+        $sql = 'UPDATE sessions
+                SET rehydration_required = 0, rehydration_reason = NULL, failover_alias = NULL, updated_at = UTC_TIMESTAMP()
+                WHERE rehydration_required = 1';
+        $params = [];
+        if ($sessionId !== null && $sessionId !== '') {
+            $sql .= ' AND id = :id';
+            $params['id'] = $sessionId;
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($params);
+    }
+
     public function releaseConfirmedQuotaPauses(): void
     {
         $this->releaseExpiredThrottles(null);
         $this->restoreDueAllowances(null);
+        $this->clearLegacyRehydration();
         $sessions = $this->pdo->query(
             "SELECT id, worker_id, profile_alias, revision FROM sessions
              WHERE state = 'quota_blocked' AND rehydration_required = 0

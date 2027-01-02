@@ -270,9 +270,7 @@ final class InboxService
             return 'failed';
         }
         if ($state === 'quota_blocked') {
-            $rehydrate = $this->pdo->prepare('SELECT rehydration_required FROM sessions WHERE id = :id');
-            $rehydrate->execute(['id' => $row['id']]);
-            return (int) $rehydrate->fetchColumn() === 1 ? 'rehydration_required' : 'quota_blocked';
+            return 'quota_blocked';
         }
         if ($state === 'recovering') {
             return 'needs_recovery';

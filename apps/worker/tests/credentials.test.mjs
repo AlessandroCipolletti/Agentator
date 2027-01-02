@@ -92,7 +92,9 @@ test("inference keys are rejected and disabled profiles fail closed", () => {
     const profiles = JSON.parse(readFileSync(join(dir, "profiles.json"), "utf8"));
     profiles.profiles = profiles.profiles.map((item) => item.alias === "cached-login" ? { ...item, enabled: false, health: "disabled" } : item);
     writeFileSync(join(dir, "profiles.json"), JSON.stringify(profiles));
-    assert.throws(() => resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", env }), /profile_disabled/);
+    const selected = resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", env });
+    assert.equal(selected.profile.alias, "build-user");
+    assert.equal(selected.identityRef, "build-user");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -414,6 +416,7 @@ test("automatic dispatch selects the highest-priority available API key", () => 
     assert.equal(selectDispatchAlias(dir), "work-key");
     assert.equal(commandDispatchAlias(dir, undefined), "work-key");
     assert.equal(commandDispatchAlias(dir, "backup-key"), "backup-key");
+    assert.equal(commandDispatchAlias(dir, "cached-login"), "work-key");
     const selected = resolveDispatchProfile({ agentDataDir: dir, model: "grok-4.7", env });
     assert.equal(selected.profile.alias, "work-key");
     const after = loadProfiles(dir);
@@ -483,9 +486,10 @@ test("automatic dispatch skips throttled and auth_failed keys and breaks priorit
     failedWork.throttleUntil = null;
     writeFileSync(join(dir, "profiles.json"), `${JSON.stringify({ profiles: failed }, null, 2)}\n`);
     assert.equal(selectDispatchAlias(dir), "tie-a");
-    const trusted = resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", env });
-    assert.equal(trusted.profile.alias, "cached-login");
-    assert.equal(trusted.identityRef, "cached-grok-login");
+    const remapped = resolveDispatchProfile({ agentDataDir: dir, alias: "cached-login", model: "grok-4.7", env });
+    assert.equal(remapped.profile.alias, "tie-a");
+    assert.equal(remapped.identityRef, "tie-a");
+    assert.equal(commandDispatchAlias(dir, "cached-login"), "tie-a");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
