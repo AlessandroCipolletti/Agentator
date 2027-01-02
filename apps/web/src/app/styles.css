@@ -2345,8 +2345,11 @@ a.btn-secondary svg,
     min-height: var(--tap);
   }
 
-  .icon-button {
+  .icon-button,
+  .transcript-copy {
     width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
   }
 }
 
@@ -2917,12 +2920,47 @@ a.btn-secondary svg,
   flex-direction: row-reverse;
 }
 
+.transcript-body-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.transcript-message.owner .transcript-body-row {
+  flex-direction: row-reverse;
+}
+
 .transcript-body {
   margin: 0;
   white-space: pre-wrap;
   background: none;
   border: 0;
   padding: 0;
+}
+
+.transcript-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.transcript-copy svg {
+  width: 15px;
+  height: 15px;
+}
+
+.transcript-copy.copied {
+  color: var(--accent);
 }
 
 .transcript-thinking {

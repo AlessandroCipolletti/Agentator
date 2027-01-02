@@ -90,6 +90,7 @@ export function SessionPage() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const cursorRef = useRef(0);
   const composerSessionRef = useRef<string | null>(null);
   const chooseSeqRef = useRef(0);
@@ -248,6 +249,10 @@ export function SessionPage() {
     setError(null);
     setCopied(null);
     setCopyFallback(null);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     setPlanPreview(null);
     setSequencePage(0);
     setLoadingSession(true);
@@ -706,15 +711,24 @@ export function SessionPage() {
     }
   }
 
+  function markCopied(label: string) {
+    setCopied(label);
+    setCopyFallback(null);
+    setError(null);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied((current) => (current === label ? null : current));
+      copyTimerRef.current = null;
+    }, 1600);
+  }
+
   async function copyText(label: string, value: string) {
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error("clipboard");
       }
       await navigator.clipboard.writeText(value);
-      setCopied(label);
-      setCopyFallback(null);
-      setError(null);
+      markCopied(label);
       return;
     } catch {
       const area = document.createElement("textarea");
@@ -727,9 +741,7 @@ export function SessionPage() {
       const copiedOk = document.execCommand("copy");
       document.body.removeChild(area);
       if (copiedOk) {
-        setCopied(label);
-        setCopyFallback(null);
-        setError(null);
+        markCopied(label);
         return;
       }
       setCopyFallback(value);

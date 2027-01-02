@@ -1,4 +1,4 @@
-import { FileText, Mic, Sparkles, User } from "lucide-react";
+import { Check, Copy, FileText, Mic, Sparkles, User } from "lucide-react";
 import type { InteractionRecord, TranscriptMessage } from "@agentator/contracts";
 import { InteractionCards } from "../interactions";
 import { formatClock } from "./conversationHelpers";
@@ -136,7 +136,17 @@ export function ConversationTranscript({
               <strong>{owner ? "You" : "Grok"}</strong>
               <time dateTime={message.createdAt}>{formatClock(message.createdAt)}</time>
             </header>
-            <p className="transcript-body">{message.content}</p>
+            <div className="transcript-body-row">
+              <p className="transcript-body">{message.content}</p>
+              <button
+                type="button"
+                className={`transcript-copy${copied === message.id ? " copied" : ""}`}
+                aria-label={copied === message.id ? "Copied" : owner ? "Copy prompt" : "Copy result"}
+                onClick={() => onCopy(message.id, message.content)}
+              >
+                {copied === message.id ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              </button>
+            </div>
             {message.attachmentRefs && message.attachmentRefs.length > 0 ? (
               <p className="muted-copy">
                 Attachments: {message.attachmentRefs.map((ref) => `${ref.rootId ? `${ref.rootId}:` : ""}${ref.relativePath}`).join(", ")}
@@ -168,14 +178,10 @@ export function ConversationTranscript({
                 {message.blockId ? ` · block ${message.blockId}` : ""}
               </p>
             ) : null}
-            <button type="button" className="text-button" onClick={() => onCopy(message.id, message.content)}>
-              {owner ? "Copy prompt" : "Copy result"}
-            </button>
           </article>
         );
       })}
       {thinking}
-      {copied ? <p>Copied.</p> : null}
       {copyFallback ? (
         <label>
           Selected text

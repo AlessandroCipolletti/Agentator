@@ -108,6 +108,11 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /disabled=\{!canRebind\}/);
   assert.match(session, /Copy prompt/);
   assert.match(session, /Copy result/);
+  assert.match(session, /transcript-copy/);
+  assert.match(session, /aria-label=\{copied === message.id \? "Copied"/);
+  assert.equal(session.includes(">Copy prompt<"), false);
+  assert.equal(session.includes(">Copy result<"), false);
+  assert.equal(session.includes("Copied."), false);
   assert.equal(session.includes("Stop / cancel"), false);
   assert.match(session, /Pause/);
   assert.match(session, /agentator\.draft\./);
@@ -452,8 +457,10 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(session, /transcript-message assistant/);
   assert.match(css, /\.transcript-message\.owner \{[\s\S]*justify-self:\s*end;/);
   assert.match(css, /\.transcript-message\.assistant \{[\s\S]*justify-self:\s*start;/);
-  assert.equal(css.includes(".transcript-message.owner .transcript-body"), false);
+  assert.equal(css.includes(".transcript-message.owner .transcript-body {"), false);
   assert.match(css, /\.transcript-body \{[\s\S]*border:\s*0;/);
+  assert.match(css, /\.transcript-message\.owner \.transcript-body-row \{[\s\S]*flex-direction:\s*row-reverse;/);
+  assert.match(css, /\.transcript-copy\.copied/);
   assert.match(css, /\.conversation-composer textarea \{[\s\S]*resize:\s*none;/);
   assert.match(css, /\.conversation-composer textarea \{[\s\S]*min-height:\s*44px;/);
   assert.equal(/\.conversation-composer textarea \{[^}]*resize:\s*vertical/.test(css), false);
