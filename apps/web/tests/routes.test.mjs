@@ -448,6 +448,12 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(tree, /search.get\("projectId"\)/);
   assert.match(tree, /visibilitychange/);
   assert.match(css, /\.conversation-body \{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(session, /transcript-message owner/);
+  assert.match(session, /transcript-message assistant/);
+  assert.match(css, /\.transcript-message\.owner \{[\s\S]*justify-self:\s*end;/);
+  assert.match(css, /\.transcript-message\.assistant \{[\s\S]*justify-self:\s*start;/);
+  assert.equal(css.includes(".transcript-message.owner .transcript-body"), false);
+  assert.match(css, /\.transcript-body \{[\s\S]*border:\s*0;/);
   assert.match(css, /\.conversation-composer textarea \{[\s\S]*resize:\s*none;/);
   assert.match(css, /\.conversation-composer textarea \{[\s\S]*min-height:\s*44px;/);
   assert.equal(/\.conversation-composer textarea \{[^}]*resize:\s*vertical/.test(css), false);

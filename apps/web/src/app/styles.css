@@ -2889,7 +2889,20 @@ a.btn-secondary svg,
 
 .transcript-message {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+  max-width: min(42rem, 92%);
+}
+
+.transcript-message.assistant {
+  justify-self: start;
+  justify-items: start;
+  text-align: left;
+}
+
+.transcript-message.owner {
+  justify-self: end;
+  justify-items: end;
+  text-align: right;
 }
 
 .transcript-message header {
@@ -2900,23 +2913,25 @@ a.btn-secondary svg,
   font-size: 12px;
 }
 
-.transcript-message.owner .transcript-body {
-  background: var(--elevated);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px 14px;
+.transcript-message.owner header {
+  flex-direction: row-reverse;
 }
 
 .transcript-body {
   margin: 0;
   white-space: pre-wrap;
+  background: none;
+  border: 0;
+  padding: 0;
 }
 
 .transcript-thinking {
   margin: 0;
+  margin-right: auto;
   color: var(--accent);
   font-size: 13px;
   letter-spacing: 0.01em;
+  text-align: left;
   animation: transcript-thinking-glow 1.8s ease-in-out infinite;
 }
 
