@@ -2912,6 +2912,26 @@ a.btn-secondary svg,
   white-space: pre-wrap;
 }
 
+.transcript-thinking {
+  margin: 0;
+  color: var(--accent);
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  animation: transcript-thinking-glow 1.8s ease-in-out infinite;
+}
+
+@keyframes transcript-thinking-glow {
+  0%,
+  100% {
+    opacity: 0.55;
+    text-shadow: 0 0 0 transparent;
+  }
+  50% {
+    opacity: 1;
+    text-shadow: 0 0 10px #99e5ccb3, 0 0 22px #99e5cc59;
+  }
+}
+
 .plan-chip {
   display: inline-flex;
   align-items: center;

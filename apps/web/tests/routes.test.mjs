@@ -200,8 +200,14 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /same idempotency key/);
   assert.match(session, /status === 400/);
   assert.match(session, /setPendingKey\(null\)/);
-  assert.equal(session.includes("thinking"), false);
+  assert.match(session, /Thinking/);
+  assert.match(session, /transcript-thinking/);
+  assert.match(session, /awaitingReply/);
   assert.equal(session.includes("toolLog"), false);
+  const css = await readFile(resolve(root, "src/app/styles.css"), "utf8");
+  assert.match(css, /\.transcript-thinking/);
+  assert.match(css, /transcript-thinking-glow/);
+  assert.match(css, /text-shadow:/);
   assert.match(project, /disabled=\{folder.id === primaryId\}/);
   assert.match(project, /Load more sessions/);
   assert.match(project, /started=1/);

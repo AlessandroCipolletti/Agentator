@@ -23,6 +23,7 @@ export function ConversationTranscript({
   recording,
   interactions = [],
   workerOnline = false,
+  awaitingReply = false,
   focusId = null,
   focusBlockId = null,
   onCopy,
@@ -40,6 +41,7 @@ export function ConversationTranscript({
   recording?: boolean;
   interactions?: InteractionRecord[];
   workerOnline?: boolean;
+  awaitingReply?: boolean;
   focusId?: string | null;
   focusBlockId?: string | null;
   onCopy: (id: string, content: string) => void;
@@ -47,6 +49,12 @@ export function ConversationTranscript({
   onInteractionChanged?: () => Promise<void>;
 }) {
   const visibleInteractions = interactions.filter((item) => VISIBLE_INTERACTION_STATES.includes(item.state));
+
+  const thinking = awaitingReply ? (
+    <p className="transcript-thinking" role="status">
+      Thinking…
+    </p>
+  ) : null;
 
   if (messages.length === 0) {
     return (
@@ -77,6 +85,7 @@ export function ConversationTranscript({
             onChanged={onInteractionChanged}
           />
         ) : null}
+        {thinking}
       </div>
     );
   }
@@ -165,6 +174,7 @@ export function ConversationTranscript({
           </article>
         );
       })}
+      {thinking}
       {copied ? <p>Copied.</p> : null}
       {copyFallback ? (
         <label>

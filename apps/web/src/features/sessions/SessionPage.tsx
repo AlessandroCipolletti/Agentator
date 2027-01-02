@@ -336,7 +336,7 @@ export function SessionPage() {
       return;
     }
     pane.scrollTop = scrollTopRef.current;
-  }, [messages, runDetail, interactions, search]);
+  }, [messages, runDetail, interactions, search, sending, session?.state, workspace?.worker?.reachability]);
 
   useEffect(() => {
     const blockId = search.get("block");
@@ -391,6 +391,7 @@ export function SessionPage() {
   const showRunning = reachability === "online" && session?.state === "running";
   const showQueued = session?.state === "queued";
   const showWaiting = reachability === "online" && waiting;
+  const awaitingReply = sending || showRunning || (showQueued && reachability === "online");
   const workspaceScope = isWorkspaceScope(snapshot?.kind, session?.projectId ?? createProjectId);
   const workerName = workspace?.worker?.approvedName || "Local Mac";
 
@@ -914,6 +915,7 @@ export function SessionPage() {
               recording={recording}
               interactions={session ? interactions : []}
               workerOnline={reachability === "online"}
+              awaitingReply={awaitingReply}
               focusId={search.get("interaction")}
               focusBlockId={search.get("block")}
               onCopy={(id, content) => void copyText(id, content)}
