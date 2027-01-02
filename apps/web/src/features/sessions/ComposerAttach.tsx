@@ -15,6 +15,17 @@ import {
   requestAttachmentPreview,
   uploadAttachment,
 } from "../../api/client";
+import {
+  DICTATION_BAR_STEP,
+  DICTATION_BAR_WIDTH,
+  DICTATION_SILENCE_LEVEL,
+  DICTATION_WINDOW_MS,
+  dictationBarHeight,
+  dictationLevel,
+  dictationSampleIntervalMs,
+  dictationSampleX,
+  type DictationSample,
+} from "./dictationWave";
 
 function pickMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
@@ -44,7 +55,10 @@ function DictationWaveform({ stream }: { stream: MediaStream }) {
     analyser.smoothingTimeConstant = 0.7;
     source.connect(analyser);
     const samples = new Uint8Array(analyser.fftSize);
-    const history = Array.from({ length: 64 }, () => 0);
+    const history: DictationSample[] = [];
+    const startedAt = performance.now();
+    let nextSampleAt = startedAt;
+    let slotPeak = 0;
     let frame = 0;
 
     const draw = () => {
@@ -54,8 +68,8 @@ function DictationWaveform({ stream }: { stream: MediaStream }) {
         const value = ((samples[index] ?? 128) - 128) / 128;
         sum += value * value;
       }
-      history.push(Math.min(1, Math.sqrt(sum / samples.length) * 3.4));
-      history.shift();
+      const now = performance.now();
+      slotPeak = Math.max(slotPeak, dictationLevel(Math.sqrt(sum / samples.length)));
 
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
@@ -66,24 +80,40 @@ function DictationWaveform({ stream }: { stream: MediaStream }) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
       }
+
+      if (width <= 0) {
+        frame = window.requestAnimationFrame(draw);
+        return;
+      }
+      const interval = dictationSampleIntervalMs(width);
+      if (nextSampleAt - now > interval * 2) nextSampleAt = now;
+      if (now >= nextSampleAt) {
+        history.push({ at: now, level: slotPeak });
+        slotPeak = 0;
+        nextSampleAt += interval;
+        while (nextSampleAt <= now) nextSampleAt += interval;
+      }
+      const keepAfter = now - DICTATION_WINDOW_MS - interval;
+      while (history.length > 0 && (history[0]?.at ?? now) < keepAfter) history.shift();
+
       const context = canvas.getContext("2d");
       if (context) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
-        const gap = width / history.length;
         const mid = height / 2;
         context.fillStyle = "#e9eced";
-        history.forEach((level, index) => {
-          const x = width - (history.length - index) * gap + gap / 2;
-          if (level < 0.07) {
+        for (const sample of history) {
+          const x = dictationSampleX(width, now, sample.at);
+          if (x < -DICTATION_BAR_STEP || x > width + DICTATION_BAR_STEP) continue;
+          if (sample.level < DICTATION_SILENCE_LEVEL) {
             context.beginPath();
-            context.arc(x, mid, 1.7, 0, Math.PI * 2);
+            context.arc(x, mid, 1.3, 0, Math.PI * 2);
             context.fill();
-            return;
+            continue;
           }
-          const bar = Math.max(10, level * (height - 14));
-          context.fillRect(x - 1.5, mid - bar / 2, 3, bar);
-        });
+          const bar = dictationBarHeight(sample.level, height);
+          context.fillRect(x - DICTATION_BAR_WIDTH / 2, mid - bar / 2, DICTATION_BAR_WIDTH, bar);
+        }
       }
       frame = window.requestAnimationFrame(draw);
     };

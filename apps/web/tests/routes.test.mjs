@@ -446,6 +446,9 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.equal(/\.conversation-composer textarea \{[^}]*resize:\s*vertical/.test(css), false);
   assert.match(session, /area\.style\.height = `\$\{area\.scrollHeight\}px`/);
   assert.match(session, /rows=\{1\}/);
+  assert.match(session, /onPaste=\{onComposerPaste\}/);
+  assert.match(session, /area\.setSelectionRange\(caret, caret\)/);
+  assert.match(session, /caretAfterPaste/);
   assert.equal(css.includes(".prompt-queue"), false);
   assert.match(css, /padding:\s*8px 40px 8px 12px/);
 });
@@ -464,6 +467,12 @@ test("composer attachment, plan preview, and dictation controls exist without au
   assert.match(attach, /isTypeSupported/);
   assert.match(attach, /getUserMedia/);
   assert.match(attach, /dictation-wave/);
+  assert.match(attach, /DICTATION_WINDOW_MS/);
+  assert.match(attach, /dictationSampleX/);
+  assert.match(attach, /dictationBarHeight/);
+  assert.match(attach, /dictationSampleIntervalMs/);
+  assert.equal(attach.includes("Array.from({ length: 64 }"), false);
+  assert.equal(attach.includes("width / history.length"), false);
   assert.match(attach, /language: "auto"/);
   assert.match(attach, /attachment-chip/);
   assert.match(attach, /if \(attachmentId === null\) setAttachment\(null\)/);

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, Loader2, Mic, Paperclip, Sparkles, Square } from "lucide-react";
 import {
   decodeComposerSelection,
@@ -9,6 +9,7 @@ import {
   type WorkflowInput,
 } from "@agentator/contracts";
 import { ComposerAttach, type ComposerAttachHandle } from "./ComposerAttach";
+import { caretAfterPaste } from "./composerPaste";
 import { catalogueModels, catalogueModes, composerModeLabel, draftKey, modelSupportsFast, nativeModeLabel } from "./conversationHelpers";
 
 export function ConversationComposer({
@@ -81,6 +82,7 @@ export function ConversationComposer({
   const modeRef = useRef<HTMLDivElement | null>(null);
   const modelRef = useRef<HTMLDivElement | null>(null);
   const attachRef = useRef<ComposerAttachHandle | null>(null);
+  const pasteCaretRef = useRef<number | null>(null);
   const models = catalogueModels(catalogue);
   const modes = catalogueModes(catalogue);
   const speedExposed = catalogue?.speedExposed !== false;
@@ -99,6 +101,11 @@ export function ConversationComposer({
     if (!area || recording) return;
     area.style.height = "0px";
     area.style.height = `${area.scrollHeight}px`;
+    const caret = pasteCaretRef.current;
+    if (caret === null) return;
+    pasteCaretRef.current = null;
+    area.focus();
+    area.setSelectionRange(caret, caret);
   }, [draft, recording, textareaRef]);
 
   useEffect(() => {
@@ -149,6 +156,24 @@ export function ConversationComposer({
     }
   }
 
+  function onComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = event.clipboardData.getData("text/plain");
+    if (pasted === "") return;
+    event.preventDefault();
+    const area = event.currentTarget;
+    const next = caretAfterPaste(draft, area.selectionStart, area.selectionEnd, pasted);
+    pasteCaretRef.current = next.caret;
+    onDraftChange(next.text);
+    window.requestAnimationFrame(() => {
+      const field = textareaRef.current;
+      const caret = pasteCaretRef.current;
+      if (!field || caret === null) return;
+      pasteCaretRef.current = null;
+      field.focus();
+      field.setSelectionRange(caret, caret);
+    });
+  }
+
   return (
     <form className="composer conversation-composer" onSubmit={submit}>
       {!archived ? (
@@ -186,6 +211,7 @@ export function ConversationComposer({
           disabled={archived || createBlocked}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onComposerKey}
+          onPaste={onComposerPaste}
         />
       )}
       <div className="composer-toolbar">
