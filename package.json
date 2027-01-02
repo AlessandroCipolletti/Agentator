@@ -14,7 +14,7 @@
   "scripts": {
     "dev:web": "pnpm --filter @agentator/web dev",
     "build:web": "pnpm --filter @agentator/web build",
-    "dev:server": "php -S 127.0.0.1:8200 -t apps/server/public apps/server/public/router.php",
+    "dev:server": "php apps/server/bin/serve.php",
     "db:migrate": "php apps/server/bin/migrate.php",
     "backup": "php apps/server/bin/backup.php",
     "restore": "php apps/server/bin/restore.php",

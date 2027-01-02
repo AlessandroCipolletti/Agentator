@@ -70,12 +70,18 @@ try {
     $result = Envelope::failure('temporary', 'Temporary server error', true, $requestId);
 }
 
-AppLog::fromConfig($config, $root)->write('http', [
-    'requestId' => $result->requestId,
-    'method' => $method,
-    'path' => $uri,
-    'status' => $result->status,
-    'durationMs' => (int) round((microtime(true) - $started) * 1000),
-]);
+$durationMs = (int) round((microtime(true) - $started) * 1000);
+if (AppLog::shouldRecord($method, $uri, $result->status)) {
+    AppLog::fromConfig($config, $root)->write('http', [
+        'requestId' => $result->requestId,
+        'method' => $method,
+        'path' => $uri,
+        'status' => $result->status,
+        'durationMs' => $durationMs,
+    ]);
+    if (PHP_SAPI === 'cli-server') {
+        file_put_contents('php://stderr', sprintf("%s %s %d %dms\n", $method, $uri, $result->status, $durationMs));
+    }
+}
 
 JsonResponse::send($result, $_SERVER);

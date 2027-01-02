@@ -25,6 +25,24 @@ final class AppLog
         return new self($directory);
     }
 
+    public static function shouldRecord(string $method, string $path, int $status): bool
+    {
+        if ($status >= 400) {
+            return true;
+        }
+        if ($method === 'GET' || $method === 'HEAD' || $method === 'OPTIONS') {
+            return false;
+        }
+        return !in_array($path, [
+            '/api/v1/worker/heartbeat',
+            '/api/v1/worker/claim',
+            '/api/v1/worker/leases/renew',
+            '/api/v1/worker/push-tick',
+            '/api/v1/worker/credential-status',
+            '/api/v1/worker/transcriptions/claim',
+        ], true);
+    }
+
     /** @param array<string, mixed> $fields */
     public function write(string $event, array $fields): void
     {
