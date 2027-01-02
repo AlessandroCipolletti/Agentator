@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Agentator\Server\Auth\WorkerAuth;
 use Agentator\Server\Http\Config;
-use Agentator\Server\Interaction\InboxService;
 use Agentator\Server\Interaction\InteractionService;
 use Agentator\Server\Persistence\Database;
 use Agentator\Server\Queue\ChangeLog;
@@ -162,58 +161,6 @@ $storedSummary = json_decode((string) $receipt->fetchColumn(), true);
 expect(is_array($storedSummary) && ($storedSummary['error'] ?? '') === 'partial_git_failure', 'execution receipt stores the compact git summary');
 $encoded = json_encode($turns->messages($session['id'], ['limit' => 20])) ?: '';
 expect(!str_contains($encoded, 'should-not-store'), 'git receipt projection does not store raw diffs');
-
-$sessionDirty = $sessions->create($workspaceId, $workerId, ['title' => 'Git dirty ' . $suffix]);
-$turns->send($sessionDirty, [
-    'text' => 'edit files',
-    'selection' => ['kind' => 'native', 'mode' => 'agent'],
-    'model' => ['id' => 'fixture', 'speed' => 'standard'],
-    'attachmentIds' => [],
-    'clientMessageId' => 'git-dirty-' . $suffix,
-    'expectedSessionRevision' => $sessionDirty['revision'],
-]);
-$claimedDirty = $queue->claim($workerId, (int) $worker['epoch'], 1);
-$dirtyCommand = null;
-foreach ($claimedDirty as $item) {
-    if (($item['type'] ?? '') === 'session.turn') {
-        $dirtyCommand = $item;
-    }
-}
-expect(is_array($dirtyCommand), 'dirty baseline turn is claimable');
-$dirtyEvent = [
-    'eventId' => 'evt-dirty-' . $suffix,
-    'commandId' => $dirtyCommand['id'],
-    'fencingGeneration' => $dirtyCommand['fencingGeneration'],
-    'attempt' => $dirtyCommand['attempt'],
-    'status' => 'failed',
-    'result' => [
-        'text' => null,
-        'error' => 'dirty_baseline',
-        'terminal' => 'failed',
-        'retryable' => false,
-    ],
-    'receipt' => ['executed' => false, 'reason' => 'dirty_baseline'],
-];
-expect(($queue->acceptEvent($workerId, (int) $worker['epoch'], $dirtyEvent)['accepted'] ?? false) === true, 'dirty baseline event is accepted');
-$turns->applyAcceptedEvent((string) $dirtyCommand['id'], $dirtyEvent);
-$sessionDirty = $turns->projection($sessions->get($sessionDirty['id']) ?? $sessionDirty);
-expect(($sessionDirty['state'] ?? '') === 'paused', 'dirty baseline pauses the session');
-expect(($sessionDirty['blockedReason'] ?? '') === 'dirty_baseline', 'dirty baseline is the blocked reason');
-$inbox = new InboxService($pdo, $workers);
-$dirtyInbox = null;
-foreach ($inbox->list(['limit' => 100])['items'] as $item) {
-    if (($item['sessionId'] ?? '') === $sessionDirty['id']) {
-        $dirtyInbox = $item;
-        break;
-    }
-}
-expect(is_array($dirtyInbox) && ($dirtyInbox['blockedReason'] ?? '') === 'dirty_baseline', 'inbox paused row explains the dirty baseline');
-$approved = $turns->approveDirtyBaseline($sessionDirty);
-expect(($approved['revision'] ?? 0) > (int) $sessionDirty['revision'], 'dirty baseline approval bumps the session revision');
-expect(($approved['state'] ?? '') === 'idle', 'dirty baseline approval resumes the paused session');
-$control = $turns->controlSince($workerId, 0);
-$kinds = array_map(static fn (array $item): string => (string) ($item['kind'] ?? ''), $control);
-expect(in_array('approve_dirty_baseline', $kinds, true), 'dirty baseline approval is delivered as a worker control message');
 
 $sessionLock = $sessions->create($workspaceId, $workerId, ['title' => 'Git lock ' . $suffix]);
 $turns->send($sessionLock, [

@@ -1102,14 +1102,6 @@ function rememberControl(
           : "");
       if (sessionId !== "") journal.forgetNativeSession(sessionId);
     }
-    if (item.kind === "approve_dirty_baseline" && journal) {
-      const sessionId = typeof item.sessionId === "string"
-        ? item.sessionId
-        : (item.payload && typeof item.payload === "object" && typeof (item.payload as { sessionId?: unknown }).sessionId === "string"
-          ? (item.payload as { sessionId: string }).sessionId
-          : "");
-      if (sessionId !== "") journal.approveDirtyBaseline(sessionId);
-    }
     if (item.kind === "interaction_answer" && item.payload && typeof item.payload === "object") {
       const payload = item.payload as {
         nativeRequestId?: unknown;

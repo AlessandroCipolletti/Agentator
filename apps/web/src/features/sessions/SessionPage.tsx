@@ -24,7 +24,6 @@ import {
   fetchWorkflow,
   fetchWorkflows,
   fetchWorkspace,
-  approveDirtyBaseline,
   bindAttachment,
   patchSession,
   recoverSession,
@@ -619,6 +618,10 @@ export function SessionPage() {
         // keep the original failure and the same idempotency key
       }
       const reason = (caught as Error & { reason?: string }).reason;
+      if (status === 400) {
+        setPendingKey(null);
+        setPendingClientId(null);
+      }
       setError(
         reason === "unsupported_capability" || reason === "stale_catalogue"
           ? `The selected model or mode is not available (${reason}).`
@@ -885,24 +888,6 @@ export function SessionPage() {
                 </button>
               </div>
             ) : null}
-            {session?.blockedReason === "dirty_baseline" ? (
-              <div className="notice warn" role="status">
-                <p>Unrelated dirty files are present. Approve a safe separation strategy before mutating work continues. Existing changes are never stashed, reset, or cleaned automatically.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void approveDirtyBaseline(session.id, session.revision)
-                      .then((updated) => {
-                        setSession(updated);
-                        setError(null);
-                      })
-                      .catch((caught) => setError(requestError(caught, "Dirty baseline approval was rejected")));
-                  }}
-                >
-                  Approve dirty baseline
-                </button>
-              </div>
-            ) : null}
             {session?.state === "offline" || session?.blockedReason === "worker_offline" ? (
               <div className="notice warn" role="status">
                 The worker is offline. Queued jobs are retained. This is not a user pause or a quota pause.
@@ -1015,7 +1000,6 @@ export function SessionPage() {
           onConfirmArchive={setConfirmArchive}
           onSave={(extra) => void save(extra)}
           onRecover={(action) => void recover(action)}
-          onSession={setSession}
           onError={setError}
           onReload={async () => {
             if (sessionId) await loadSession(sessionId);

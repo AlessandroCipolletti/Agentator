@@ -47,11 +47,6 @@ export async function beginGitGuard(options: {
       turnId: options.turnId,
     });
   }
-  const dirty = writableBaselines.filter((baseline) => baseline.dirty.length > 0);
-  if (dirty.length > 0 && !options.journal.dirtyBaselineApproved(options.sessionId)) {
-    releaseRepoLocks(options.journal, options.commandId);
-    throw new Error("dirty_baseline");
-  }
   return { writable: writableBaselines, readOnly: readOnlyBaselines, identities };
 }
 

@@ -106,6 +106,11 @@ function restoreIfResetDue(profile: RefreshedProfile, readyHealth: LocalProfile[
   }
 }
 
+function apiKeyModelsReady(output: string): boolean {
+  if (!/using XAI_API_KEY/i.test(output)) return false;
+  return /(?:^|\n)\s*[-*]\s+grok-[a-z0-9._-]+/i.test(output);
+}
+
 export function inspectCachedLogin(hostEnv: NodeJS.ProcessEnv = process.env): {
   health: LocalProfile["health"];
   allowanceRef: string | null;
@@ -142,20 +147,15 @@ export function inspectUserApiKey(secret: string, hostEnv: NodeJS.ProcessEnv = p
   try {
     const command = resolveGrokExecutable(hostEnv);
     const env = injectProfileCredential(sanitizeAgentEnv(hostEnv), secret);
-    const raw = execFileSync(command, ["whoami", "--format", "json"], {
+    const raw = execFileSync(command, ["models"], {
       encoding: "utf8",
       env,
-      timeout: 10000,
+      timeout: 15000,
     });
-    const parsed = JSON.parse(raw) as { isAuthenticated?: boolean; userInfo?: { userId?: string } };
-    if (parsed.isAuthenticated !== true) {
+    if (!apiKeyModelsReady(raw)) {
       return { health: "auth_failed", allowanceRef: null, allowanceKnown: false, blockedReason: "auth_failed" };
     }
-    const userId = typeof parsed.userInfo?.userId === "string" ? parsed.userInfo.userId : "";
-    if (userId === "") {
-      return { health: "ready", allowanceRef: null, allowanceKnown: false, blockedReason: null };
-    }
-    return { health: "ready", allowanceRef: allowanceRef(userId), allowanceKnown: true, blockedReason: null };
+    return { health: "ready", allowanceRef: null, allowanceKnown: false, blockedReason: null };
   } catch {
     return { health: "auth_failed", allowanceRef: null, allowanceKnown: false, blockedReason: "auth_failed" };
   }

@@ -64,7 +64,7 @@ Restore remote MySQL and attachments first, then copy the journal and native sto
 | Unsupported native mode or question | The request fails closed. No invented mode. | Use a verified mode or answer the stored request. |
 | Stale answer | 409. The later callback is not approved. | Recover explicitly. |
 | Missing root | Inventory marks the folder unavailable. Scope stays frozen. | Restore the folder or rebind an idle session. |
-| Dirty repo | Session pauses as `dirty_baseline`. Unrelated files are not staged. | Approve or clean by hand. |
+| Local changes | Existing files stay in place and are not staged. | Leave the local changes in place. |
 | Lock | Overlapping writable roots serialize. | Wait or stop the other session. |
 | Bad attachment | Hash, size, type, or path checks fail. | Upload a valid file. |
 | Push disabled | Inbox remains authoritative. | Re-enable notifications if wanted. |

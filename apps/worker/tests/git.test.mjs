@@ -108,7 +108,7 @@ test("disjoint writable roots can be locked in parallel", async () => {
   journal.close();
 });
 
-test("dirty baseline, private files, no-op, already-applied, and destructive commands", () => {
+test("local changes, private files, no-op, already-applied, and destructive commands", () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-git-base-"));
   const repo = initRepo(join(root, "RepoA"));
   writeFileSync(join(repo, "dirty.txt"), "preexisting\n");
@@ -319,7 +319,7 @@ test("authorized expectPush lets the worker push and reconcile the remote SHA", 
   assert.equal(git(remote, ["rev-parse", "refs/heads/step14"]), git(repo, ["rev-parse", "HEAD"]));
 });
 
-test("native runtime .grok files are private and do not block a dirty baseline", async () => {
+test("native runtime .grok files are private and stay out of the dirty snapshot", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-git-grok-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-git-grok-data-"));
   const repo = initRepo(join(root, "RepoA"));
@@ -475,7 +475,7 @@ test("read-only helper refuses commit paths used by policy", () => {
   assert.equal(git(repo, ["rev-parse", "HEAD"]), before);
 });
 
-test("git guard blocks dirty baselines, serializes overlap, and detects read-only mutation", async () => {
+test("git guard snapshots local changes, serializes overlap, and detects read-only mutation", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentator-git-guard-"));
   const data = mkdtempSync(join(tmpdir(), "agentator-git-guard-data-"));
   const repoA = initRepo(join(root, "RepoA"));
@@ -491,7 +491,7 @@ test("git guard blocks dirty baselines, serializes overlap, and detects read-onl
     profileName: "guard-a",
   };
   writeFileSync(join(repoA, "dirty.txt"), "preexisting\n");
-  await assert.rejects(() => beginGitGuard({
+  const dirtyGuard = await beginGitGuard({
     journal,
     scope: scopeA,
     workspaceRoot: root,
@@ -500,24 +500,14 @@ test("git guard blocks dirty baselines, serializes overlap, and detects read-onl
     turnId: "dirty-turn",
     epoch: 1,
     cancelled: () => false,
-  }), /dirty_baseline/);
-  journal.approveDirtyBaseline("dirty-session");
-  const dirtyGuard = await beginGitGuard({
-    journal,
-    scope: scopeA,
-    workspaceRoot: root,
-    sessionId: "dirty-session",
-    commandId: "dirty-cmd-2",
-    turnId: "dirty-turn-2",
-    epoch: 1,
-    cancelled: () => false,
   });
+  assert.equal(dirtyGuard.writable[0]?.dirty.some((item) => item.path === "dirty.txt"), true);
   finishGitGuard({
     journal,
     guard: dirtyGuard,
     sessionId: "dirty-session",
-    commandId: "dirty-cmd-2",
-    turnId: "dirty-turn-2",
+    commandId: "dirty-cmd",
+    turnId: "dirty-turn",
     expectCommit: false,
     expectPush: false,
   });

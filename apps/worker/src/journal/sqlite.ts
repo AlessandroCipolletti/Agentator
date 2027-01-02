@@ -95,10 +95,6 @@ export class WorkerJournal {
         created_at TEXT NOT NULL,
         PRIMARY KEY (command_id, identity)
       );
-      CREATE TABLE IF NOT EXISTS dirty_approvals (
-        session_id TEXT PRIMARY KEY,
-        approved_at TEXT NOT NULL
-      );
       CREATE TABLE IF NOT EXISTS credential_hints (
         alias TEXT PRIMARY KEY,
         health TEXT NOT NULL,
@@ -616,20 +612,6 @@ export class WorkerJournal {
       | undefined;
     if (!row) return null;
     return parseJsonObject(row.receipt_json);
-  }
-
-  approveDirtyBaseline(sessionId: string): void {
-    this.db.prepare(
-      `INSERT INTO dirty_approvals (session_id, approved_at) VALUES (?, ?)
-       ON CONFLICT(session_id) DO UPDATE SET approved_at = excluded.approved_at`,
-    ).run(sessionId, new Date().toISOString());
-  }
-
-  dirtyBaselineApproved(sessionId: string): boolean {
-    const row = this.db.prepare("SELECT session_id FROM dirty_approvals WHERE session_id = ?").get(sessionId) as
-      | { session_id: string }
-      | undefined;
-    return Boolean(row);
   }
 
   rememberCredentialHint(alias: string, health: string, remainingQuotaStatus: string, usage: unknown): void {

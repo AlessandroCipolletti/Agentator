@@ -9,7 +9,6 @@ import type {
 } from "@agentator/contracts";
 import {
   answerWorkflowRun,
-  approveDirtyBaseline,
   cancelWorkflowRun,
   insertPausedWorkflowRun,
   pauseWorkflowRun,
@@ -52,7 +51,6 @@ export function SessionDetails({
   onConfirmArchive,
   onSave,
   onRecover,
-  onSession,
   onError,
   onReload,
   onOpenPlan,
@@ -86,7 +84,6 @@ export function SessionDetails({
   onConfirmArchive: (value: boolean) => void;
   onSave: (extra?: Record<string, unknown>) => void;
   onRecover: (action: string) => void;
-  onSession: (session: SessionRecord) => void;
   onError: (message: string | null) => void;
   onReload: () => Promise<void>;
   onOpenPlan: (next: { path: string; size?: number; hash?: string; rootId?: string }) => void;
@@ -245,9 +242,6 @@ export function SessionDetails({
             </div>
           </div>
         ) : null}
-        {session.blockedReason === "dirty_baseline" ? (
-          <p>Unrelated dirty files are present. Approve a safe separation strategy before mutating work continues. Existing changes are never stashed, reset, or cleaned automatically.</p>
-        ) : null}
         {session.blockedReason === "partial_git_failure" ? (
           <p>One repository succeeded and another failed. Successful commits were kept. The session is paused for reconcile.</p>
         ) : null}
@@ -361,21 +355,6 @@ export function SessionDetails({
           <input type="checkbox" checked={confirmArchive} onChange={(event) => onConfirmArchive(event.target.checked)} /> Confirm
           archive of a running session
         </label>
-      ) : null}
-      {session.blockedReason === "dirty_baseline" ? (
-        <button
-          type="button"
-          onClick={() => {
-            void approveDirtyBaseline(session.id, session.revision)
-              .then((updated) => {
-                onSession(updated);
-                onError(null);
-              })
-              .catch((caught) => onError(requestError(caught, "Dirty baseline approval was rejected")));
-          }}
-        >
-          Approve dirty baseline
-        </button>
       ) : null}
       </section>
 

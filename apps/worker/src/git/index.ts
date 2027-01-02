@@ -1,5 +1,5 @@
 export function describeGit(): string {
-  return "Canonical Git common-dir locks, dirty baselines, authorized commit/push, and per-repo receipts.";
+  return "Canonical Git common-dir locks, authorized commit/push, and per-repo receipts.";
 }
 
 export { gitExec, gitExecAllowFail, pidAlive } from "./exec.js";

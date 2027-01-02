@@ -29,6 +29,9 @@ final class IdempotencyStore
         if (!is_array($row)) {
             return null;
         }
+        if ((int) $row['status_code'] < 200 || (int) $row['status_code'] >= 300) {
+            return null;
+        }
         if (!hash_equals((string) $row['body_hash'], $bodyHash)) {
             return Envelope::failure('conflict', 'Idempotency-Key was reused with a different body', false, $requestId);
         }

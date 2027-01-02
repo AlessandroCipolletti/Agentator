@@ -177,7 +177,7 @@ final class App
                 }
             }
             $result = $this->workerRoute($method, $path, $requestId, $parsed, $query, $worker, $workers, $queue, $inventory, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $previews, $runs, $recovery, $push, $attachments, $transcriptions);
-            if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
+            if ($this->isMutation($method) && $idempotencyKey !== null && $result->status >= 200 && $result->status < 300) {
                 $idempotency->remember('worker ' . $method . ' ' . $path . ' ' . $worker['id'], $idempotencyKey, $bodyHash, $result);
             }
             return $result;
@@ -217,7 +217,7 @@ final class App
             }
 
             $result = $this->browserRoute($method, $path, $requestId, $parsed, $query, $session, $sessions, $workers, $queue, $inventory, $projects, $conversations, $changes, $audit, $turns, $capabilities, $credentials, $interactions, $notifications, $inbox, $workflows, $runs, $recovery, $push, $server, $attachments, $transcriptions, $limits, $upload, $pdo, $migrator);
-            if ($this->isMutation($method) && $idempotencyKey !== null && $result->status < 500) {
+            if ($this->isMutation($method) && $idempotencyKey !== null && $result->status >= 200 && $result->status < 300) {
                 $idempotency->remember($method . ' ' . $path . ' ' . $session['id'], $idempotencyKey, $bodyHash, $result);
             }
             return $result;
@@ -1461,7 +1461,7 @@ final class App
                     return new ApiResult(Envelope::success($turns->projection($updated), $requestId), 200, $requestId);
                 }
             }
-            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|approve-dirty-baseline|recover|rehydrate)$#', $path, $matches) === 1) {
+            if (preg_match('#^/api/v1/sessions/([0-9a-f-]{36})/(messages|queue|pause|resume|cancel|recover|rehydrate)$#', $path, $matches) === 1) {
                 $session = $conversations->get($matches[1]);
                 if ($session === null || (string) $session['workspaceId'] !== $workspace['workspaceId']) {
                     return Envelope::failure('missing', 'Session not found', false, $requestId);
@@ -1549,7 +1549,7 @@ final class App
                     ]);
                     return new ApiResult(Envelope::success($updated, $requestId), 200, $requestId);
                 }
-                if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel', 'approve-dirty-baseline'], true)) {
+                if ($method === 'POST' && in_array($action, ['pause', 'resume', 'cancel'], true)) {
                     if (!isset($parsed['expectedSessionRevision']) && !isset($parsed['expectedRevision'])) {
                         return Envelope::failure('invalid', 'expectedSessionRevision is required', false, $requestId);
                     }
@@ -1561,7 +1561,6 @@ final class App
                         match ($action) {
                             'pause' => $turns->pause($session),
                             'resume' => $turns->resume($session),
-                            'approve-dirty-baseline' => $turns->approveDirtyBaseline($session),
                             default => $turns->cancel($session, $parsed),
                         };
                     } catch (\InvalidArgumentException $error) {

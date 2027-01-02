@@ -167,7 +167,6 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.match(session, /View API keys/);
   assert.match(session, /The native session was replaced after a key change/);
   assert.equal(session.includes("session.rehydrationRequired"), false);
-  assert.match(session, /Approve dirty baseline/);
   assert.match(session, /The native outcome is uncertain/);
   assert.match(session, /Retry verified never started/);
   assert.match(session, /Fresh-session handoff/);
@@ -199,6 +198,8 @@ test("workspace and settings expose worker inventory status", async () => {
   assert.equal(session.includes("cancelledUnsent"), false);
   assert.match(session, /resyncRequired/);
   assert.match(session, /same idempotency key/);
+  assert.match(session, /status === 400/);
+  assert.match(session, /setPendingKey\(null\)/);
   assert.equal(session.includes("thinking"), false);
   assert.equal(session.includes("toolLog"), false);
   assert.match(project, /disabled=\{folder.id === primaryId\}/);

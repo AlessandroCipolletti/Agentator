@@ -27,8 +27,23 @@ function writeFakeGrok(dir) {
 const args = process.argv.slice(2);
 const key = process.env.XAI_API_KEY || "";
 if (args[0] === "whoami") {
-  const userId = key ? "user-" + key.slice(-4) : "cached-user";
-  process.stdout.write(JSON.stringify({ isAuthenticated: true, userInfo: { userId } }));
+  if (key) {
+    process.stdout.write(JSON.stringify({ isAuthenticated: false, message: "Not logged in" }));
+    process.exit(0);
+  }
+  process.stdout.write(JSON.stringify({ isAuthenticated: true, userInfo: { userId: "cached-user" } }));
+  process.exit(0);
+}
+if (args[0] === "models") {
+  if (!key) {
+    process.stdout.write("You are logged in with cursor.com.\\n\\nAvailable models:\\n  * grok-4.7 (default)\\n");
+    process.exit(0);
+  }
+  if (key.includes("failauth")) {
+    process.stdout.write("You are using XAI_API_KEY.\\n\\nAvailable models:\\n  * default (default)\\n");
+    process.exit(0);
+  }
+  process.stdout.write("You are using XAI_API_KEY.\\n\\nAvailable models:\\n  * grok-4.6 (default)\\n  - grok-4.7\\n");
   process.exit(0);
 }
 if (args[0] === "usage") {
@@ -282,6 +297,22 @@ test("a successful usage probe without a reset time keeps the previous confirmed
     writeFileSync(join(dir, "profiles.json"), `${JSON.stringify({ profiles }, null, 2)}\n`);
     const payload = publishPayload(dir, env);
     assert.equal(payload.profiles.find((item) => item.alias === "key-keep")?.resetAt, "2027-01-20T10:00:00.000Z");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("API key health uses grok models because whoami stays unauthenticated for XAI_API_KEY", () => {
+  const dir = tempDir();
+  try {
+    const grok = writeFakeGrok(dir);
+    const env = probeEnv(dir, grok);
+    addUserApiKey(dir, "live-key", "gb_pool_a_key_1111", env, 1);
+    addUserApiKey(dir, "bad-key", "gb_failauth_key_5555", env, 2);
+    const payload = publishPayload(dir, env);
+    assert.equal(payload.profiles.find((item) => item.alias === "live-key")?.health, "ready");
+    assert.equal(payload.profiles.find((item) => item.alias === "bad-key")?.health, "auth_failed");
+    assert.equal(payload.profiles.find((item) => item.alias === "cached-login")?.health, "ready");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

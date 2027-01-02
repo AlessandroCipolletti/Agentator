@@ -179,7 +179,7 @@ test("inbox lists application approvals without submitting them", async () => {
   assert.equal(inbox.includes("answerInteraction"), false);
 });
 
-test("session page shows git receipts and dirty-baseline approval", async () => {
+test("session page shows git receipts and recovery controls", async () => {
   const page = (
     await Promise.all(
       [
@@ -189,9 +189,7 @@ test("session page shows git receipts and dirty-baseline approval", async () => 
     )
   ).join("\n");
   assert.match(page, /Git receipts/);
-  assert.match(page, /Approve dirty baseline/);
   assert.match(page, /partial_git_failure/);
-  assert.match(page, /never stashed, reset, or cleaned automatically/);
   assert.match(page, /repository_lock/);
   assert.match(page, /push_unreconciled/);
   assert.match(page, /default_branch_protected/);

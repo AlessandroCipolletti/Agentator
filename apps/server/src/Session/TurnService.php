@@ -374,49 +374,6 @@ final class TurnService
         return $this->setSessionState($session, $next, 'resumed', 'resume');
     }
 
-    /** @param array<string, mixed> $session */
-    public function approveDirtyBaseline(array $session): array
-    {
-        $this->pdo->beginTransaction();
-        try {
-            $lock = $this->pdo->prepare('SELECT revision, worker_id FROM sessions WHERE id = :id FOR UPDATE');
-            $lock->execute(['id' => $session['id']]);
-            $locked = $lock->fetch();
-            if (!is_array($locked) || (int) $locked['revision'] !== (int) $session['revision']) {
-                throw new \RuntimeException('conflict');
-            }
-            $update = $this->pdo->prepare(
-                'UPDATE sessions SET revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
-            );
-            $update->execute(['id' => $session['id']]);
-            $this->insertControl((string) ($locked['worker_id'] ?? ''), (string) $session['id'], null, 'approve_dirty_baseline', [
-                'sessionId' => $session['id'],
-            ]);
-            $this->changes->append('session', (string) $session['id'], (int) $session['revision'] + 1, 'dirty_baseline_approved');
-            $state = $this->pdo->prepare('SELECT state FROM sessions WHERE id = :id');
-            $state->execute(['id' => $session['id']]);
-            $lastError = $this->pdo->prepare(
-                'SELECT error_summary FROM turns WHERE session_id = :session_id ORDER BY created_at DESC, id DESC LIMIT 1'
-            );
-            $lastError->execute(['session_id' => $session['id']]);
-            if ((string) $state->fetchColumn() === 'paused' && (string) $lastError->fetchColumn() === 'dirty_baseline') {
-                $resume = $this->pdo->prepare(
-                    'UPDATE sessions SET state = :state, revision = revision + 1, last_activity_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id'
-                );
-                $resume->execute(['state' => 'idle', 'id' => $session['id']]);
-                $this->changes->append('session', (string) $session['id'], (int) $session['revision'] + 2, 'resumed');
-            }
-            $this->pdo->commit();
-        } catch (\Throwable $error) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $error;
-        }
-        $fresh = $this->sessionRow((string) $session['id']);
-        return $this->projection($fresh ?? $session);
-    }
-
     /**
      * @param array<string, mixed> $session
      * @param array<string, mixed> $input
@@ -805,7 +762,10 @@ final class TurnService
     public function reconcileStoredState(string $sessionId): void
     {
         $session = $this->sessionRow($sessionId);
-        if ($session === null || (string) $session['state'] === 'paused') {
+        if ($session === null) {
+            return;
+        }
+        if ((string) $session['state'] === 'paused') {
             return;
         }
         if ($this->recoveryProjection($sessionId) !== null) {
@@ -1579,7 +1539,6 @@ final class TurnService
     private function isGitPauseReason(string $reason): bool
     {
         return in_array($reason, [
-            'dirty_baseline',
             'partial_git_failure',
             'missing_receipt',
             'wrong_remote',

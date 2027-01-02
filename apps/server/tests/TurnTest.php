@@ -379,6 +379,28 @@ $replayHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionD['id'] . '/mes
 expect($createdHttp->status === 200 && ($createdHttp->payload['ok'] ?? false) === true, 'HTTP message send succeeds');
 expect(($createdHttp->payload['data']['turn']['id'] ?? '') === ($replayHttp->payload['data']['turn']['id'] ?? ''), 'idempotent HTTP send returns the same turn');
 expect(isset($createdHttp->payload['data']['session']['scopeSnapshot']), 'HTTP send returns a full session projection');
+$sessionRetry = $sessions->create($workspaceId, $workerId, ['title' => 'Turn retry ' . $suffix]);
+$retryHeaders = $httpHeaders;
+$retryHeaders['Idempotency-Key'] = 'turn-http-retry-' . $suffix;
+$failedBody = json_encode([
+    'text' => 'retry after blocked send',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'http-retry-client-' . $suffix,
+], JSON_UNESCAPED_SLASHES);
+$failedHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionRetry['id'] . '/messages', $retryHeaders, $failedBody ?: '{}');
+$retryBody = json_encode([
+    'text' => 'retry after blocked send',
+    'selection' => ['kind' => 'native', 'mode' => 'agent'],
+    'model' => ['id' => 'fixture', 'speed' => 'standard'],
+    'attachmentIds' => [],
+    'clientMessageId' => 'http-retry-client-' . $suffix,
+    'expectedSessionRevision' => $sessionRetry['revision'],
+], JSON_UNESCAPED_SLASHES);
+$retriedHttp = $app->handle('POST', '/api/v1/sessions/' . $sessionRetry['id'] . '/messages', $retryHeaders, $retryBody ?: '{}');
+expect($failedHttp->status === 400, 'blocked HTTP send returns 400');
+expect($retriedHttp->status === 200 && ($retriedHttp->payload['ok'] ?? false) === true, 'retry after a stored 400 is not replayed as the original failure');
 $listHeaders = $httpHeaders;
 unset($listHeaders['Idempotency-Key'], $listHeaders[Csrf::HEADER], $listHeaders['Content-Type'], $listHeaders['Origin']);
 $messagesHttp = $app->handle('GET', '/api/v1/sessions/' . $sessionD['id'] . '/messages', $listHeaders, null, ['REQUEST_URI' => '/api/v1/sessions/' . $sessionD['id'] . '/messages?limit=1']);
