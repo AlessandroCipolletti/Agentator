@@ -74,9 +74,6 @@ export function ConversationTranscript({
             ))}
           </div>
         ) : null}
-        {showEmptyScope ? (
-          <p className="muted-copy">This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
-        ) : null}
         {visibleInteractions.length > 0 && onInteractionChanged ? (
           <InteractionCards
             interactions={visibleInteractions}
@@ -104,7 +101,6 @@ export function ConversationTranscript({
 
   return (
     <div className="transcript-list">
-      <p className="muted-copy">This is a reduced transcript. Diffs, terminal output, tool logs, and deltas are not stored.</p>
       {timeline.map((entry) => {
         if (entry.kind === "interaction") {
           const showHint = !hintShown;
