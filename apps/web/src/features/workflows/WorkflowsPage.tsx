@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Download, Info, Plus, Search, Workflow, X } from "lucide-react";
+import { Download, Plus, Search, Workflow, X } from "lucide-react";
 import {
   countWorkflowBlocks,
   emptyWorkflowDraft,
@@ -441,10 +441,6 @@ export function WorkflowsPage() {
           </table>
         </div>
       ) : null}
-      <div className="notice workflow-notice">
-        <Info aria-hidden="true" />
-        <p>Workflows are created and maintained by you. Each run stays in a single conversation.</p>
-      </div>
 
       {createOpen ? (
         <div

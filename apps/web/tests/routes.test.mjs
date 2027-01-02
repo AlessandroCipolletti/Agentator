@@ -441,6 +441,11 @@ test("conversation layout uses transcript, queue, and real catalogue pickers", a
   assert.match(tree, /search.get\("projectId"\)/);
   assert.match(tree, /visibilitychange/);
   assert.match(css, /\.conversation-body \{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(css, /\.conversation-composer textarea \{[\s\S]*resize:\s*none;/);
+  assert.match(css, /\.conversation-composer textarea \{[\s\S]*min-height:\s*44px;/);
+  assert.equal(/\.conversation-composer textarea \{[^}]*resize:\s*vertical/.test(css), false);
+  assert.match(session, /area\.style\.height = `\$\{area\.scrollHeight\}px`/);
+  assert.match(session, /rows=\{1\}/);
   assert.equal(css.includes(".prompt-queue"), false);
   assert.match(css, /padding:\s*8px 40px 8px 12px/);
 });

@@ -1744,25 +1744,6 @@ textarea {
   text-decoration: none;
 }
 
-.workflow-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 14px 16px;
-}
-
-.workflow-notice svg {
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  color: var(--muted);
-  flex: none;
-}
-
-.workflow-notice p {
-  margin: 0;
-}
-
 .workflow-table th:last-child,
 .workflow-table td:last-child {
   text-align: right;
@@ -3014,10 +2995,14 @@ a.btn-secondary svg,
 
 .conversation-composer textarea {
   width: 100%;
-  min-height: 72px;
+  min-height: 44px;
+  max-height: min(40vh, 280px);
+  height: 44px;
   border: 0;
   background: transparent;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
+  field-sizing: content;
 }
 
 .composer-toolbar {

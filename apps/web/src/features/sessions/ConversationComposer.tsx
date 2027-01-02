@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, Loader2, Mic, Paperclip, Sparkles, Square } from "lucide-react";
 import {
   decodeComposerSelection,
@@ -94,6 +94,24 @@ export function ConversationComposer({
     workflowSelected ||
     (session?.state === "awaiting_plan_review" && mode === "agent");
 
+  useLayoutEffect(() => {
+    const area = textareaRef.current;
+    if (!area || recording) return;
+    area.style.height = "0px";
+    area.style.height = `${area.scrollHeight}px`;
+  }, [draft, recording, textareaRef]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const area = textareaRef.current;
+      if (!area || recording) return;
+      area.style.height = "0px";
+      area.style.height = `${area.scrollHeight}px`;
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [recording, textareaRef]);
+
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -162,6 +180,7 @@ export function ConversationComposer({
         <textarea
           id="conversation-prompt"
           ref={textareaRef}
+          rows={1}
           value={draft}
           placeholder="Message the agent…"
           disabled={archived || createBlocked}
